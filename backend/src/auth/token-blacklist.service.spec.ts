@@ -105,6 +105,12 @@ describe('TokenBlacklistService', () => {
         );
       });
 
+      it('forgets the signed-out devices of the account', () => {
+        expect(redis.del).toHaveBeenCalledWith(
+          'auth:signed-out-devices:user-1',
+        );
+      });
+
       it('does not revoke a token issued later in the same second', async () => {
         await expect(
           service.isRevoked({

@@ -430,13 +430,18 @@ export type SessionTerminatedPayloadDto = {
 
 export type DesktopSignInPayloadDto = {
     /**
-     * Where the desktop app signed in from, as the server saw it.
+     * Where the other device signed in from, as the server saw it.
      */
     ipAddress: string | null;
     /**
-     * When the desktop app signed in.
+     * When the other device signed in.
      */
     signedInAt: string;
+    /**
+     * What happened: `link`, a sign-in provider was connected to the account;
+     * `signIn` or absent, another device signed in.
+     */
+    kind?: 'signIn' | 'link';
 };
 
 export type ReadReceiptUpdatedPayloadDto = {

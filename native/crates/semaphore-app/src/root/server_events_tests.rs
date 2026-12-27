@@ -208,6 +208,7 @@ fn a_sign_out_clears_the_servers_screens(cx: &mut TestAppContext) {
                 user_id: "me".into(),
                 ip_address: None,
                 at_ms: 1,
+                provider_linked: false,
             },
             cx,
         );
@@ -234,6 +235,29 @@ fn a_sign_out_clears_the_servers_screens(cx: &mut TestAppContext) {
     })
     .expect("window");
     assert_eq!(open_things(&rig, cx), Vec::<&str>::new());
+}
+
+#[gpui_kit::test]
+fn a_later_sign_in_keeps_the_provider_warning(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    for provider_linked in [true, false] {
+        on_server(&rig, cx, |server, _, cx| {
+            server.account_on_core(
+                &CoreEvent::DesktopSignedIn {
+                    user_id: "me".into(),
+                    ip_address: None,
+                    at_ms: 1,
+                    provider_linked,
+                },
+                cx,
+            );
+        });
+    }
+    let linked = cx.update(|cx| {
+        let root = rig.root.read(cx);
+        root.desktop_sign_in(cx).map(|shown| shown.provider_linked)
+    });
+    assert_eq!(linked, Some(true));
 }
 
 #[gpui_kit::test]

@@ -1,7 +1,7 @@
 //! This account's sessions and appearance settings. Unit W3-core.
 //!
 //! The server sends no event when the sessions list changes, so it's read again after each revoke
-//! here, when a desktop app signs in (`desktopSignIn`), and when shown and older than
+//! here, when another device signs in (`desktopSignIn`), and when shown and older than
 //! [`SESSIONS_STALE_MS`]. A revoke isn't shown before the server agrees: its row is `busy`
 //! meanwhile. Appearance changes show at once. A save of the Privacy switch is an overlay
 //! numbered by the change, as W2's notification settings are; a failure takes away only its own.

@@ -31,19 +31,31 @@ class AccountNoticeStoreJvmTest {
     fun aSignInElsewhereIsKeptForItsAccountUntilClosed() {
         val store = store()
         session.value = signedIn
-        notices.tryEmit(CoreNotice.DesktopSignedIn("u-other", "203.0.113.7", 1))
+        notices.tryEmit(CoreNotice.DesktopSignedIn("u-other", "203.0.113.7", 1, false))
         assertNull(store.newSignIns.value["u-me"])
         assertEquals("203.0.113.7", store.newSignIns.value["u-other"]?.ipAddress)
-        notices.tryEmit(CoreNotice.DesktopSignedIn("u-me", null, 2))
+        notices.tryEmit(CoreNotice.DesktopSignedIn("u-me", null, 2, false))
         store.dismissSignIn("u-other")
         assertEquals(setOf("u-me"), store.newSignIns.value.keys)
         assertNull(store.newSignIns.value.getValue("u-me").ipAddress)
     }
 
     @Test
+    fun aLaterSignInKeepsTheWarningAboutAConnectedProvider() {
+        val store = store()
+        notices.tryEmit(CoreNotice.DesktopSignedIn("u-me", null, 1, true))
+        notices.tryEmit(CoreNotice.DesktopSignedIn("u-me", "203.0.113.7", 2, false))
+        assertTrue(store.newSignIns.value.getValue("u-me").providerLinked)
+        store.dismissSignIn("u-me")
+        notices.tryEmit(CoreNotice.DesktopSignedIn("u-me", null, 3, false))
+        assertFalse(store.newSignIns.value.getValue("u-me").providerLinked)
+    }
+
+    @Test
     fun theWarningNamesTheAddressOnlyWhenKnown() {
-        assertTrue(newSignInWarning("203.0.113.7").contains("from 203.0.113.7."))
-        assertFalse(newSignInWarning(null).contains(" from "))
+        assertTrue(newSignInWarning("203.0.113.7", false).contains("from 203.0.113.7."))
+        assertFalse(newSignInWarning(null, false).contains(" from "))
+        assertTrue(newSignInWarning(null, true).contains("disconnect it in Settings > Sessions on the web."))
     }
 
     @Test

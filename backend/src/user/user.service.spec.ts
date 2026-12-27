@@ -1565,6 +1565,9 @@ describe('UserService', () => {
         target.id,
         'ACCOUNT_DELETED',
       );
+      expect(sessionRevocationService.forgetAccount).toHaveBeenCalledWith(
+        target.id,
+      );
     });
 
     it('ends the pending requests in both directions, after the delete', async () => {

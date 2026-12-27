@@ -68,7 +68,10 @@ export enum RoomEvents {
   USER_PROFILE_UPDATED = 'user.profile-updated',
   AUTH_SESSIONS_REVOKED = 'auth.sessions-revoked',
   AUTH_USER_SESSIONS_ENDED = 'auth.user-sessions-ended',
-  /** A desktop app signed in through a browser approval. */
+  /**
+   * Another device signed in to an account, or a sign-in provider was
+   * connected to it.
+   */
   AUTH_DESKTOP_SIGN_IN = 'auth.desktop-sign-in',
 }
 
@@ -89,17 +92,20 @@ export interface AuthSessionsRevokedEvent {
   reason: SessionTerminatedReason;
 }
 
-/**
- * Every session of a user ended (password reset, instance ban, account
- * deletion): end all of the user's sockets.
- */
+/** A new way into an account, to tell its other sessions about. */
 export interface AuthDesktopSignInEvent {
   userId: string;
   ipAddress: string | null | undefined;
   /** The session that did it, which isn't told. */
   exceptSessionId?: string;
+  /** `link`: a sign-in provider was connected. Absent: a sign-in. */
+  kind?: 'link';
 }
 
+/**
+ * Every session of a user ended (password reset, instance ban, account
+ * deletion): end all of the user's sockets.
+ */
 export interface AuthUserSessionsEndedEvent {
   userId: string;
   reason: SessionTerminatedReason;

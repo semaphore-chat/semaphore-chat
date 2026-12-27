@@ -21307,12 +21307,20 @@
           "ipAddress": {
             "type": "string",
             "nullable": true,
-            "description": "Where the desktop app signed in from, as the server saw it."
+            "description": "Where the other device signed in from, as the server saw it."
           },
           "signedInAt": {
             "type": "string",
-            "description": "When the desktop app signed in.",
+            "description": "When the other device signed in.",
             "format": "date-time"
+          },
+          "kind": {
+            "description": "What happened: `link`, a sign-in provider was connected to the account;\n`signIn` or absent, another device signed in.",
+            "enum": [
+              "signIn",
+              "link"
+            ],
+            "type": "string"
           }
         },
         "required": [

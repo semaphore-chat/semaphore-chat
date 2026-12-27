@@ -1061,6 +1061,7 @@ export class UserService {
       targetUserId,
       'ACCOUNT_DELETED',
     );
+    await this.sessionRevocationService.forgetAccount(targetUserId);
   }
 
   /**
