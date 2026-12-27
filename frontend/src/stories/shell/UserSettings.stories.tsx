@@ -724,6 +724,7 @@ export const SessionsSignedOutStillListed = settingsStory('sessions', {
     snapshot: twoReaders,
     answer: { type: 'refused', status: 400, code: null },
   },
+  handlers: [http.delete('/api/auth/sessions/:id', () => HttpResponse.json({ message: 'ok' }))],
   extra: <SignOutOther />,
 });
 
