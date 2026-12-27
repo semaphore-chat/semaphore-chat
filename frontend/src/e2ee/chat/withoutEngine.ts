@@ -5,7 +5,8 @@
  *   user: readable, as ever;
  * - the engine can't run here (no Web Locks or Ed25519, storage blocked,
  *   damaged or from a newer version): only on the person's own choice for that
- *   chat, and never where the server shows records of the chat.
+ *   chat, and never where the server shows records of the chat. Records end
+ *   the choice, so that it is asked for afresh.
  *
  * While neither is known nothing is sent. A message that was ever to go
  * encrypted never gets this leave.
@@ -49,23 +50,29 @@ const chosen = (): string[] => {
   }
 };
 
-/** "Write without encryption", remembered for this person and chat. */
-export function allowWithoutEngine(user: string, chat: string): void {
+const keep = (choices: readonly string[]) => {
   try {
-    localStorage.setItem(KEY, JSON.stringify([...new Set([...chosen(), `${user} ${chat}`])]));
+    localStorage.setItem(KEY, JSON.stringify(choices));
   } catch {
     // Asked again next time
   }
+};
+
+/** "Write without encryption", remembered for this person and chat. */
+export function allowWithoutEngine(user: string, chat: string): void {
+  keep([...new Set([...chosen(), `${user} ${chat}`])]);
 }
 
 async function hasRecords(chat: string): Promise<boolean | null> {
   try {
-    const { data, response } = await e2EeRecordsControllerGetRecords({
+    const { data, error, response } = await e2EeRecordsControllerGetRecords({
       path: { id: chat },
       signal: AbortSignal.timeout(10_000),
     });
-    // A server without these routes has no records
+    // A server without these routes has no records; nor has one with the setting off any for a
+    // person who never had a device list, which it answers with E2EE_OFF
     if (response?.status === 404) return false;
+    if (response?.status === 403 && (error as { errorCode?: unknown })?.errorCode === 'E2EE_OFF') return false;
     return response?.ok && Array.isArray(data?.records) ? data.records.length > 0 : null;
   } catch {
     return null;
@@ -79,10 +86,13 @@ export async function leaveWithoutEngine(
   chat: string,
   message: string,
 ): Promise<NoEngineAnswer | null> {
-  const allowed = chosen().includes(`${user} ${chat}`);
-  if (why === 'store') return allowed ? { leave: new ReadableLeave(MADE, message) } : { blocked: 'no_keys' };
+  const choice = `${user} ${chat}`;
   const records = await hasRecords(chat);
   if (records === null) return null;
-  if (records) return { blocked: 'too_old' };
-  return allowed ? { leave: new ReadableLeave(MADE, message) } : { blocked: 'finishing_setup' };
+  if (records) {
+    keep(chosen().filter((one) => one !== choice));
+    return { blocked: why === 'store' ? 'no_keys' : 'too_old' };
+  }
+  if (chosen().includes(choice)) return { leave: new ReadableLeave(MADE, message) };
+  return { blocked: why === 'store' ? 'no_keys' : 'finishing_setup' };
 }

@@ -12,7 +12,7 @@ import { messagesControllerCreateDirectMessage, messagesControllerUpdate } from 
 import type { CreateMessageSpanDto, MessageDto, UpdateMessageDto } from '../../api-client/types.gen';
 import type { Span } from '../../types/message.type';
 import { logger } from '../../utils/logger';
-import { emitSend, SocketNotConnectedError, waitForConnection, type SendResult } from '../../utils/sendAck';
+import { emitSend, type SendResult } from '../../utils/sendAck';
 import { getAccessTokenUserId } from '../../utils/tokenService';
 import type { ChatView } from '../device/snapshot';
 import type { Release } from '../rules';
@@ -54,11 +54,17 @@ function writePayload(leave: Release | ReadableLeave, body: DmBody): DmBody {
 
 type SdkResult = { data?: unknown; error?: unknown; response?: Response };
 
-/** `user` is whose chat it is: nothing is written with the token of another account. Null: as whoever is signed in. */
-async function rest(user: string | null, send: (signal: AbortSignal) => Promise<SdkResult>): Promise<PostReply> {
+/**
+ * `user` is whose chat it is: nothing is written with the token of another account. Null, where no
+ * gate runs: as whoever is signed in, and with no time limit, as any request of the app.
+ */
+async function rest(
+  user: string | null,
+  send: (signal: AbortSignal | undefined) => Promise<SdkResult>,
+): Promise<PostReply> {
   if (user !== null && getAccessTokenUserId() !== user) return unanswered;
   try {
-    const { data, error, response } = await send(AbortSignal.timeout(POST_MS));
+    const { data, error, response } = await send(user === null ? undefined : AbortSignal.timeout(POST_MS));
     if (response?.ok) return { ok: true, message: data as MessageDto };
     const code = (error as { errorCode?: unknown } | undefined)?.errorCode;
     const after = Number(
@@ -120,32 +126,24 @@ export function editDm(
     payload.kind === 'sealed'
       ? { sealed: payload.bytes }
       : { spans: spanDtos(payload.spans), ...(attachments ? { attachments: [...attachments] } : {}) };
-  // Where no gate runs, the edit goes as any request of the app does
   return rest(leave instanceof ReadableLeave ? null : target.user, (signal) =>
     messagesControllerUpdate({ path: { id: target.message }, body: update, signal }),
   );
 }
 
-/** The socket's send, waiting a moment for a connection that dropped. */
-async function overSocket(socket: Socket, payload: object): Promise<SendResult> {
-  const waiting = waitForConnection(socket, 5000);
-  if (waiting !== null && !(await waiting)) {
-    const error = new SocketNotConnectedError();
-    logger.error('[sendDm] Reconnection timed out');
-    return { success: false, error };
-  }
-  return emitSend(socket, ClientEvents.SEND_DM, payload);
-}
-
-/** A readable message where no gate runs: the socket event, exactly as the app always sent it. */
+/**
+ * A readable message where no gate runs: the socket event, exactly as the app always sent it. The
+ * event leaves before this returns. The caller waits for a connection before it decides, so
+ * nothing lies in the socket's buffer while the answer could change.
+ */
 export function emitDm(leave: ReadableLeave, socket: Socket, payload: object): Promise<SendResult> {
   if (!(leave instanceof ReadableLeave)) throw new TypeError('a leave is needed');
-  return overSocket(socket, payload);
+  return emitSend(socket, ClientEvents.SEND_DM, payload);
 }
 
 /** A group's message. The caller knows it for a group: a chat of two the device holds is never one. */
 export function postGroup(socket: Socket, payload: object): Promise<SendResult> {
-  return overSocket(socket, payload);
+  return emitSend(socket, ClientEvents.SEND_DM, payload);
 }
 
 /** Throws unless the chat is, as far as this device knows, plainly readable. */

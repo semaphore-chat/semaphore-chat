@@ -8,6 +8,7 @@
 import { e2ee } from '@semaphore-chat/shared';
 import { loadDeviceKeys, type DeviceKeys, type StoredDeviceKeys } from '../crypto';
 import { load, own, type State } from '../rules';
+import { markKept, unmarkKept, wasKept } from './remembered';
 
 const DB_NAME = 'semaphore-e2ee';
 const ACCOUNTS = 'accounts';
@@ -198,29 +199,40 @@ export class DeviceStore {
    * Whether this browser keeps something of this user that has to hold also
    * while the server says encryption is off: a record other than a device that
    * has neither a list nor a chat. Creates no database where there is none.
+   *
+   * A device that waits for its yes counts: the server saying "off" does not
+   * open it. "Write without encryption" is the way on, chat by chat.
+   *
+   * Throws where the look fails or gets no answer; the mark (remembered.ts)
+   * says then.
    */
   async keepsChats(userId: string): Promise<boolean> {
     const factory = this.factory();
     if (typeof factory.databases === 'function') {
-      try {
-        const found = await factory.databases();
-        if (!found.some((db) => db.name === DB_NAME)) return false;
-      } catch {
-        // The open below says
-      }
+      // A refusal is left to the open below
+      const found = await within(
+        factory.databases().catch(() => null),
+        this.timeoutMs,
+      );
+      if (found && !found.some((db) => db.name === DB_NAME)) return false;
     }
     const loaded = await this.load(userId);
+    if (loaded.kind === 'unreadable') throw new Error('the store could not be read');
     if (loaded.kind === 'none') return false;
-    if (loaded.kind !== 'ok') return true;
-    const state = JSON.parse(loaded.record.state) as {
-      people: Record<string, { lists: unknown[] }>;
-      chats: object;
-    };
-    return (
-      own(loaded.state).status !== 'unstarted' ||
-      (state.people[userId]?.lists.length ?? 0) > 0 ||
-      Object.keys(state.chats).length > 0
-    );
+    const keeps = loaded.kind !== 'ok' || counts(userId, loaded.state, loaded.record.state);
+    if (keeps) markKept(userId);
+    return keeps;
+  }
+
+  /** Writes the mark with the first state that `keepsChats` would count. */
+  private noteKept(userId: string, text: string): void {
+    if (wasKept(userId)) return;
+    try {
+      const loaded = load(JSON.parse(text));
+      if (loaded.ok && counts(userId, loaded.state, text)) markKept(userId);
+    } catch {
+      // Not a state: the look marks what it finds
+    }
   }
 
   async load(userId: string): Promise<Loaded> {
@@ -259,7 +271,7 @@ export class DeviceStore {
         store.put({ ...EMPTY, ...current, ...patch, userId, saves: number, state: text });
       };
       return () => undefined;
-    });
+    }).then(() => this.noteKept(userId, text));
   }
 
   /** Change what is beside the state, leaving its number. */
@@ -279,7 +291,7 @@ export class DeviceStore {
     return this.transaction('readwrite', (store) => {
       store.delete(userId);
       return () => undefined;
-    });
+    }).then(() => unmarkKept(userId));
   }
 
   /** Delete the user's record, if nobody else wrote since number `stored`. */
@@ -295,7 +307,33 @@ export class DeviceStore {
         store.delete(userId);
       };
       return () => undefined;
-    });
+    }).then(() => unmarkKept(userId));
+  }
+}
+
+/** Whether a state holds anything that must outlast the setting being off. */
+function counts(userId: string, loaded: State, text: string): boolean {
+  const state = JSON.parse(text) as {
+    people: Record<string, { lists: unknown[] }>;
+    chats: object;
+  };
+  return (
+    own(loaded).status !== 'unstarted' ||
+    (state.people[userId]?.lists.length ?? 0) > 0 ||
+    Object.keys(state.chats).length > 0
+  );
+}
+
+/** `work`, or a rejection after `ms`. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('the store did not answer')), ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -21,11 +21,19 @@ import type { Seen } from '../../e2ee/rules';
 import type { Message, Span } from '../../types/message.type';
 import { randomUuid } from '../../utils/deviceId';
 import { logger } from '../../utils/logger';
-import { SendFailedError, SendUnansweredError, type SendResult } from '../../utils/sendAck';
+import {
+  SendFailedError,
+  SendUnansweredError,
+  SocketNotConnectedError,
+  waitForConnection,
+  type SendResult,
+} from '../../utils/sendAck';
 import { getAccessTokenUserId } from '../../utils/tokenService';
 
-/** How long a send waits to learn how it has to go. */
+/** How long a send waits to learn how it has to go, and then who it is to. */
 export const SETTLE_MS = 10_000;
+/** How often the settings are asked for again while something waits for them. */
+export const ASK_MS = 3_000;
 
 export const COULD_NOT_SEND = "Couldn't send.";
 export const CLIPS_NOT_ENCRYPTED = "Clips can't be shared to encrypted chats yet.";
@@ -45,13 +53,22 @@ export class DmNotSentError extends SendFailedError {
 /** The DM as the app knows it: the other member of two, or a group. */
 export interface DmKind {
   readonly isGroup: boolean;
+  /** The one other member, where there is exactly one. */
   readonly other: string | null;
+  /** How many other members there are, where known. */
+  readonly others?: number;
 }
 
 let kindOf: (chat: string) => Promise<DmKind | null> = async () => null;
+let askSettings = (): void => {};
 
-export function configureDmSend(lookup: ((chat: string) => Promise<DmKind | null>) | null): void {
+/** `ask`: fetch the server's settings again, if they never came. */
+export function configureDmSend(
+  lookup: ((chat: string) => Promise<DmKind | null>) | null,
+  ask: () => void = () => {},
+): void {
   kindOf = lookup ?? (async () => null);
+  askSettings = ask;
 }
 
 interface Unsent {
@@ -82,8 +99,19 @@ function watch(): void {
   });
 }
 
+/** Counts sign-outs: what waits across one is not sent. */
+let session = 0;
+
+/** Who is writing now; false once that is another account, or nobody. */
+function writer(): () => boolean {
+  const user = getAccessTokenUserId();
+  const began = session;
+  return () => session === began && getAccessTokenUserId() === user;
+}
+
 /** Sign-out: nothing is remembered. */
 export function clearDmSends(): void {
+  session += 1;
   unsent.clear();
   watching?.();
   watching = null;
@@ -124,7 +152,13 @@ function settle(): Promise<Way | null> {
   const now = wayNow();
   if (now) return Promise.resolve(now);
   return new Promise((resolve) => {
+    const ask = () => {
+      if (getE2eeNeed() === 'unknown') askSettings();
+    };
+    ask();
+    const asking = setInterval(ask, ASK_MS);
     const done = (way: Way | null) => {
+      clearInterval(asking);
       clearTimeout(timer);
       unsubscribe();
       resolve(way);
@@ -141,13 +175,42 @@ function settle(): Promise<Way | null> {
   });
 }
 
+/** Null: the conversation could not be read in time. */
 async function lookUp(chat: string): Promise<DmKind | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), SETTLE_MS);
+  });
   try {
-    return await kindOf(chat);
+    return await Promise.race([kindOf(chat), late]);
   } catch (error) {
     logger.warn('[e2ee] the conversation could not be read', (error as Error)?.name);
     return null;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+type To = { readonly group: true } | { readonly group: false; readonly other: string };
+
+/**
+ * Who a write to this DM reaches. For a chat this device knows, the device says. Else the server
+ * does, and its "group" is taken where this device could know the chat, or where two or more
+ * others are in it, whom the screen shows. Null: nobody said.
+ */
+async function reaches(chat: string, way: Way): Promise<To | null> {
+  const held = () => viewOf().chats[chat]?.with;
+  const before = held();
+  if (before) return { group: false, other: before };
+  const kind = await lookUp(chat);
+  const now = held();
+  if (now) return { group: false, other: now };
+  if (!kind) return null;
+  if (kind.isGroup && !viewOf().chats[chat]) {
+    const doubt = way.kind === 'none' || viewOf().finishingUnknown;
+    if (!doubt || (kind.others ?? 0) >= 2) return { group: true };
+  }
+  return kind.other ? { group: false, other: kind.other } : null;
 }
 
 const failed = (error: Error): SendResult => ({ success: false, error });
@@ -170,7 +233,9 @@ export interface DmPayload {
 export function sendDm(socket: Socket, payload: DmPayload): Promise<SendResult> {
   const nonce = payload.clientNonce || randomUuid();
   const known = unsent.get(nonce);
-  if (getE2eeNeed() === 'none' && !known?.bound) return emitDm(leaveWhileOff(nonce), socket, payload);
+  if (getE2eeNeed() === 'none' && !known?.bound && socket.connected) {
+    return emitDm(leaveWhileOff(nonce), socket, payload);
+  }
   const chat = payload.directMessageGroupId ?? '';
   // What is on the screen as the message is written
   const drawn = viewOf().chats[chat]?.seen;
@@ -178,7 +243,7 @@ export function sendDm(socket: Socket, payload: DmPayload): Promise<SendResult> 
   entry.bound ||= !!drawn?.encrypted || encryptedNow(chat);
   unsent.set(nonce, entry);
   watch();
-  return send(socket, { ...payload, clientNonce: nonce }, chat, nonce, entry, !!known).then((result) => {
+  return send(socket, { ...payload, clientNonce: nonce }, chat, nonce, entry, !!known, writer()).then((result) => {
     if (result.success) unsent.delete(nonce);
     return result;
   }, (error: unknown) => {
@@ -187,6 +252,14 @@ export function sendDm(socket: Socket, payload: DmPayload): Promise<SendResult> 
   });
 }
 
+/** How often a connection that drops between the decision and the emit is waited for again. */
+const CONNECTIONS = 3;
+const DROPPED = Symbol('dropped');
+
+/**
+ * A connection is waited for first, and the way decided after it, so that a socket event leaves in
+ * the tick of the decision: none lies in the socket's buffer while the answer could change.
+ */
 async function send(
   socket: Socket,
   payload: DmPayload,
@@ -194,31 +267,56 @@ async function send(
   nonce: string,
   entry: Unsent,
   retry: boolean,
+  still: () => boolean,
 ): Promise<SendResult> {
+  /** Everything that leaves asks this right before. */
+  const out = (leave: () => Promise<SendResult>): Promise<SendResult> | typeof DROPPED => {
+    if (!still()) return Promise.resolve(couldNot());
+    return socket.connected ? leave() : DROPPED;
+  };
+  for (let round = 0; round < CONNECTIONS; round++) {
+    const waiting = waitForConnection(socket, 5000);
+    if (waiting !== null && !(await waiting)) break;
+    const result = await decide(socket, payload, chat, nonce, entry, retry, still, out);
+    if (result !== DROPPED) return result;
+  }
+  logger.error('[sendDm] Reconnection timed out');
+  return failed(new SocketNotConnectedError());
+}
+
+async function decide(
+  socket: Socket,
+  payload: DmPayload,
+  chat: string,
+  nonce: string,
+  entry: Unsent,
+  retry: boolean,
+  still: () => boolean,
+  out: (leave: () => Promise<SendResult>) => Promise<SendResult> | typeof DROPPED,
+): Promise<SendResult | typeof DROPPED> {
+  const off = () => (entry.bound ? Promise.resolve(couldNot()) : out(() => emitDm(leaveWhileOff(nonce), socket, payload)));
+  if (getE2eeNeed() === 'none') return off();
   const way = await settle();
   if (!way) return couldNot();
-  if (way.kind === 'off') {
-    return entry.bound ? couldNot() : emitDm(leaveWhileOff(nonce), socket, payload);
-  }
-  const kind = await lookUp(chat);
-  const known = viewOf().chats[chat];
-  // A chat this device knows is one of two, whatever it is said to be
-  if (kind?.isGroup && !known) return postGroup(socket, payload);
-  const me = getAccessTokenUserId();
-  const other = kind?.isGroup ? known?.with : kind?.other;
-  if (!me || !other || (known?.with && known.with !== other)) return couldNot();
+  if (way.kind === 'off') return off();
+  const to = await reaches(chat, way);
+  if (!to) return couldNot();
+  if (to.group) return out(() => postGroup(socket, payload));
 
   if (way.kind === 'none') {
+    const me = getAccessTokenUserId();
+    if (!me || !still()) return couldNot();
     const answer = await leaveWithoutEngine(way.why, me, chat, nonce);
     if (!answer) return couldNot();
     if ('blocked' in answer) return blocked({ why: answer.blocked as 'too_old' });
     if (entry.bound) return couldNot();
-    return emitDm(answer.leave, socket, payload);
+    return out(() => emitDm(answer.leave, socket, payload));
   }
 
+  if (!still()) return couldNot();
   const result = await ask({
     chat,
-    with: other,
+    with: to.other,
     id: nonce,
     spans: payload.spans,
     replyToId: payload.replyToId ?? null,
@@ -232,13 +330,15 @@ async function send(
     return failed(result.error);
   }
   const { message } = result;
+  if (!message) return couldNot();
   if (!message.sealed) return { success: true, messageId: message.id };
   const [row] = await openMessages(chat, [message as Message]);
   return { success: true, messageId: message.id, message: row };
 }
 
 type Asked =
-  | { readonly ok: true; readonly message: Message }
+  /** No message: an edit found stored from before, with what is stored. */
+  | { readonly ok: true; readonly message: Message | null; readonly saved?: { sealed: string; revision: number } }
   | { readonly ok: false; readonly error: Error; readonly encrypted: boolean; readonly stored?: { sealed: string; revision: number } };
 
 /** The engine's answer as the app's errors. */
@@ -248,13 +348,15 @@ async function ask(request: SendRequest): Promise<Asked> {
   switch (answer?.type) {
     case 'sent':
       return { ok: true, message: answer.message as Message };
+    case 'saved':
+      return { ok: true, message: null, saved: { sealed: answer.sealed, revision: answer.revision } };
     case 'blocked':
       return refused(new DmNotSentError(answer.blocked), answer.encrypted);
     case 'post_failed':
       return refused(
         answer.status === null
           ? new SendUnansweredError(COULD_NOT_SEND)
-          : new SendFailedError(answer.code ?? 'E2EE_NOT_SENT', COULD_NOT_SEND),
+          : new SendFailedError(answer.code ?? 'E2EE_NOT_SENT', (!answer.encrypted && answer.message) || COULD_NOT_SEND),
         answer.encrypted,
       );
     case 'conflict':
@@ -305,25 +407,25 @@ export async function editDm(input: {
       : no(reply.body ?? new Error(COULD_NOT_SEND));
   };
   if (getE2eeNeed() === 'none') return sealed ? no() : readable(leaveWhileOff(message.id));
+  const still = writer();
   const way = await settle();
-  if (!way) return no();
+  if (!way || !still()) return no();
   if (way.kind === 'off') return sealed ? no() : readable(leaveWhileOff(message.id));
-  const kind = await lookUp(chat);
-  const known = viewOf().chats[chat];
-  if (kind?.isGroup && !known) return sealed ? no() : readable(leaveForGroup(message.id));
-  const me = getAccessTokenUserId();
-  const other = kind?.isGroup ? known?.with : kind?.other;
-  if (!me || !other || (known?.with && known.with !== other)) return no();
+  const to = await reaches(chat, way);
+  if (!to || !still()) return no();
+  if (to.group) return sealed ? no() : readable(leaveForGroup(message.id));
   if (way.kind === 'none') {
-    if (sealed) return no();
+    const me = getAccessTokenUserId();
+    if (sealed || !me) return no();
     const answer = await leaveWithoutEngine(way.why, me, chat, message.id);
-    return answer && 'leave' in answer ? readable(answer.leave) : no();
+    return answer && 'leave' in answer && still() ? readable(answer.leave) : no();
   }
   if (sealed && message.sealedState?.state !== 'open') return no();
   if (!sealed && encryptedNow(chat)) return no(new DmNotSentError({ why: 'no_edit' }));
+  const known = viewOf().chats[chat];
   const result = await ask({
     chat,
-    with: other,
+    with: to.other,
     id: randomUuid(),
     spans,
     replyToId: sealed ? message.replyToId : null,
@@ -338,60 +440,70 @@ export async function editDm(input: {
       files: openedOf(message.id)?.files as e2ee.MessageFileRef[] | undefined,
     },
   });
+  /** The row with what the server holds, opened. */
+  const opened = async (held: { sealed: string; revision: number }) => {
+    const [row] = await openMessages(chat, [
+      { ...message, ...held, spans: [], sealedState: undefined, pendingSealed: undefined },
+    ]);
+    return row;
+  };
   if (result.ok) {
+    if (!result.message) return { type: 'saved', message: await opened(result.saved!) };
     if (!result.message.sealed) return { type: 'saved', message: result.message };
     const [row] = await openMessages(chat, [result.message]);
     return { type: 'saved', message: row };
   }
-  if (result.stored) {
-    const [stored] = await openMessages(chat, [
-      { ...message, ...result.stored, spans: [], sealedState: undefined, pendingSealed: undefined },
-    ]);
-    return { type: 'conflict', stored, error: result.error };
-  }
+  if (result.stored) return { type: 'conflict', stored: await opened(result.stored), error: result.error };
   return no(result.error);
 }
 
 /**
  * Before anything else than text goes into a DM (a file, a reaction, a clip):
- * throws `ChatEncryptedError` unless the chat is readable. Nothing to wait for
- * while encrypted chats are off here.
+ * throws `ChatEncryptedError` unless the chat is readable, with `message` where
+ * it is encrypted and "Couldn't send." where that could not be learned. Nothing
+ * to wait for while encrypted chats are off here.
  */
 export function guardDm(chat: string, message?: string): Promise<void> | void {
   if (getE2eeNeed() === 'none') return;
-  return guard(chat, message);
+  return guard(chat, message, writer());
 }
 
-async function guard(chat: string, message?: string): Promise<void> {
+async function guard(chat: string, message: string | undefined, still: () => boolean): Promise<void> {
+  const unknown = () => new ChatEncryptedError(COULD_NOT_SEND);
   const way = await settle();
-  if (!way) throw new ChatEncryptedError(message);
+  if (!way || !still()) throw unknown();
   if (way.kind === 'off') return;
-  const kind = await lookUp(chat);
-  if (kind?.isGroup && !viewOf().chats[chat]) return;
-  const me = getAccessTokenUserId();
-  if (way.kind === 'none') {
-    const answer = me ? await leaveWithoutEngine(way.why, me, chat, chat) : null;
-    if (!answer || !('leave' in answer)) throw new ChatEncryptedError(message);
-    return;
+  const to = await reaches(chat, way);
+  if (!to) throw unknown();
+  if (!to.group) {
+    if (way.kind === 'none') {
+      const me = getAccessTokenUserId();
+      const answer = me ? await leaveWithoutEngine(way.why, me, chat, chat) : null;
+      if (answer && 'blocked' in answer && answer.blocked === 'too_old') throw new ChatEncryptedError(message);
+      if (!answer || !('leave' in answer)) throw unknown();
+    } else {
+      // What the device already holds against it needs no look
+      assertReadableDm(viewOf().chats[chat], message);
+      if (!(await checked(chat, to.other))) throw unknown();
+      assertReadableDm(viewOf().chats[chat], message);
+    }
   }
-  if (kind?.other) await checked(chat, kind.other);
-  if (!viewOf().chats[chat] && viewOf().finishingUnknown) throw new ChatEncryptedError(message);
-  assertReadableDm(viewOf().chats[chat], message);
+  if (!still()) throw unknown();
 }
 
-/** The chat's records, read once on this connection; given up on after a while. */
-function checked(chat: string, other: string): Promise<void> {
-  if (viewOf().chats[chat]?.checked) return Promise.resolve();
+/** Whether the chat's records were read on this connection; given up on after a while. */
+function checked(chat: string, other: string): Promise<boolean> {
+  if (viewOf().chats[chat]?.checked) return Promise.resolve(true);
   e2eeOpenChat(chat, other);
   return new Promise((resolve) => {
-    const done = () => {
+    const done = (read: boolean) => {
       clearTimeout(timer);
       unsubscribe();
-      resolve();
+      resolve(read);
     };
     const unsubscribe = subscribeE2ee(() => {
-      if (viewOf().chats[chat]?.checked) done();
+      if (viewOf().chats[chat]?.checked) done(true);
     });
-    const timer = setTimeout(done, SETTLE_MS);
+    const timer = setTimeout(() => done(false), SETTLE_MS);
   });
 }

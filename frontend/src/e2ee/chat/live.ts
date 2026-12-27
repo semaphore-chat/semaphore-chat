@@ -3,7 +3,7 @@
  * the opener who the other person of a DM is.
  */
 import type { QueryClient } from '@tanstack/react-query';
-import { directMessagesControllerFindUserDmGroupsOptions } from '../../api-client/@tanstack/react-query.gen';
+import { directMessagesControllerFindUserDmGroupsOptions, instanceControllerGetPublicSettingsOptions } from '../../api-client/@tanstack/react-query.gen';
 import { applyToMessage } from '../../socket-hub/messageSync';
 import type { Message } from '../../types/message.type';
 import { logger } from '../../utils/logger';
@@ -47,10 +47,9 @@ async function kindOf(queryClient: QueryClient, dm: string): Promise<DmKind | nu
   }
   const group = groups.find((one) => one.id === dm);
   if (!group) return null;
-  if (group.isGroup) return { isGroup: true, other: null };
   const me = getAccessTokenUserId();
   const others = group.members.filter((member) => member.user.id !== me);
-  return { isGroup: false, other: others.length === 1 ? others[0].user.id : null };
+  return { isGroup: group.isGroup, other: others.length === 1 ? others[0].user.id : null, others: others.length };
 }
 
 /** The loaded DM rows that are not open, or wait for a newer revision; by DM and then by message. */
@@ -143,7 +142,18 @@ export function newConnection(): Promise<void> {
 export function bindOpening(queryClient: QueryClient): () => void {
   client = queryClient;
   configureOpener({ member: async (dm) => (await kindOf(queryClient, dm))?.other ?? null });
-  configureDmSend((dm) => kindOf(queryClient, dm));
+  configureDmSend(
+    (dm) => kindOf(queryClient, dm),
+    // Settings that never came are asked for again
+    () =>
+      void queryClient.refetchQueries(
+        {
+          queryKey: instanceControllerGetPublicSettingsOptions().queryKey,
+          predicate: (query) => query.state.data === undefined,
+        },
+        { cancelRefetch: false },
+      ),
+  );
   const unsubscribeLate = subscribeOpenedLate((dm, opened) => void write(queryClient, dm, opened));
 
   const mark = () => {

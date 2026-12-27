@@ -231,10 +231,111 @@ describe('while encryption is being turned on', () => {
       server.after.delete(call);
       sent = a.send(request({ seen: { encrypted: true, restarts: {} } }));
     });
-    await a.setEncryption(CHAT, OTHER_USER, true);
+    // Turning on reads no records by itself
+    if (call === 'records') a.openChat(CHAT, OTHER_USER);
+    else await a.setEncryption(CHAT, OTHER_USER, true);
+    await until(a, () => sent !== undefined);
+    if (call === 'records') await a.setEncryption(CHAT, OTHER_USER, true);
     await until(a, (s) => s.chats[CHAT]?.mode === 'encrypted' && s.chats[CHAT].turning === null);
-    await sent;
+    expect(await sent).toBeDefined();
     expect(JSON.stringify(bodies)).not.toContain(WORD);
   });
 });
 
+describe('an edit that got no answer', () => {
+  const lost = () =>
+    sdk.messagesControllerUpdate.mockImplementationOnce(async ({ body }) => {
+      bodies.push(body);
+      throw new Error('offline');
+    });
+  const sealedOf = () => sdk.messagesControllerUpdate.mock.calls.map(([call]) => call.body.sealed as string);
+  const stale = (sealed: () => string, revision = 1) =>
+    sdk.messagesControllerUpdate.mockImplementationOnce(async () => ({
+      error: { errorCode: 'E2EE_REVISION_STALE', sealed: sealed(), revision },
+      response: new Response(null, { status: 409 }),
+    }));
+
+  it('posts the same bytes again', async () => {
+    const { a } = await encryptedChat();
+    lost();
+    sdk.messagesControllerUpdate.mockImplementationOnce(async () => {
+      throw new Error('offline');
+    });
+    setTimeout(() => a.reconnected(), 100);
+    expect(await a.send(request({ edit: edit(true) }))).toMatchObject({ type: 'post_failed' });
+    expect(await a.send(request({ edit: edit(true) }))).toMatchObject({ type: 'sent' });
+    const sent = sealedOf();
+    expect(sent.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(sent).size).toBe(1);
+  });
+
+  it('is saved when what is stored are its own bytes', async () => {
+    const { a } = await encryptedChat();
+    lost();
+    await a.send(request({ edit: edit(true) }));
+    stale(() => sealedOf()[0]);
+    expect(await a.send(request({ edit: edit(true) }))).toEqual({ type: 'saved', sealed: sealedOf()[0], revision: 1 });
+  });
+
+  it('with other words since: goes on top of its own earlier one', async () => {
+    const { a } = await encryptedChat();
+    lost();
+    await a.send(request({ edit: edit(true) }));
+    stale(() => sealedOf()[0]);
+    const other = request({ edit: edit(true), spans: [{ type: SpanType.PLAINTEXT, text: 'melon' }] });
+    expect(await a.send(other)).toMatchObject({ type: 'sent' });
+    expect(sealedOf()).toHaveLength(3);
+    expect(new Set(sealedOf()).size).toBe(3);
+  });
+});
+
+describe('sends of one chat', () => {
+  const slow = (ms: number) =>
+    sdk.messagesControllerCreateDirectMessage.mockImplementation(async ({ body }) => {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      bodies.push(body);
+      return stored();
+    });
+
+  it('go one after another, in the order written', async () => {
+    const { a } = await both();
+    let waits = 60;
+    sdk.messagesControllerCreateDirectMessage.mockImplementation(async ({ body }) => {
+      await new Promise((resolve) => setTimeout(resolve, (waits -= 20)));
+      bodies.push(body);
+      return stored();
+    });
+    const sent = [request(), request(), request()];
+    await Promise.all(sent.map((one) => a.send(one)));
+    expect((bodies as { clientNonce: string }[]).map((body) => body.clientNonce)).toEqual(sent.map((one) => one.id));
+  });
+
+  it.each(['the leading tab', 'a following tab'])('each has its time from its turn, in %s', async (where) => {
+    const { mine, session } = await both();
+    await Promise.all(browsers.map((one) => one.close()));
+    const lead = mine.tab(session, { tapTimeout: 600, channel: () => new BroadcastChannel('turns') });
+    await until(lead, listed);
+    let from = lead;
+    if (where === 'a following tab') {
+      from = mine.tab(session, { tapTimeout: 600, channel: () => new BroadcastChannel('turns') });
+      await until(from, (s) => s.phase === 'follower' && !!s.leader);
+    }
+    slow(450);
+    const all = await Promise.all([from.send(request()), from.send(request())]);
+    expect(all.map((one) => one?.type)).toEqual(['sent', 'sent']);
+  });
+});
+
+describe('a refusal of a readable message', () => {
+  it('brings the server’s words; of a sealed one none', async () => {
+    const { a } = await both();
+    sdk.messagesControllerCreateDirectMessage.mockImplementation(async () => ({
+      error: { errorCode: 'QUOTE_NOT_FOUND', message: 'That message is gone.' },
+      response: new Response(null, { status: 404 }),
+    }));
+    expect(await a.send(request())).toMatchObject({ type: 'post_failed', message: 'That message is gone.' });
+    await a.setEncryption(CHAT, OTHER_USER, true);
+    await until(a, (s) => s.chats[CHAT]?.mode === 'encrypted' && s.chats[CHAT].turning === null);
+    expect(await a.send(request())).toMatchObject({ type: 'post_failed', message: null });
+  });
+});

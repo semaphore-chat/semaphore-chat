@@ -849,17 +849,25 @@ export class DeviceEngine {
     });
   }
 
+  /** By chat: the sends this tab handed on that have no answer yet. */
+  private handed = new Map<string, number>();
+
   private forward(tap: Tap, until: number, limit: number): Promise<TapAnswer | null> {
     const channel = this.channel;
     if (channel === null || this.stopping.signal.aborted) return Promise.resolve(null);
+    // A send waits its turn behind the chat's others, so its answer may take as long as theirs too
+    const chat = tap.what === 'send' ? tap.request.chat : null;
+    const ahead = chat === null ? 0 : (this.handed.get(chat) ?? 0);
+    if (chat !== null) this.handed.set(chat, ahead + 1);
     const request = crypto.randomUUID();
     return new Promise((resolve) => {
       const answer = (value: TapAnswer | null) => {
         clearTimeout(timer);
         this.sent.delete(request);
+        if (chat !== null) this.handed.set(chat, this.handed.get(chat)! - 1);
         resolve(value);
       };
-      const timer = setTimeout(() => answer(null), limit);
+      const timer = setTimeout(() => answer(null), limit * (ahead + 1));
       this.sent.set(request, answer);
       channel.postMessage({ type: 'tap', request, tap, until } satisfies Followed);
     });

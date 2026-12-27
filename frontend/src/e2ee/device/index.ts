@@ -10,6 +10,7 @@ import type { Point } from '../rules';
 import type { SendRequest } from '../chat/outbox';
 import { onE2eeNeed } from './need';
 import { OFF_SNAPSHOT, type E2eeSnapshot, type TapAnswer } from './snapshot';
+import { wasKept } from './remembered';
 import { DeviceStore } from './store';
 
 export type * from './snapshot';
@@ -215,20 +216,24 @@ export function e2eeResume(): void {
   engine?.resume();
 }
 
-/** `unknown`: the look itself failed, which says nothing about what is stored. */
+/** `unknown`: not looked yet. */
 export type KeptChats = 'keeps' | 'nothing' | 'unknown';
+
+/** Shorter than a send waits, so that one written meanwhile still goes. */
+const LOOK_MS = 5_000;
 
 /**
  * Whether this browser keeps chats of this user, whatever the server's setting says. Only
- * `nothing` lets a chat count as never encrypted here.
+ * `nothing` lets a chat count as never encrypted here. Where the store can't be looked at, the
+ * mark written with what was stored says.
  */
-export async function e2eeKeepsChats(userId: string): Promise<KeptChats> {
-  const store = new DeviceStore();
+export async function e2eeKeepsChats(userId: string): Promise<'keeps' | 'nothing'> {
+  const store = new DeviceStore(undefined, LOOK_MS);
   try {
     return (await store.keepsChats(userId)) ? 'keeps' : 'nothing';
   } catch (error) {
     logger.warn('[e2ee] could not look for stored chats', (error as Error)?.name);
-    return 'unknown';
+    return wasKept(userId) ? 'keeps' : 'nothing';
   } finally {
     store.close();
   }

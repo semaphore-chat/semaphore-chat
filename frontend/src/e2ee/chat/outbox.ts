@@ -74,7 +74,16 @@ export type SendAnswer =
   | { readonly type: 'sent'; readonly message: MessageDto }
   /** `encrypted`: this message may no longer go readable. */
   | { readonly type: 'blocked'; readonly blocked: SendBlocked; readonly encrypted: boolean }
-  | { readonly type: 'post_failed'; readonly status: number | null; readonly code: string | null; readonly encrypted: boolean }
+  /** `message`: the server's words, of a readable message only. */
+  | {
+      readonly type: 'post_failed';
+      readonly status: number | null;
+      readonly code: string | null;
+      readonly message: string | null;
+      readonly encrypted: boolean;
+    }
+  /** An edit that was stored before: its answer was lost then. */
+  | { readonly type: 'saved'; readonly sealed: string; readonly revision: number }
   /** An edit of a sealed message that another of my devices edited: what is stored now. */
   | { readonly type: 'conflict'; readonly sealed: string; readonly revision: number }
   | { readonly type: 'other_person' };
@@ -132,9 +141,25 @@ type Made = OpenKey & { readonly ref: string };
 /** `stale`: ask the gate again; `again`: the same; else how it ended. */
 type KeyOutcome = Made | 'stale' | 'again' | SendAnswer;
 
+/** Bytes posted as an edit that no answer has settled. */
+interface SentEdit {
+  /** The key, the message's revision and the hash of its content: the same three, the same bytes. */
+  readonly of: string;
+  readonly content: string;
+  readonly bytes: string;
+}
+
+/** A hash of what an edit says: the text itself is not held on to. */
+async function fingerprint(content: e2ee.MessageContent): Promise<string> {
+  const text = new TextEncoder().encode(JSON.stringify(content));
+  return b64(new Uint8Array(await crypto.subtle.digest('SHA-256', text)));
+}
+
 export class Outbox {
   private readonly host: OutboxHost;
   private readonly tails = new Map<string, Promise<unknown>>();
+  /** By the edited message's id. */
+  private readonly edits = new Map<string, SentEdit[]>();
 
   constructor(host: OutboxHost) {
     this.host = host;
@@ -143,7 +168,9 @@ export class Outbox {
   /** Null: it could not be done in time, and nothing says whether it may be tried. */
   send(request: SendRequest, until: number): Promise<SendAnswer | null> {
     const before = this.tails.get(request.chat) ?? Promise.resolve();
-    const result = before.then(() => this.run(request, until));
+    // Its time counts from its turn: waiting behind others takes none of it
+    const time = until - Date.now();
+    const result = before.then(() => this.run(request, Date.now() + time));
     const tail: Promise<unknown> = result
       .catch(() => {})
       .then(() => {
@@ -181,6 +208,8 @@ export class Outbox {
     let limited = false;
     // Once sealed, or refused as encrypted, whatever a later round says of it
     let bound = false;
+    /** Grows where the stored revision turns out to be an earlier save of this edit. */
+    let revision = request.edit?.revision ?? 0;
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const asked = await host.step(until, async () => {
         const gate = await host.commit((state) => outgoing(state, id, Math.floor(Date.now() / 1000)));
@@ -217,7 +246,9 @@ export class Outbox {
         }
         if ('type' in made) return made;
         key = made;
-        const bytes = await this.seal(request, key, content);
+        const bytes = request.edit
+          ? await this.editBytes(request, key, content, revision)
+          : await this.seal(request, key, content, 0);
         if (bytes === null) return refuse('too_long');
         body = { kind: 'sealed', bytes };
       } else {
@@ -243,10 +274,18 @@ export class Outbox {
       const reply = await posted.reply;
 
       if (reply.ok) {
+        if (request.edit) this.edits.delete(request.edit.message);
         await this.change(until, { type: 'done', message: id });
         return { type: 'sent', message: reply.message };
       }
-      const failed: SendAnswer = { type: 'post_failed', status: reply.status, code: reply.code, encrypted };
+      const words = (reply.body as { message?: unknown } | null)?.message;
+      const failed: SendAnswer = {
+        type: 'post_failed',
+        status: reply.status,
+        code: reply.code,
+        message: !encrypted && typeof words === 'string' ? words : null,
+        encrypted,
+      };
       const { status, code } = reply;
       if (status === null || status === 401 || status >= 500) {
         // Once more on a new connection, under the same id; the rules are told nothing
@@ -269,8 +308,20 @@ export class Outbox {
         continue;
       }
       if (code === 'E2EE_REVISION_STALE') {
-        await this.change(until, { type: 'done', message: id });
         const stored = reply.body as { sealed?: unknown; revision?: unknown } | null;
+        const sent = this.edits.get(request.edit?.message ?? '') ?? [];
+        const own = sent.find((one) => one.bytes === stored?.sealed);
+        if (own && typeof stored?.revision === 'number') {
+          if (own.content !== (await fingerprint(contentOf(request)))) {
+            // Other words than were stored: saved on top of my own
+            revision = stored.revision;
+            continue;
+          }
+          this.edits.delete(request.edit!.message);
+          await this.change(until, { type: 'done', message: id });
+          return { type: 'saved', sealed: own.bytes, revision: stored.revision };
+        }
+        await this.change(until, { type: 'done', message: id });
         return typeof stored?.sealed === 'string' && typeof stored.revision === 'number'
           ? { type: 'conflict', sealed: stored.sealed, revision: stored.revision }
           : failed;
@@ -404,7 +455,7 @@ export class Outbox {
         await host.step(until, async () => host.registerAgain());
         return { type: 'blocked', blocked: { why: 'waiting' }, encrypted: true };
       }
-      return { type: 'post_failed', status: reply.status, code: reply.code, encrypted: true };
+      return { type: 'post_failed', status: reply.status, code: reply.code, message: null, encrypted: true };
     }
     const ref = b64(outer.keyRef);
     const header: e2ee.Header = { ...outer, writer: keys.sign.public };
@@ -416,12 +467,34 @@ export class Outbox {
     return noted ? { header, key: made.value.key, ref } : failed;
   }
 
-  private async seal(request: SendRequest, key: OpenKey, content: e2ee.MessageContent): Promise<string | null> {
+  /** An edit tried again posts the bytes it posted before: the server takes those as stored. */
+  private async editBytes(
+    request: SendRequest,
+    key: Made,
+    content: e2ee.MessageContent,
+    revision: number,
+  ): Promise<string | null> {
+    const hash = await fingerprint(content);
+    const of = `${key.ref} ${revision} ${hash}`;
+    const message = request.edit!.message;
+    const sent = this.edits.get(message) ?? [];
+    const before = sent.find((one) => one.of === of);
+    if (before) return before.bytes;
+    const bytes = await this.seal(request, key, content, revision + 1);
+    if (bytes !== null) this.edits.set(message, [...sent, { of, content: hash, bytes }]);
+    return bytes;
+  }
+
+  private async seal(
+    request: SendRequest,
+    key: OpenKey,
+    content: e2ee.MessageContent,
+    revision: number,
+  ): Promise<string | null> {
     const keys = this.host.keys();
     const target = request.edit?.message ?? request.id;
     const message = uuid(target) as e2ee.MessageId | null;
     if (!keys || !message) return null;
-    const revision = request.edit ? request.edit.revision + 1 : 0;
     const sealed = await sealMessage(
       keys.sign,
       key.header,

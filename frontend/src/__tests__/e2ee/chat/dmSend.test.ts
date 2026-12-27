@@ -14,10 +14,12 @@ const engine = vi.hoisted(() => ({
   e2eeDrop: vi.fn(),
   e2eeOpenChat: vi.fn(),
   update: vi.fn(),
+  records: vi.fn(async () => ({ data: { records: [] }, response: new Response(null, { status: 200 }) })),
 }));
 vi.mock('../../../api-client/sdk.gen', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   messagesControllerUpdate: engine.update,
+  e2EeRecordsControllerGetRecords: engine.records,
 }));
 vi.mock('../../../e2ee/device', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -116,11 +118,11 @@ describe('through the engine', () => {
     expect(engine.e2eeSend).toHaveBeenCalledTimes(1);
   });
 
-  it('stops when the other member is not the one the device holds', async () => {
+  it('holds to the member the device holds, whoever the DM list names', async () => {
     engine.snapshot = snapshot({ chats: { [CHAT]: chatView('encrypted') } });
     dm({ isGroup: false, other: 'somebody' });
-    expect((await sendDm(socket, payload())).success).toBe(false);
-    expect(engine.e2eeSend).not.toHaveBeenCalled();
+    await sendDm(socket, payload());
+    expect(engine.e2eeSend.mock.calls[0][0]).toMatchObject({ with: 'them' });
     expect(emit).not.toHaveBeenCalled();
   });
 

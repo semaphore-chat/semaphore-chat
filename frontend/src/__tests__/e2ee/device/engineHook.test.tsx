@@ -57,6 +57,7 @@ let locks: LockManager;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   settings.value = undefined;
   factory = new IDBFactory();
   opened = vi.spyOn(factory, 'open');
@@ -171,9 +172,10 @@ describe('a browser that keeps chats', () => {
     hook.unmount();
   });
 
-  it('says it could not look, which is not that nothing is kept', async () => {
+  it('answers a failed look by what was stored before', async () => {
     vi.spyOn(DeviceStore.prototype, 'keepsChats').mockRejectedValueOnce(new Error('blocked'));
-    expect(await e2eeKeepsChats(USER)).toBe('unknown');
+    // Nothing was ever stored here: a failed look finds nothing
+    expect(await e2eeKeepsChats(USER)).toBe('nothing');
     expect(await e2eeKeepsChats(USER)).toBe('nothing');
     await keep();
     expect(await e2eeKeepsChats(USER)).toBe('keeps');
