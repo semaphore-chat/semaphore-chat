@@ -66,7 +66,7 @@ pub(super) struct Seat {
 pub(super) struct Several {
     parked: Vec<Seat>,
     /// Every server, in the list's order.
-    order: Vec<ServerId>,
+    pub(super) order: Vec<ServerId>,
     /// The list's names and saved communities, for a server that hasn't listed its own.
     listed: Vec<servers::ServerEntry>,
     pins: Vec<Pin>,
@@ -76,6 +76,45 @@ pub(super) struct Several {
     call_of: Option<ServerId>,
     /// The start went to another server because the one on screen couldn't be reached.
     fell_back: bool,
+    pub(super) inbox: super::several_inbox::CombinedInbox,
+    /// "New message" with several servers: the server it starts on, and its dialog.
+    pub(super) new_message: Option<super::several_friends::NewMessage>,
+    /// The combined screens' parts to rebuild on the next frame.
+    stale: Stale,
+    #[cfg(test)]
+    pub(super) built: Built,
+}
+
+/// Which combined screens something changed.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Stale {
+    /// The dock and "All", on every page.
+    pub(super) servers: bool,
+    pub(super) inbox: bool,
+    pub(super) friends: bool,
+    pub(super) settings: bool,
+}
+
+impl Stale {
+    pub(super) const ALL: Self = Self {
+        servers: true,
+        inbox: true,
+        friends: true,
+        settings: true,
+    };
+
+    fn any(self) -> bool {
+        self.servers || self.inbox || self.friends || self.settings
+    }
+}
+
+/// What was built, for tests: how often each, and each count given to the tray.
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct Built {
+    pub(super) servers: usize,
+    pub(super) inbox: usize,
+    pub(super) badges: RefCell<Vec<u32>>,
 }
 
 /// Every server's files, for pictures drawn from a server that isn't on screen.
@@ -298,6 +337,17 @@ impl AppRoot {
                 .cores(cx)
                 .iter()
                 .any(|(_, core)| core.incoming_call().is_some())
+    }
+
+    /// A server's address, on screen or waiting.
+    pub(super) fn url_of(&self, id: &ServerId, cx: &App) -> Option<String> {
+        let server = if *id == self.server_id(cx) {
+            self.server.as_ref()
+        } else {
+            self.seat(id, cx)
+                .and_then(|index| self.several.parked[index].server.as_ref())
+        };
+        server.map(|(url, _)| url.clone())
     }
 
     /// The name the device calls a server.
@@ -559,6 +609,11 @@ impl AppRoot {
         self.refresh_stage(cx);
         self.route_pending_link(cx);
         self.catch_up_navigation(window, cx);
+        // Already on Settings there: nothing navigated, and the device's settings may have
+        // changed on another server's screen.
+        if matches!(self.current_route(cx), Some(Route::Settings { .. })) {
+            self.refresh_device_tabs(window, cx);
+        }
         self.push_servers_view(cx);
         cx.notify();
         true
@@ -679,6 +734,9 @@ impl AppRoot {
         // A clip or a send of this server may be what a quit is asking about.
         self.settle_quit_question(cx);
         match event {
+            CoreEvent::ViewChanged {
+                view: ViewKey::Appearance,
+            } if *id == self.look_server(cx) => self.refresh_appearance(cx),
             CoreEvent::Notify { notification } => {
                 if let Some(sound) = notification.sound {
                     self.play(sound);
@@ -747,7 +805,27 @@ impl AppRoot {
                 self.save_communities(id, cx);
                 self.push_servers_view(cx);
             }
-            ViewKey::Session | ViewKey::Badge => self.push_servers_view(cx),
+            ViewKey::Session => {
+                // The server the app takes its colors from may be another one now.
+                self.refresh_appearance(cx);
+                self.push_servers_view(cx);
+            }
+            ViewKey::Badge => self.push_servers_view(cx),
+            ViewKey::DirectMessages | ViewKey::Notifications => self.mark_stale(
+                Stale {
+                    inbox: true,
+                    ..Stale::default()
+                },
+                cx,
+            ),
+            ViewKey::Friends => self.mark_stale(
+                Stale {
+                    inbox: true,
+                    friends: true,
+                    ..Stale::default()
+                },
+                cx,
+            ),
             _ => {}
         }
     }
@@ -817,13 +895,67 @@ impl AppRoot {
         self.several.listed = list.servers;
     }
 
-    /// Whether this server's appearance themes the app: the first in the list's order.
-    pub(super) fn themes_the_app(&self, cx: &App) -> bool {
-        !self.has_several() || self.several.order.first() == Some(&self.server_id(cx))
+    /// The server whose appearance themes the app: the first in the list's order that is
+    /// signed in.
+    pub(super) fn look_server(&self, cx: &App) -> ServerId {
+        if !self.has_several() {
+            return self.server_id(cx);
+        }
+        self.several
+            .order
+            .iter()
+            .find(|id| self.signed_in_core(id, cx).is_some())
+            .cloned()
+            .unwrap_or_else(|| self.server_id(cx))
+    }
+
+    pub(super) fn look_core(&self, cx: &App) -> Option<Arc<Core>> {
+        self.server_root_of(&self.look_server(cx), cx)?
+            .read(cx)
+            .core()
+    }
+
+    /// How a server is, and who is signed in (or was, while it is restored) there.
+    fn server_state(&self, id: &ServerId, core: &Core, cx: &App) -> (ServerState, Option<String>) {
+        if let SessionState::SignedIn { me } = core.session() {
+            let state = match core.connection() {
+                ConnectionState::Connected => ServerState::Online,
+                _ => ServerState::Offline,
+            };
+            return (state, Some(me.username));
+        }
+        // A saved session still being restored isn't signed out.
+        let saved = self
+            .several
+            .listed
+            .iter()
+            .find(|entry| entry.id == *id)
+            .and_then(|entry| entry.account.as_ref())
+            .filter(|_| core.last_sign_out().is_none())
+            .map(|account| account.username.clone());
+        if matches!(self.restore_of(id, cx), Some(Restore::TooOld { .. })) {
+            return (ServerState::TooOld, saved);
+        }
+        match saved {
+            Some(username) => (ServerState::Offline, Some(username)),
+            None => (ServerState::SignedOut, None),
+        }
+    }
+
+    /// Where restoring a server's saved session stands.
+    pub(super) fn restore_of(&self, id: &ServerId, cx: &App) -> Option<&Restore> {
+        if *id == self.server_id(cx) {
+            return Some(&self.restore);
+        }
+        let index = self.seat(id, cx)?;
+        Some(&self.several.parked[index].restore)
     }
 
     /// Every server as the dock and "All" need it, in the list's order.
-    fn server_communities(&self, cx: &App) -> Vec<(ServerCommunities, usize, Option<Arc<Core>>)> {
+    pub(super) fn server_communities(
+        &self,
+        cx: &App,
+    ) -> Vec<(ServerCommunities, usize, Option<Arc<Core>>)> {
         let cores = self.cores(cx);
         self.several
             .order
@@ -832,25 +964,7 @@ impl AppRoot {
             .filter_map(|(index, id)| {
                 let (_, core) = cores.iter().find(|(known, _)| known == id)?;
                 let entry = self.several.listed.iter().find(|entry| entry.id == *id);
-                let (state, username) = match core.session() {
-                    SessionState::SignedIn { me } => {
-                        let state = match core.connection() {
-                            ConnectionState::Connected => ServerState::Online,
-                            _ => ServerState::Offline,
-                        };
-                        (state, Some(me.username))
-                    }
-                    _ => {
-                        // A saved session still being restored isn't signed out.
-                        let saved = entry
-                            .and_then(|entry| entry.account.as_ref())
-                            .filter(|_| core.last_sign_out().is_none());
-                        match saved {
-                            Some(account) => (ServerState::Offline, Some(account.username.clone())),
-                            None => (ServerState::SignedOut, None),
-                        }
-                    }
-                };
+                let (state, username) = self.server_state(id, core, cx);
                 let ready = core.load_state(ViewKey::Communities) == LoadState::Ready;
                 let communities = if ready {
                     core.communities()
@@ -901,14 +1015,8 @@ impl AppRoot {
                 semaphore_core::model::VoiceRoom::Dm { .. } => None,
             });
         let gathered = self.server_communities(cx);
-        let inbox_count = gathered
-            .iter()
-            .filter_map(|(_, _, core)| core.as_ref())
-            .map(|core| {
-                let unread = core.inbox_unread();
-                unread.direct_messages.saturating_add(unread.mentions)
-            })
-            .fold(0u32, u32::saturating_add);
+        let unread = self.combined_unread(cx);
+        let inbox_count = unread.direct_messages.saturating_add(unread.mentions);
         let marks: Vec<(ServerId, ServerMark)> = gathered
             .iter()
             .map(|(server, index, _)| {
@@ -941,7 +1049,11 @@ impl AppRoot {
             .into_iter()
             .filter_map(|entry| {
                 let reconnecting = servers.iter().any(|server| {
-                    server.server.id == entry.server && server.server.state == ServerState::Offline
+                    server.server.id == entry.server
+                        && matches!(
+                            server.server.state,
+                            ServerState::Offline | ServerState::TooOld
+                        )
                 });
                 Some(DockPin {
                     mark: mark(&entry.server)?,
@@ -993,25 +1105,81 @@ impl AppRoot {
         })
     }
 
-    /// Gives the shell on screen the dock and "All" of every server.
+    /// Something about the servers changed: the screens that show them all are rebuilt on the
+    /// next frame. What must not wait for one (a dialog of a signed-out server, the badge) is
+    /// done at once.
     pub(super) fn push_servers_view(&mut self, cx: &mut Context<Self>) {
         if !self.has_several() {
             return;
         }
-        let view = self.servers_view(cx).map(Rc::new);
-        if let Some(shell) = self.shell.clone() {
-            shell.update(cx, |shell, cx| shell.set_servers(view, cx));
-        }
+        self.end_new_message(cx);
         self.refresh_badge(cx);
+        self.mark_stale(Stale::ALL, cx);
     }
 
-    /// The window and tray badge: every server's together.
+    /// Rebuilds `parts` on the next frame, once however many events ask before it.
+    pub(super) fn mark_stale(&mut self, parts: Stale, cx: &mut Context<Self>) {
+        if !self.has_several() {
+            return;
+        }
+        let stale = &mut self.several.stale;
+        let asked = stale.any();
+        stale.servers |= parts.servers;
+        stale.inbox |= parts.inbox;
+        stale.friends |= parts.friends;
+        stale.settings |= parts.settings;
+        cx.notify();
+        if asked {
+            return;
+        }
+        let (window, root) = (self.window, cx.weak_entity());
+        // Deferred: this may run inside the window's own update.
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, _| {
+                    window.on_next_frame(move |_, cx| {
+                        root.update(cx, |root, cx| root.build_stale(cx)).ok();
+                    });
+                })
+                .ok();
+        });
+    }
+
+    /// Those of the stale parts that are on screen. The others are built when they are opened.
+    fn build_stale(&mut self, cx: &mut Context<Self>) {
+        let stale = std::mem::take(&mut self.several.stale);
+        if stale.servers {
+            let view = self.servers_view(cx).map(Rc::new);
+            if let Some(shell) = self.shell.clone() {
+                #[cfg(test)]
+                {
+                    self.several.built.servers += 1;
+                }
+                shell.update(cx, |shell, cx| shell.set_servers(view, cx));
+            }
+        }
+        if stale.inbox {
+            self.push_inbox(cx);
+        }
+        let route = self.current_route(cx);
+        if stale.friends && route == Some(Route::Friends) {
+            self.u9_feed_friends(cx);
+        }
+        if stale.settings && matches!(route, Some(Route::Settings { .. })) {
+            self.push_settings_servers(cx);
+        }
+    }
+
+    pub(super) fn current_route(&self, cx: &App) -> Option<Route> {
+        let shell = self.shell.as_ref()?;
+        Some(shell.read(cx).nav().current().clone())
+    }
+
+    /// The window and tray badge: every server's together, but those with notifications off.
     pub(super) fn refresh_badge(&self, cx: &App) {
-        let count = self
-            .cores(cx)
-            .iter()
-            .map(|(_, core)| core.badge_count())
-            .fold(0u32, u32::saturating_add);
+        let count = self.combined_unread(cx).total;
+        #[cfg(test)]
+        self.several.built.badges.borrow_mut().push(count);
         if let Some(tray) = cx
             .try_global::<crate::desktop::DesktopShell>()
             .and_then(|shell| shell.tray())
@@ -1028,28 +1196,26 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self.seat(id, cx) else {
-            return;
-        };
-        // Nothing of an unreached server can be shown: the retry screen would be a dead end.
-        if self.several.parked[index].shell.is_none()
-            && self.several.parked[index].restore != Restore::Idle
-        {
-            let message = format!("Can't reach {} yet", self.server_name(id, cx));
-            self.toasts()
-                .show(semaphore_ui::kit::ToastRequest::new(message), cx);
-            return;
-        }
-        if !self.show_server(id, window, cx) {
+        if self.seat(id, cx).is_none() {
             return;
         }
         // Its screens first land on their own community; this one was asked for.
-        self.landed = true;
+        if !self.show_from_list(id, window, cx) {
+            return;
+        }
         if let Some(shell) = self.shell.clone() {
             shell.update(cx, |shell, cx| {
                 shell.navigate(Route::Community { community_id }, cx)
             });
         }
+    }
+
+    /// A waiting server not reached yet: it has no screen but the one that retries.
+    pub(super) fn waits_unreached(&self, id: &ServerId, cx: &App) -> bool {
+        self.seat(id, cx).is_some_and(|index| {
+            let seat = &self.several.parked[index];
+            seat.shell.is_none() && seat.restore != Restore::Idle
+        })
     }
 
     /// The server a waiting notification is for, shown.

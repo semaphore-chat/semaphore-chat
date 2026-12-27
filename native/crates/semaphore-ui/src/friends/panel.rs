@@ -1,12 +1,12 @@
 //! `FriendsPanel` drawn: the header (title, tabs, Add friend), the search, and the tab's list.
 
-use super::{Confirming, FriendsEvent, FriendsPanel, FriendsTab};
+use super::{Confirming, FriendsEvent, FriendsPanel, FriendsServer, FriendsTab};
 use crate::community_settings::common::Confirm;
-use crate::dms::face::{presence_of, user_face};
+use crate::dms::face::{presence_of, user_face_of};
 use crate::dms::names::user_name;
 use crate::kit::{
     AvatarSize, Button, ControlSize, FieldShape, Icon, IconButton, IconButtonVariant, Menu,
-    MenuItem, Presence, Skeleton, TabItem, Tabs, TextField, Variant, spacing, text,
+    MenuItem, Presence, ServerHeading, Skeleton, TabItem, Tabs, TextField, Variant, spacing, text,
 };
 use crate::messages::TimeFormat;
 use crate::panel::common::{error_block_lounge, is_phone};
@@ -16,6 +16,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::friends::{friends_list, no_match};
 use semaphore_core::model::{FriendRequestRow, FriendRow, LoadState, UserView};
+use semaphore_core::servers::ServerId;
+use semaphore_core::servers::merge::ServerState;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     DENSITY_TOUCH_LIST_ROW_MD, ICON_LG, ICON_XL, RADIUS_FULL, RADIUS_MD,
@@ -70,7 +72,7 @@ pub fn last_seen(now_ms: i64, seen_ms: Option<i64>) -> String {
 
 /// A list section's heading: "Incoming 2", or an instance with its dot and count.
 pub(crate) fn section_label(
-    id: &'static str,
+    id: SharedString,
     label: String,
     count: Option<usize>,
     dot: Option<Hsla>,
@@ -119,6 +121,7 @@ pub(crate) fn person_row(
     touch: bool,
     actions: Vec<AnyElement>,
     on_click: Option<RowClick>,
+    server: Option<&ServerId>,
     cx: &App,
 ) -> AnyElement {
     let sem = cx.sem();
@@ -146,7 +149,7 @@ pub(crate) fn person_row(
         .rounded(px(RADIUS_MD))
         .when(busy, |row| row.opacity(0.5))
         .when(!busy, |row| row.hover(move |style| style.bg(hover)))
-        .child(user_face(user, AvatarSize::Lg, online, cx))
+        .child(user_face_of(server, user, AvatarSize::Lg, online, cx))
         .child(
             div()
                 .flex_1()
@@ -243,17 +246,29 @@ impl FriendsPanel {
     ) -> AnyElement {
         let sem = cx.sem().clone();
         let name = user_name(&row.user);
+        // With several servers the same ids can be on each: the server tells them apart.
+        let server = self.drawing.clone();
         let id = row.friendship_id.clone();
+        let key = self.key(&id);
         let user_id = row.user.id.clone();
         let busy = row.busy;
-        let secondary = if row.online {
+        // Nothing is known of who is online on a server that can't be reached.
+        let unreached = server.as_ref().is_some_and(|id| {
+            self.server(id)
+                .is_some_and(|server| server.friends.server.state != ServerState::Online)
+        });
+        let secondary = if unreached {
+            row.status
+                .clone()
+                .unwrap_or_else(|| format!("@{}", row.user.username))
+        } else if row.online {
             let word = if row.idle { "Idle" } else { "Online" };
             row.status.clone().unwrap_or_else(|| word.to_owned())
         } else {
             last_seen(now, row.last_seen_ms)
         };
         let message = IconButton::new(
-            ElementId::Name(format!("friend-message-{id}").into()),
+            ElementId::Name(format!("friend-message-{key}").into()),
             LoungeIcon::MessageSquare,
             format!("Message {name}"),
         )
@@ -263,16 +278,18 @@ impl FriendsPanel {
         .disabled(busy)
         .on_click(cx.listener({
             let user_id = user_id.clone();
+            let server = server.clone();
             move |_, _, _, cx| {
                 cx.stop_propagation();
-                cx.emit(FriendsEvent::Message {
+                let event = FriendsEvent::Message {
                     user_id: user_id.clone(),
-                })
+                };
+                cx.emit(event.on(server.clone()))
             }
         }));
-        let menu_open = self.menu.as_deref() == Some(id.as_str());
+        let menu_open = self.menu.as_deref() == Some(key.as_str());
         let more = IconButton::new(
-            ElementId::Name(format!("friend-more-{id}").into()),
+            ElementId::Name(format!("friend-more-{key}").into()),
             LoungeIcon::Ellipsis,
             format!("More for {name}"),
         )
@@ -283,13 +300,13 @@ impl FriendsPanel {
         .popup_open(menu_open)
         .disabled(busy)
         .on_click(cx.listener({
-            let id = id.clone();
+            let key = key.clone();
             move |panel, _, _, cx| {
                 cx.stop_propagation();
-                panel.menu = if panel.menu.as_deref() == Some(id.as_str()) {
+                panel.menu = if panel.menu.as_deref() == Some(key.as_str()) {
                     None
                 } else {
-                    Some(id.clone())
+                    Some(key.clone())
                 };
                 cx.notify();
             }
@@ -303,20 +320,25 @@ impl FriendsPanel {
                 .children(menu)
                 .into_any_element(),
         ];
-        let on_click: RowClick = Box::new(cx.listener(move |_, _, _, cx| {
-            cx.emit(FriendsEvent::Message {
-                user_id: user_id.clone(),
-            })
+        let on_click: RowClick = Box::new(cx.listener({
+            let server = server.clone();
+            move |_, _, _, cx| {
+                let event = FriendsEvent::Message {
+                    user_id: user_id.clone(),
+                };
+                cx.emit(event.on(server.clone()))
+            }
         }));
         person_row(
-            SharedString::from(format!("friend-{id}")),
+            SharedString::from(format!("friend-{key}")),
             &row.user,
-            Some(presence_of(row.online, row.idle)),
+            (!unreached).then(|| presence_of(row.online, row.idle)),
             secondary,
             busy,
             touch,
             actions,
             Some(on_click),
+            server.as_ref(),
             cx,
         )
     }
@@ -325,6 +347,8 @@ impl FriendsPanel {
         let name = user_name(&row.user);
         let id = row.friendship_id.clone();
         let user_id = row.user.id.clone();
+        let server = self.drawing.clone();
+        let key = self.key(&id);
         let height = if touch { 48. } else { 36. };
         let (profile, remove, block, close) = (
             cx.weak_entity(),
@@ -333,15 +357,17 @@ impl FriendsPanel {
             cx.weak_entity(),
         );
         let items = vec![
-            MenuItem::new(format!("friend-profile-{id}"), "View profile", {
+            MenuItem::new(format!("friend-profile-{key}"), "View profile", {
                 let user_id = user_id.clone();
+                let server = server.clone();
                 move |_, cx| {
                     profile
                         .update(cx, |panel, cx| {
                             panel.menu = None;
-                            cx.emit(FriendsEvent::OpenProfile {
+                            let event = FriendsEvent::OpenProfile {
                                 user_id: user_id.clone(),
-                            });
+                            };
+                            cx.emit(event.on(server.clone()));
                             cx.notify();
                         })
                         .ok();
@@ -349,11 +375,13 @@ impl FriendsPanel {
             })
             .icon(LoungeIcon::User)
             .min_height(height),
-            MenuItem::new(format!("friend-remove-{id}"), "Remove friend", {
+            MenuItem::new(format!("friend-remove-{key}"), "Remove friend", {
                 let (id, name) = (id.clone(), name.clone());
+                let server = server.clone();
                 move |_, cx| {
                     remove
                         .update(cx, |panel, cx| {
+                            panel.confirming_on = server.clone();
                             panel.confirm(
                                 Confirming::Remove {
                                     friendship_id: id.clone(),
@@ -368,11 +396,13 @@ impl FriendsPanel {
             .icon(LoungeIcon::UserMinus)
             .destructive()
             .min_height(height),
-            MenuItem::new(format!("friend-block-{id}"), "Block", {
+            MenuItem::new(format!("friend-block-{key}"), "Block", {
                 let name = name.clone();
+                let server = server.clone();
                 move |_, cx| {
                     block
                         .update(cx, |panel, cx| {
+                            panel.confirming_on = server.clone();
                             panel.confirm(
                                 Confirming::Block {
                                     user_id: user_id.clone(),
@@ -435,6 +465,8 @@ impl FriendsPanel {
         let sem = cx.sem().clone();
         let name = user_name(&row.user);
         let id = row.friendship_id.clone();
+        let server = self.drawing.clone();
+        let key_of_row = self.key(&id);
         let busy = row.busy;
         let secondary = where_and_when(
             &self.instance,
@@ -447,7 +479,7 @@ impl FriendsPanel {
                       event: FriendsEvent,
                       cx: &mut Context<Self>| {
             IconButton::new(
-                ElementId::Name(format!("request-{key}-{id}").into()),
+                ElementId::Name(format!("request-{key}-{key_of_row}").into()),
                 icon,
                 label,
             )
@@ -455,7 +487,10 @@ impl FriendsPanel {
             .size(Self::control(touch))
             .color(color)
             .disabled(busy)
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
+            .on_click(cx.listener({
+                let server = server.clone();
+                move |_, _, _, cx| cx.emit(event.clone().on(server.clone()))
+            }))
             .into_any_element()
         };
         let actions = if incoming {
@@ -494,7 +529,7 @@ impl FriendsPanel {
             )]
         };
         person_row(
-            SharedString::from(format!("request-{id}")),
+            SharedString::from(format!("request-{key_of_row}")),
             &row.user,
             None,
             secondary,
@@ -502,6 +537,7 @@ impl FriendsPanel {
             touch,
             actions,
             None,
+            server.as_ref(),
             cx,
         )
     }
@@ -554,16 +590,17 @@ impl FriendsPanel {
         } else {
             self.instance.to_string()
         };
-        let mut body = vec![
-            section_label(
-                "friends-group",
+        // A server's group has the server's heading instead.
+        let mut body = Vec::new();
+        if self.drawing.is_none() {
+            body.push(section_label(
+                "friends-group".into(),
                 instance,
                 Some(rows.len()),
                 Some(cx.sem().role.positive),
                 cx,
-            )
-            .into_any_element(),
-        ];
+            ));
+        }
         body.extend(rows.iter().map(|row| self.friend_row(row, now, touch, cx)));
         body
     }
@@ -592,7 +629,7 @@ impl FriendsPanel {
         if !incoming.is_empty() {
             body.push(
                 section_label(
-                    "requests-incoming",
+                    self.key("requests-incoming").into(),
                     "Incoming".into(),
                     Some(incoming.len()),
                     None,
@@ -609,7 +646,7 @@ impl FriendsPanel {
         if !outgoing.is_empty() {
             body.push(
                 section_label(
-                    "requests-sent",
+                    self.key("requests-sent").into(),
                     "Sent".into(),
                     Some(outgoing.len()),
                     None,
@@ -644,21 +681,20 @@ impl FriendsPanel {
         if rows.is_empty() {
             return vec![self.no_match(cx)];
         }
-        let mut body = vec![
-            section_label(
-                "blocked-count",
-                "Blocked".into(),
-                Some(rows.len()),
-                None,
-                cx,
-            )
-            .into_any_element(),
-        ];
+        let mut body = vec![section_label(
+            self.key("blocked-count").into(),
+            "Blocked".into(),
+            Some(rows.len()),
+            None,
+            cx,
+        )];
+        let server = self.drawing.clone();
         for row in rows {
             let name = user_name(&row.user);
             let user_id = row.user.id.clone();
+            let key = self.key(&row.user.id);
             let unblock = Button::new(
-                SharedString::from(format!("blocked-unblock-{}", row.user.id)),
+                SharedString::from(format!("blocked-unblock-{key}")),
                 "Unblock",
             )
             .accessibility_label(format!("Unblock {name}"))
@@ -669,14 +705,18 @@ impl FriendsPanel {
                 ControlSize::Sm
             })
             .loading(row.busy)
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(FriendsEvent::Unblock {
-                    user_id: user_id.clone(),
-                })
+            .on_click(cx.listener({
+                let server = server.clone();
+                move |_, _, _, cx| {
+                    let event = FriendsEvent::Unblock {
+                        user_id: user_id.clone(),
+                    };
+                    cx.emit(event.on(server.clone()))
+                }
             }))
             .into_any_element();
             body.push(person_row(
-                SharedString::from(format!("blocked-{}", row.user.id)),
+                SharedString::from(format!("blocked-{key}")),
                 &row.user,
                 None,
                 format!("@{}", row.user.username),
@@ -684,6 +724,7 @@ impl FriendsPanel {
                 touch,
                 vec![unblock],
                 None,
+                server.as_ref(),
                 cx,
             ));
         }
@@ -692,6 +733,7 @@ impl FriendsPanel {
 
     fn confirm_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let confirming = self.confirming.clone()?;
+        let server = self.confirming_on.clone();
         let (confirm, cancel) = (cx.weak_entity(), cx.weak_entity());
         let (dialog, event) = match confirming {
             Confirming::Remove {
@@ -725,7 +767,7 @@ impl FriendsPanel {
                         confirm
                             .update(cx, |panel, cx| {
                                 panel.confirming = None;
-                                cx.emit(event.clone());
+                                cx.emit(event.clone().on(server.clone()));
                                 cx.notify();
                             })
                             .ok();
@@ -742,6 +784,93 @@ impl FriendsPanel {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// A row's id, apart from the same one on another server.
+    fn key(&self, id: &str) -> String {
+        match &self.drawing {
+            Some(server) => format!("{server}-{id}"),
+            None => id.to_owned(),
+        }
+    }
+
+    fn tab_body(&self, tab: FriendsTab, touch: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        match tab {
+            FriendsTab::Online | FriendsTab::All => self.friends_body(tab, touch, cx),
+            FriendsTab::Pending => self.requests_body(touch, cx),
+            FriendsTab::Blocked => self.blocked_body(touch, cx),
+        }
+    }
+
+    /// The tab over several servers: each with something to show, under its heading. A search
+    /// filters what is loaded and sends nothing.
+    fn grouped_body(&mut self, touch: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let tab = self.tab;
+        let lists = |list: semaphore_core::friends::FriendsList| {
+            !list.friends.is_empty()
+                || !list.incoming.is_empty()
+                || !list.outgoing.is_empty()
+                || !list.blocked.is_empty()
+        };
+        // Nothing anywhere: the tab's own empty state, as with one server.
+        if !lists(friends_list(&self.view, tab, "")) && !self.servers.iter().any(unsettled) {
+            return self.tab_body(tab, touch, cx);
+        }
+        let mut body = Vec::new();
+        for server in self.servers.clone() {
+            let status = &server.friends.server;
+            let view = &server.friends.view;
+            let shown = lists(friends_list(view, tab, &self.query));
+            if !shown && !unsettled(&server) {
+                continue;
+            }
+            let heading = ServerHeading::new(server.mark.clone())
+                .username(server.username.clone())
+                .state(status.state.label());
+            body.push(
+                div()
+                    .id(SharedString::from(format!("friends-server-{}", status.id)))
+                    .child(heading)
+                    .into_any_element(),
+            );
+            if !shown {
+                let line = match view.state {
+                    LoadState::Failed { .. } => "Couldn't load friends",
+                    _ => "Loading friends…",
+                };
+                body.push(
+                    text(Variant::Body2, line)
+                        .px(spacing(1.5))
+                        .py(spacing(1.))
+                        .text_color(cx.sem().role.text_secondary)
+                        .into_any_element(),
+                );
+                if matches!(view.state, LoadState::Failed { .. }) {
+                    body.push(
+                        Button::new(
+                            SharedString::from(format!("friends-retry-{}", status.id)),
+                            "Try again",
+                        )
+                        .text()
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(FriendsEvent::Retry)))
+                        .into_any_element(),
+                    );
+                }
+                continue;
+            }
+            let all = std::mem::replace(&mut self.view, view.clone());
+            let instance = std::mem::replace(&mut self.instance, server.instance.clone().into());
+            self.drawing = Some(status.id.clone());
+            body.extend(self.tab_body(tab, touch, cx));
+            self.drawing = None;
+            self.instance = instance;
+            self.view = all;
+        }
+        if body.is_empty() {
+            return vec![self.no_match(cx)];
+        }
+        body
     }
 
     fn header(&self, touch: bool, cx: &mut Context<Self>) -> Div {
@@ -917,13 +1046,29 @@ impl Render for FriendsPanel {
                 cx.listener(|_, _, _, cx| cx.emit(FriendsEvent::Retry)),
                 cx,
             )],
-            (LoadState::Ready, None) => match self.tab {
-                FriendsTab::Online => self.friends_body(FriendsTab::Online, touch, cx),
-                FriendsTab::All => self.friends_body(FriendsTab::All, touch, cx),
-                FriendsTab::Pending => self.requests_body(touch, cx),
-                FriendsTab::Blocked => self.blocked_body(touch, cx),
-            },
+            (LoadState::Ready, None) if self.servers.is_empty() => {
+                self.tab_body(self.tab, touch, cx)
+            }
+            (LoadState::Ready, None) => self.grouped_body(touch, cx),
         };
+        // The servers whose friends can't be read, on one line over the list.
+        let notice = semaphore_core::servers::merge::servers_notice(
+            self.servers.iter().map(|server| &server.friends.server),
+        )
+        .map(|notice| {
+            div()
+                .id("friends-servers-notice")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(notice.clone())
+                .px(spacing(2.))
+                .pb(spacing(0.5))
+                .child(
+                    text(Variant::Body2, notice)
+                        .whitespace_normal()
+                        .text_color(cx.sem().role.text_secondary),
+                )
+        });
         let confirm = self.confirm_dialog(cx);
         div()
             .id("friends-panel")
@@ -934,6 +1079,7 @@ impl Render for FriendsPanel {
             .flex()
             .flex_col()
             .child(header)
+            .children(notice)
             .children(search)
             .child(
                 div()
@@ -949,4 +1095,11 @@ impl Render for FriendsPanel {
             )
             .children(confirm)
     }
+}
+
+/// A server that is reached but hasn't listed its friends: its group says so.
+fn unsettled(server: &FriendsServer) -> bool {
+    server.me.is_some()
+        && server.friends.server.state == ServerState::Online
+        && server.friends.view.state != LoadState::Ready
 }

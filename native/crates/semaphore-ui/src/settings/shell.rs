@@ -1,13 +1,15 @@
 //! The shell: a nav column beside the open tab, as the web's `FormPageShell`; on a phone a list of
 //! the tabs to tap into, with a back button. Also the pieces every tab is drawn with.
 
-use super::{SettingsScreen, SettingsShellEvent, SettingsTab};
-use crate::kit::{ListRow, Switch, TabItem, Tabs, Variant, spacing, text};
+use super::{ServerPage, SettingsScreen, SettingsServer, SettingsShellEvent, SettingsTab};
+use crate::kit::{ListRow, ServerHeading, Switch, TabItem, Tabs, Variant, spacing, text};
 use crate::panel::common::{design_icon, icon_button, is_phone};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::servers::ServerId;
+use semaphore_core::servers::merge::{ServerState, THIS_APP};
 use semaphore_design::LoungeIcon;
 
 fn tab_icon(tab: SettingsTab) -> LoungeIcon {
@@ -70,36 +72,7 @@ impl SettingsScreen {
                 )
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsShellEvent::Close))),
             );
-        let rows = SettingsTab::ALL.into_iter().map(|tab| {
-            let view = cx.weak_entity();
-            let mut row = ListRow::new(
-                SharedString::from(format!("settings-tab-{}", tab.key())),
-                tab.label(),
-            )
-            .leading(design_icon(
-                tab_icon(tab),
-                22.,
-                // The selected row is the accent pill: its ink reads on it.
-                if !phone && tab == self.tab {
-                    sem.role.on_accent
-                } else {
-                    sem.role.text_secondary
-                },
-            ))
-            .selected(!phone && tab == self.tab)
-            .on_click(move |_, cx| {
-                view.update(cx, |screen, cx| screen.pick(tab, cx)).ok();
-            });
-            if phone {
-                row = row.trailing(design_icon(
-                    LoungeIcon::ChevronRight,
-                    22.,
-                    sem.role.text_secondary,
-                ));
-            }
-            row
-        });
-        div()
+        let nav = div()
             .id("settings-nav")
             .test_support()
             .role(Role::Navigation)
@@ -107,9 +80,158 @@ impl SettingsScreen {
             .flex()
             .flex_col()
             .size_full()
-            .child(header)
-            .child(div().px(spacing(1.)).flex().flex_col().children(rows))
-            .into_any_element()
+            .child(header);
+        let list = div().px(spacing(1.)).flex().flex_col();
+        let Some(servers) = self.servers.clone() else {
+            let rows = SettingsTab::ALL.map(|tab| self.tab_row(tab, phone, cx));
+            return nav.child(list.children(rows)).into_any_element();
+        };
+        let mut rows = vec![
+            text(Variant::Body2, THIS_APP)
+                .font_weight(FontWeight(600.))
+                .text_color(sem.role.text_secondary)
+                .px(spacing(1.5))
+                .pt(spacing(1.))
+                .pb(spacing(0.5))
+                .into_any_element(),
+        ];
+        rows.extend(
+            SettingsTab::APP
+                .iter()
+                .map(|&tab| self.tab_row(tab, phone, cx).into_any_element()),
+        );
+        for server in &servers.servers {
+            rows.push(
+                ServerHeading::new(server.mark.clone())
+                    .username(server.username.clone())
+                    .state(server.state.clone())
+                    .into_any_element(),
+            );
+            let pages: Vec<ServerPage> = if server.signed_in {
+                std::iter::once(ServerPage::Profile)
+                    .chain(SettingsTab::SERVER.into_iter().map(ServerPage::Tab))
+                    .collect()
+            } else {
+                vec![ServerPage::SignIn]
+            };
+            rows.extend(pages.into_iter().map(|page| {
+                self.server_row(server, &servers.current, page, phone, cx)
+                    .into_any_element()
+            }));
+        }
+        nav.child(
+            list.id("settings-groups")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .pb(spacing(1.))
+                .children(rows),
+        )
+        .into_any_element()
+    }
+
+    /// A row of the list: an icon, a name, and on a phone a sign that it opens a page.
+    fn row(
+        id: SharedString,
+        icon: LoungeIcon,
+        label: &'static str,
+        selected: bool,
+        phone: bool,
+        cx: &App,
+    ) -> ListRow {
+        let sem = cx.sem();
+        let selected = !phone && selected;
+        let row = ListRow::new(id, label)
+            .leading(design_icon(
+                icon,
+                22.,
+                // The selected row is the accent pill: its ink reads on it.
+                if selected {
+                    sem.role.on_accent
+                } else {
+                    sem.role.text_secondary
+                },
+            ))
+            .selected(selected);
+        if phone {
+            row.trailing(design_icon(
+                LoungeIcon::ChevronRight,
+                22.,
+                sem.role.text_secondary,
+            ))
+        } else {
+            row
+        }
+    }
+
+    /// A tab of this screen's own.
+    fn tab_row(&self, tab: SettingsTab, phone: bool, cx: &mut Context<Self>) -> ListRow {
+        let view = cx.weak_entity();
+        Self::row(
+            format!("settings-tab-{}", tab.key()).into(),
+            tab_icon(tab),
+            tab.label(),
+            tab == self.tab,
+            phone,
+            cx,
+        )
+        .on_click(move |_, cx| {
+            view.update(cx, |screen, cx| screen.pick(tab, cx)).ok();
+        })
+    }
+
+    /// A row of one server's group.
+    fn server_row(
+        &self,
+        of: &SettingsServer,
+        current: &ServerId,
+        page: ServerPage,
+        phone: bool,
+        cx: &mut Context<Self>,
+    ) -> ListRow {
+        let (server, mark) = (&of.id, &of.mark);
+        let too_old = of.state.as_deref() == ServerState::TooOld.label();
+        let (key, icon, label) = match page {
+            ServerPage::Profile => ("profile", LoungeIcon::User, "Your profile"),
+            ServerPage::Tab(tab) => (tab.key(), tab_icon(tab), tab.label()),
+            // Leads to the server's own screen, which says what to do.
+            ServerPage::SignIn if too_old => ("sign-in", LoungeIcon::Info, "Details"),
+            ServerPage::SignIn => ("sign-in", LoungeIcon::User, "Sign in"),
+        };
+        let here = server == current;
+        let view = cx.weak_entity();
+        let server = server.clone();
+        Self::row(
+            format!("settings-server-{server}-{key}").into(),
+            icon,
+            label,
+            here && page == ServerPage::Tab(self.tab),
+            phone,
+            cx,
+        )
+        // Told apart from the same page of another server.
+        .label(format!("{label}, {}", mark.name))
+        .on_click(move |_, cx| {
+            let server = server.clone();
+            view.update(cx, |screen, cx| match page {
+                ServerPage::Tab(tab) if here => screen.pick(tab, cx),
+                page => cx.emit(SettingsShellEvent::OpenServer { server, page }),
+            })
+            .ok();
+        })
+    }
+
+    /// The open tab's name, and on a server's page whose it is.
+    fn title(&self) -> SharedString {
+        let server = self
+            .servers
+            .as_ref()
+            .filter(|_| SettingsTab::SERVER.contains(&self.tab))
+            .and_then(|all| all.servers.iter().find(|server| server.id == all.current));
+        match server {
+            Some(server) => format!("{} · {}", self.tab.label(), server.mark.name).into(),
+            None => self.tab.label().into(),
+        }
     }
 }
 
@@ -215,7 +337,7 @@ impl Render for SettingsScreen {
                 })),
             )
             .child(
-                text(Variant::H6, self.tab.label())
+                text(Variant::H6, self.title())
                     .flex_1()
                     .min_w_0()
                     .truncate()

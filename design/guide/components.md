@@ -3192,14 +3192,17 @@ over that server's group of communities.
 
 **Use it when** the app has two or more servers and something on screen could belong
 to any of them: a Dock item (bottom left, with the server in its name and tooltip),
-and a group in "All communities".
+a group in "All communities", on the friends page and in the settings list, and a row
+of the inbox (the mark on the avatar's corner, and the server's name leading the second
+line).
 
 **Do not use it when** there is one server (nothing about servers is drawn), or as
 the only way to say a server's name: whatever carries the mark says the name too.
 
 Stories: `shell-dock-servers-two`, `shell-dock-servers-five-offline`,
 `all-communities-sheet-servers-two`,
-`all-communities-sheet-servers-offline-signed-out`.
+`all-communities-sheet-servers-offline-signed-out`, `shell-inbox-servers-two`,
+`friends-page-servers-two`, `settings-servers-two`.
 
 ## Dock
 

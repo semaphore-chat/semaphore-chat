@@ -8,6 +8,7 @@ use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::UserView;
+use semaphore_core::servers::ServerId;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::BORDER_SELECTED;
 
@@ -32,17 +33,27 @@ pub(crate) fn user_face(
     presence: Option<Presence>,
     cx: &App,
 ) -> Div {
+    user_face_of(None, user, size, presence, cx)
+}
+
+/// [`user_face`], its picture from `server` rather than the server on screen.
+pub(crate) fn user_face_of(
+    server: Option<&ServerId>,
+    user: &UserView,
+    size: AvatarSize,
+    presence: Option<Presence>,
+    cx: &App,
+) -> Div {
     let surface = cx.sem().role.surface;
     let warning = cx.sem().role.warning;
     let dot = (size.px() * 0.3).clamp(10., 14.);
     div()
         .relative()
         .flex_shrink_0()
-        .child(user_avatar(
-            &user_name(user),
-            user.avatar_file_id.as_deref(),
-            size,
-        ))
+        .child(
+            user_avatar(&user_name(user), user.avatar_file_id.as_deref(), size)
+                .of_server(server.cloned()),
+        )
         .when_some(presence, |face, presence| {
             let away = presence == Presence::Away;
             face.child(

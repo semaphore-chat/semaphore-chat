@@ -30,8 +30,8 @@ pub use community_left::{
 pub use dock::{DockCommunity, DockCurrent, DockPin, DockRest, DockStatus, ShellDock};
 pub use inbox::{
     DmAside, DmAsideEvent, DmAsideState, InboxCounts, InboxHome, InboxLeft, InboxLeftEvent,
-    InboxLoad, InboxRow, InboxTab, MentionItem, badge_sum, dm_in_call, inbox_counts, inbox_load,
-    inbox_rows, inbox_time, mention_item, tab_load,
+    InboxLoad, InboxRow, InboxServer, InboxServers, InboxTab, MentionItem, badge_sum, dm_in_call,
+    inbox_counts, inbox_load, inbox_rows, inbox_time, mention_item, tab_load,
 };
 pub use members_island::MembersIsland;
 pub(crate) use user_card::account_state;

@@ -158,6 +158,8 @@ impl AddFriendForm {
             error: None,
             clock: Default::default(),
             time: Default::default(),
+            servers: None,
+            server: None,
             _subscriptions: subscriptions,
         }
     }
@@ -183,7 +185,8 @@ impl AddFriendForm {
                 this.update(cx, |this, cx| {
                     this.debounce = None;
                     if let Some(query) = this.model.debounce_elapsed() {
-                        cx.emit(FriendsEvent::Add(AddFriendEvent::Search { query }));
+                        let event = FriendsEvent::Add(AddFriendEvent::Search { query });
+                        cx.emit(event.on(this.server.clone()));
                     }
                     cx.notify();
                 })
@@ -285,7 +288,7 @@ impl AddFriendForm {
         if self.sending.contains(&user_id) || self.sent.contains(&user_id) {
             return;
         }
-        cx.emit(FriendsEvent::Add(AddFriendEvent::Send { user_id }));
+        cx.emit(FriendsEvent::Add(AddFriendEvent::Send { user_id }).on(self.server.clone()));
     }
 
     fn match_action(&self, user: &UserView, touch: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -324,10 +327,11 @@ impl AddFriendForm {
             .soft()
             .size(size)
             .start_icon(LoungeIcon::Check)
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(FriendsEvent::Accept {
+            .on_click(cx.listener(move |form, _, _, cx| {
+                let event = FriendsEvent::Accept {
                     friendship_id: friendship_id.clone(),
-                })
+                };
+                cx.emit(event.on(form.server.clone()))
             }))
             .into_any_element(),
             MatchState::RequestSent { .. } => div()
@@ -358,10 +362,11 @@ impl AddFriendForm {
                 .soft()
                 .size(size)
                 .loading(busy)
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(FriendsEvent::Unblock {
+                .on_click(cx.listener(move |form, _, _, cx| {
+                    let event = FriendsEvent::Unblock {
                         user_id: user_id.clone(),
-                    })
+                    };
+                    cx.emit(event.on(form.server.clone()))
                 }))
                 .into_any_element()
             }
@@ -425,7 +430,7 @@ impl AddFriendForm {
                 }
                 let mut rows = vec![
                     super::panel::section_label(
-                        "add-friend-count",
+                        "add-friend-count".into(),
                         people_on(options.len(), &self.instance),
                         None,
                         None,
@@ -449,6 +454,7 @@ impl AddFriendForm {
                         touch,
                         vec![action],
                         None,
+                        self.server.as_ref(),
                         cx,
                     ));
                 }
@@ -467,7 +473,7 @@ impl AddFriendForm {
             div()
                 .mt(spacing(1.))
                 .child(super::panel::section_label(
-                    "add-friend-waiting",
+                    "add-friend-waiting".into(),
                     "Waiting for an answer".into(),
                     Some(self.view.outgoing.len()),
                     None,
@@ -495,10 +501,11 @@ impl AddFriendForm {
             })
             .color(sem.role.text_secondary)
             .disabled(row.busy)
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(FriendsEvent::Cancel {
+            .on_click(cx.listener(move |form, _, _, cx| {
+                let event = FriendsEvent::Cancel {
                     friendship_id: id.clone(),
-                })
+                };
+                cx.emit(event.on(form.server.clone()))
             }))
             .into_any_element();
             rows.push(person_row(
@@ -510,6 +517,7 @@ impl AddFriendForm {
                 touch,
                 vec![cancel],
                 None,
+                self.server.as_ref(),
                 cx,
             ));
         }
@@ -522,7 +530,15 @@ impl Render for AddFriendForm {
         let touch = is_phone(window);
         let sem = cx.sem().clone();
         let instance = self.instance.clone();
-        let chip = (!instance.is_empty()).then(|| {
+        // With several servers the choice of one stands where the instance is named.
+        let choice = self.servers.as_ref().map(|servers| {
+            div()
+                .w_full()
+                .px(spacing(1.))
+                .pt(spacing(1.))
+                .child(servers.field("add-friend-server"))
+        });
+        let chip = (choice.is_none() && !instance.is_empty()).then(|| {
             div()
                 .id("add-friend-instance")
                 .test_support()
@@ -599,6 +615,7 @@ impl Render for AddFriendForm {
                         .text_color(sem.role.text_secondary),
                     ),
             )
+            .children(choice)
             .child(
                 div()
                     .w_full()
