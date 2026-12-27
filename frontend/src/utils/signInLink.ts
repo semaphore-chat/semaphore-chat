@@ -146,15 +146,30 @@ export function onOpenedLink(listener: () => void): () => void {
   };
 }
 
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+/** Whether the router would take `path`, the part of a hash before its query, as `/link`. */
+function isLinkPath(path: string): boolean {
+  const parts = path.split('/').map(decodeSegment).filter((part) => part !== '' && part !== '.');
+  return parts.length === 1 && parts[0].toLowerCase() === 'link';
+}
+
 /** Takes the query of a `#/link?…` address out of the address bar and history, and keeps what it said. */
 function takeLinkFromAddressBar(): void {
   const { pathname, search, hash } = window.location;
-  const match = /^#\/link\/?\?(.*)$/is.exec(hash);
-  if (!match) return;
+  const at = hash.indexOf('?');
+  if (at === -1 || !isLinkPath(hash.slice(1, at).split('#')[0])) return;
+  const query = hash.slice(at + 1);
   window.history.replaceState(window.history.state, '', `${pathname}${search}${LINK_PATH}`);
   // A bare "?" is nobody's code.
-  if (match[1] === '') return;
-  opened = readLinkQuery(match[1]);
+  if (query === '') return;
+  opened = readLinkQuery(query);
   listeners.forEach((listener) => listener());
 }
 

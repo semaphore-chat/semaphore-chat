@@ -33,9 +33,10 @@ import {
   readScannedLink,
   readTypedCode,
 } from '../utils/signInLink';
-import { getAccessToken, refreshSession, setAccessToken } from '../utils/tokenService';
+import { settleOwedServerSignOut } from '../utils/serverSignOut';
+import { getAccessToken, markServerSignOutOwed, refreshSession, setAccessToken } from '../utils/tokenService';
 import type { CameraStatus } from './codeScanner';
-import { setCodeSignInName } from './codeSignInNotice';
+import { setCodeSignInNotice } from './codeSignInNotice';
 import { POLL_BACKOFF_MAX_MS, POLL_MS, ask, formatDigits, transient, type Refusal } from './deviceLink';
 import * as words from './deviceLinkWords';
 
@@ -47,6 +48,8 @@ const CONNECT_MS = 5 * 60_000;
 const APPROVED_GRACE_MS = 60_000;
 /** A request that hangs must not stop the waiting. */
 const REQUEST_LIMIT_MS = 30_000;
+/** The profile only names the account: a sign-in that worked is not held up for it. */
+const PROFILE_LIMIT_MS = 5_000;
 
 export type CodeSignInView =
   | { step: 'checking' }
@@ -102,21 +105,47 @@ function base64Url(bytes: Uint8Array): string {
     .replace(/=+$/, '');
 }
 
-/** A session this browser already has: a code must not replace it without a word. */
-async function hasSession(): Promise<boolean> {
-  if (getAccessToken()) return true;
-  return (await refreshSession()).status === 'refreshed';
+/** Whether this browser has a session: a code must not replace one without a word. */
+type Session = 'yes' | 'no' | 'unknown';
+
+/** Only the server refusing the refresh says there is none. */
+async function checkSession(): Promise<Session> {
+  if (getAccessToken()) return 'yes';
+  const { status } = await refreshSession();
+  if (status === 'refreshed') return 'yes';
+  return status === 'rejected' ? 'no' : 'unknown';
 }
 
-/** A request given up on after `REQUEST_LIMIT_MS`. */
-async function within<T>(request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+/** A request given up on after `limit`. */
+async function within<T>(request: (signal: AbortSignal) => Promise<T>, limit = REQUEST_LIMIT_MS): Promise<T> {
   const abort = new AbortController();
-  const hung = setTimeout(() => abort.abort(), REQUEST_LIMIT_MS);
+  const hung = setTimeout(() => abort.abort(), limit);
   try {
     return await request(abort.signal);
   } finally {
     clearTimeout(hung);
   }
+}
+
+/** The username an access token names, or null. Only for saying whose account it is. */
+function usernameIn(token: string): string | null {
+  try {
+    const part = (token.split('.')[1] ?? '').replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Uint8Array.from(atob(part), (c) => c.charCodeAt(0));
+    const { username } = JSON.parse(new TextDecoder().decode(bytes)) as { username?: unknown };
+    return typeof username === 'string' && username ? username : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Signs out the session a redeem made after the screen was left. Its cookie is set already: until the server
+ * confirms, the sign-out stays owed and nothing restores the session.
+ */
+function dropSession(): void {
+  markServerSignOutOwed();
+  void settleOwedServerSignOut();
 }
 
 /** The end a refused request leads to; null when it is worth trying again. A limit ends only the claim. */
@@ -135,7 +164,12 @@ export function useCodeSignIn(): CodeSignIn {
   const [view, setState] = useState<CodeSignInView>({ step: 'checking' });
   const viewRef = useRef(view);
   const settings = useQuery({ ...instanceControllerGetPublicSettingsOptions(), staleTime: 0 });
-  const [session, setSession] = useState<boolean | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [checks, setChecks] = useState(0);
+  /** What "Try again" does after a step that couldn't check for a session. */
+  const again = useRef<() => void>(undefined);
+  /** Drops a redeemed session that this screen hasn't taken yet. */
+  const unfinished = useRef<() => void>(undefined);
   /** Leaving a step takes a new number, so an answer that arrives afterwards changes nothing. */
   const attempt = useRef(0);
   const wake = useRef<() => void>(undefined);
@@ -151,18 +185,30 @@ export function useCodeSignIn(): CodeSignIn {
   const next = useCallback(() => {
     attempt.current += 1;
     wake.current?.();
+    again.current = undefined;
+    unfinished.current?.();
+    unfinished.current = undefined;
     return attempt.current;
   }, []);
 
   useEffect(() => {
     let current = true;
-    void hasSession().then((found) => {
+    void checkSession().then((found) => {
       if (current) setSession(found);
     });
     return () => {
       current = false;
     };
-  }, []);
+  }, [checks]);
+
+  /** The step when there was no answer about the session: nothing goes on, and "Try again" runs `retried`. */
+  const unchecked = useCallback(
+    (retried: () => void) => {
+      again.current = retried;
+      show({ step: 'unavailable', message: words.cantReach(window.location.host), retry: true });
+    },
+    [show],
+  );
 
   // Leaving the screen ends the waiting.
   useEffect(
@@ -197,11 +243,18 @@ export function useCodeSignIn(): CodeSignIn {
   // The first step, once it is known who is here and what the server offers.
   useEffect(() => {
     if (started.current) return;
-    if (session) {
+    if (session === 'yes') {
       forgetOpenedLink();
       show({ step: 'signedIn' });
     } else if (session === null) {
       return;
+    } else if (session === 'unknown') {
+      unchecked(() => {
+        started.current = false;
+        setSession(null);
+        setChecks((n) => n + 1);
+        show({ step: 'checking' });
+      });
     } else if (!loaded) {
       if (unreachable) {
         show({ step: 'unavailable', message: words.cantReach(window.location.host), retry: true });
@@ -215,7 +268,7 @@ export function useCodeSignIn(): CodeSignIn {
       show(fromLink() ?? enter());
     }
     started.current = true;
-  }, [session, loaded, offered, unreachable, show, fromLink]);
+  }, [session, loaded, offered, unreachable, show, fromLink, unchecked]);
 
   // A link opened in this tab while the screen waits for nothing.
   useEffect(
@@ -250,40 +303,64 @@ export function useCodeSignIn(): CodeSignIn {
   );
 
   const redeem = useCallback(
-    async (number: number, code: string, codeVerifier: string, server: string) => {
+    async function redeemApproved(number: number, code: string, codeVerifier: string, server: string) {
+      const current = () => attempt.current === number;
       show({ step: 'signingIn', server });
+      // Again: another tab may have signed in while this one waited.
+      const found = await checkSession();
+      if (!current()) return;
+      if (found === 'yes') return show({ step: 'signedIn' });
+      if (found === 'unknown') return unchecked(() => void redeemApproved(number, code, codeVerifier, server));
       const result = await ask<{ accessToken: string }>(() =>
-        authControllerRedeemDesktopLogin({ body: { code, codeVerifier }, throwOnError: false }),
+        within((signal) =>
+          authControllerRedeemDesktopLogin({ body: { code, codeVerifier }, signal, throwOnError: false }),
+        ),
       );
       if (result.refusal) {
         logger.error('[CodeSignIn] signing in failed:', result.refusal.status || 'no status');
-        if (attempt.current === number) show({ step: 'failed', message: words.CODE_DID_NOT_FINISH });
+        if (current()) show({ step: 'failed', message: words.CODE_DID_NOT_FINISH });
         return;
       }
-      // As a password sign-in. Even with the screen left: the session cookie is set already.
-      setAccessToken(result.data.accessToken);
-      allowAutoLaunch();
+      if (!current()) return dropSession();
+      unfinished.current = dropSession;
+      const { accessToken } = result.data;
+      // With the token by hand: it is stored only if the screen is still here afterwards.
       const profile = await ask<{ username: string; displayName?: string | null }>(() =>
-        userControllerGetProfile({ throwOnError: false }),
+        within(
+          (signal) =>
+            userControllerGetProfile({
+              headers: { Authorization: `Bearer ${accessToken}` },
+              signal,
+              throwOnError: false,
+            }),
+          PROFILE_LIMIT_MS,
+        ),
       );
-      if (!profile.refusal) setCodeSignInName(profile.data.displayName || profile.data.username);
-      if (attempt.current === number) show({ step: 'done' });
+      // Left meanwhile: `next` dropped the session.
+      if (!current()) return;
+      unfinished.current = undefined;
+      // As a password sign-in.
+      setAccessToken(accessToken);
+      allowAutoLaunch();
+      const username = profile.refusal ? usernameIn(accessToken) : profile.data.username;
+      const displayName = profile.refusal ? null : profile.data.displayName;
+      setCodeSignInNotice({ name: username === null ? null : words.accountName(username, displayName) });
+      show({ step: 'done' });
     },
-    [show],
+    [show, unchecked],
   );
 
   /** Claims the code, waits for the answer and signs in. */
   const run = useCallback(
-    async (presented: Presented) => {
+    async function claimAndWait(presented: Presented) {
       const number = next();
       const current = () => attempt.current === number;
       const server = window.location.host;
       show({ step: 'connecting', server, alert: null });
-      if (await hasSession()) {
-        if (current()) show({ step: 'signedIn' });
-        return;
-      }
+      const found = await checkSession();
       if (!current()) return;
+      if (found === 'yes') return show({ step: 'signedIn' });
+      if (found === 'unknown') return unchecked(() => void claimAndWait(presented));
       const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
       const codeChallenge = base64Url(sha256(new TextEncoder().encode(verifier)));
       let deadline = Date.now() + CONNECT_MS;
@@ -357,7 +434,7 @@ export function useCodeSignIn(): CodeSignIn {
         }
       }
     },
-    [next, show, pause, redeem],
+    [next, show, pause, redeem, unchecked],
   );
 
   const counting = view.step === 'waiting';
@@ -445,6 +522,12 @@ export function useCodeSignIn(): CodeSignIn {
 
   const { refetch } = settings;
   const retry = useCallback(() => {
+    const retried = again.current;
+    if (retried) {
+      again.current = undefined;
+      retried();
+      return;
+    }
     started.current = false;
     show({ step: 'checking' });
     void refetch();

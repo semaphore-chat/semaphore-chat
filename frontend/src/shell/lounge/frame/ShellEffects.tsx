@@ -12,8 +12,8 @@ import {
 } from '../../../contexts/noticeChannel';
 import { useThemeColorOverride } from '../../../hooks/useThemeColorMeta';
 import { useReplayClipJobs } from '../../../data/replayClipJobs';
-import { takeCodeSignInName } from '../../../data/codeSignInNotice';
-import { signedInAs } from '../../../data/deviceLinkWords';
+import { useCodeSignInName } from '../../../data/codeSignInNotice';
+import { NOTICE_OK, signedInAs } from '../../../data/deviceLinkWords';
 
 /** The kit's toast has three tones: a warning reads as a plain notice, an error as danger. */
 const TONE: Record<NotificationSeverity, ToastTone> = {
@@ -46,13 +46,15 @@ function useNoticePresenter(): void {
   }, [key, toasts]);
 }
 
-/** After signing in with a code: whose account this is. */
-function useCodeSignInToast(): void {
+/** After signing in with a code: whose account this is. With an action it stays the kit's longest. */
+export function useCodeSignInToast(): void {
   const toasts = useToasts();
+  const name = useCodeSignInName();
   useEffect(() => {
-    const name = takeCodeSignInName();
-    if (name !== null) toasts.show({ id: 'code-sign-in', message: signedInAs(name), tone: 'positive' });
-  }, [toasts]);
+    if (name === null) return;
+    const action = { label: NOTICE_OK, onAction: () => {} };
+    toasts.show({ id: 'code-sign-in', message: signedInAs(name), tone: 'positive', action });
+  }, [name, toasts]);
 }
 
 export function ShellEffects(): null {

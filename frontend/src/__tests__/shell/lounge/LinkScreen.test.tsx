@@ -2,20 +2,29 @@
  * `/#/link` (shell/lounge/auth/LinkScreen over data/codeSignIn) against a mock server: each step, what is sent,
  * what stops when the screen is left, and that nothing secret reaches storage or the console.
  */
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { server } from '../../msw/server';
 import { createTestQueryClient } from '../../test-utils';
 import { renderWithKit } from '../../test-utils/renderWithKit';
 import { LinkScreen } from '../../../shell/lounge/auth/LinkScreen';
 import { LoginScreen } from '../../../shell/lounge/auth/LoginScreen';
-import { takeCodeSignInName } from '../../../data/codeSignInNotice';
+import { takeCodeSignInNotice } from '../../../data/codeSignInNotice';
 import { POLL_MS } from '../../../data/deviceLink';
-import { forgetOpenedLink, installSignInLinkCapture } from '../../../utils/signInLink';
-import { clearTokens, getAccessToken, refreshSession, setAccessToken } from '../../../utils/tokenService';
+import { forgetOpenedLink, installSignInLinkCapture, openedLink } from '../../../utils/signInLink';
+import { ANDROID_APP_PACKAGE } from '../../../utils/desktopLogin';
+import { NATIVE_APP_RELEASE_PAGE } from '../../../utils/nativeApps';
+import {
+  clearTokens,
+  getAccessToken,
+  isServerSignOutOwed,
+  refreshSession,
+  setAccessToken,
+} from '../../../utils/tokenService';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -29,6 +38,18 @@ vi.mock('../../../utils/tokenService', async (importOriginal) => ({
   refreshSession: vi.fn(),
 }));
 vi.mock('../../../shell/loungeRootChunk', () => ({ loadLoungeRoot: vi.fn(async () => ({})) }));
+const leavePage = vi.fn();
+vi.mock('../../../utils/leavePage', () => ({ leavePage: (url: string) => leavePage(url) }));
+const isAndroid = vi.fn(() => false);
+vi.mock('../../../utils/platform', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isAndroid: () => isAndroid(),
+}));
+const logout = vi.fn(async () => true);
+vi.mock('../../../utils/serverSignOut', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  settleOwedServerSignOut: () => logout(),
+}));
 const startScanner = vi.fn();
 vi.mock('../../../data/codeScanner', () => ({ startScanner: (...args: unknown[]) => startScanner(...args) }));
 
@@ -68,6 +89,23 @@ function serve({
 
 const answer = (status: string) => () => HttpResponse.json({ status });
 
+/** What was logged, with what is inside objects and errors. */
+function printed(value: unknown): string {
+  const seen = new WeakSet<object>();
+  return (
+    JSON.stringify(value, (_key, inner: unknown) => {
+      if (typeof inner !== 'object' || inner === null) return inner;
+      if (seen.has(inner)) return '[seen]';
+      seen.add(inner);
+      if (inner instanceof Map || inner instanceof Set) return [...inner];
+      if (inner instanceof Error) {
+        return { ...inner, name: inner.name, message: inner.message, stack: inner.stack, cause: inner.cause };
+      }
+      return inner;
+    }) ?? String(value)
+  );
+}
+
 function open(entry: string | { pathname: string; state: unknown } = '/link') {
   return renderWithKit(
     <QueryClientProvider client={createTestQueryClient()}>
@@ -103,10 +141,13 @@ beforeEach(() => {
   sent = { claim: [], poll: [], redeem: [] };
   pollAnswer = answer('waiting');
   clearTokens();
-  takeCodeSignInName();
+  takeCodeSignInNotice();
   localStorage.clear();
   sessionStorage.clear();
   vi.mocked(refreshSession).mockReset().mockResolvedValue({ status: 'rejected' });
+  leavePage.mockReset();
+  isAndroid.mockReset().mockReturnValue(false);
+  logout.mockClear();
   startScanner.mockReset().mockReturnValue(vi.fn());
   vi.useFakeTimers({ shouldAdvanceTime: true });
   for (const name of ['log', 'info', 'warn', 'error', 'debug'] as const) {
@@ -120,7 +161,7 @@ afterEach(() => {
   forgetOpenedLink();
   window.history.replaceState(null, '', '/');
   // Nothing secret anywhere it would stay.
-  const said = consoles.flatMap((spy) => spy.mock.calls.flat()).map(String).join(' ');
+  const said = consoles.flatMap((spy) => spy.mock.calls.flat()).map(printed).join(' ');
   const stored = JSON.stringify([{ ...localStorage }, { ...sessionStorage }]);
   for (const secret of [SECRET, CODE, 'KXRTWMPB', '482913', '482 913']) {
     expect(said).not.toContain(secret);
@@ -153,7 +194,7 @@ describe('typing the code', () => {
       { code: CODE, codeVerifier: (sent.poll[0] as { codeVerifier: string }).codeVerifier },
     ]);
     expect(getAccessToken()).toBe('token-1');
-    expect(takeCodeSignInName()).toBe('Ana');
+    expect(takeCodeSignInNotice()).toEqual({ name: 'Ana (@ana)' });
   });
 
   it('refuses what is not a code without asking the server', async () => {
@@ -391,5 +432,298 @@ describe('scanning', () => {
     if (how === 'leaving') unmount();
     else await user.click(screen.getByRole('button', { name: how }));
     expect(stop).toHaveBeenCalled();
+  });
+});
+
+/** An answer held back until the test lets it go. */
+function held(body: Record<string, unknown>) {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const handler = async () => {
+    await gate;
+    return HttpResponse.json(body);
+  };
+  return { handler, release: () => release() };
+}
+
+const never = async () => {
+  await delay('infinite');
+  return HttpResponse.json({});
+};
+
+/** An access token naming `username`, as the server signs them. */
+const tokenFor = (username: string) => `h.${btoa(JSON.stringify({ sub: 'u-1', username }))}.s`;
+
+async function openLinkAndPress() {
+  stopCapture = openLink(`v=1&s=${SECRET}`);
+  const utils = open();
+  await utils.user.click(await screen.findByRole('button', { name: 'Sign in here' }));
+  return utils;
+}
+
+async function approve(user: ReturnType<typeof open>['user']) {
+  await type(user);
+  pollAnswer = answer('approved');
+  await tick();
+}
+
+describe('a session that must not be replaced', () => {
+  it('is looked for again at the press', async () => {
+    serve();
+    stopCapture = openLink(`v=1&s=${SECRET}`);
+    const { user } = open();
+    const press = await screen.findByRole('button', { name: 'Sign in here' });
+    vi.mocked(refreshSession).mockResolvedValue({ status: 'refreshed', token: 'mine' });
+    await user.click(press);
+    await heading("You're already signed in");
+    expect(sent.claim).toHaveLength(0);
+  });
+
+  it('is looked for again before the redeem', async () => {
+    serve();
+    await openLinkAndPress();
+    await heading('Now approve on your other device');
+    vi.mocked(refreshSession).mockResolvedValue({ status: 'refreshed', token: 'mine' });
+    pollAnswer = answer('approved');
+    await tick();
+    await heading("You're already signed in");
+    expect(sent.redeem).toHaveLength(0);
+  });
+
+  it('stops at opening without an answer, and asks again on "Try again"', async () => {
+    vi.mocked(refreshSession).mockResolvedValue({ status: 'unavailable' });
+    serve();
+    stopCapture = openLink(`v=1&s=${SECRET}`);
+    const { user } = open();
+    expect(await screen.findByText(`Can't reach ${window.location.host}.`)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in here' })).not.toBeInTheDocument();
+    vi.mocked(refreshSession).mockResolvedValue({ status: 'rejected' });
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await user.click(await screen.findByRole('button', { name: 'Sign in here' }));
+    await heading('Now approve on your other device');
+  });
+
+  it('claims nothing without an answer at the press, and claims the same code on "Try again"', async () => {
+    serve();
+    stopCapture = openLink(`v=1&s=${SECRET}`);
+    const { user } = open();
+    const press = await screen.findByRole('button', { name: 'Sign in here' });
+    vi.mocked(refreshSession).mockResolvedValue({ status: 'unavailable' });
+    await user.click(press);
+    expect(await screen.findByText(`Can't reach ${window.location.host}.`)).toBeInTheDocument();
+    expect(sent.claim).toHaveLength(0);
+    vi.mocked(refreshSession).mockResolvedValue({ status: 'rejected' });
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await heading('Now approve on your other device');
+    expect(sent.claim).toEqual([expect.objectContaining({ secret: SECRET })]);
+  });
+
+  it('redeems nothing without an answer, and finishes on "Try again"', async () => {
+    serve();
+    await openLinkAndPress();
+    await heading('Now approve on your other device');
+    vi.mocked(refreshSession).mockResolvedValue({ status: 'unavailable' });
+    pollAnswer = answer('approved');
+    await tick();
+    expect(await screen.findByText(`Can't reach ${window.location.host}.`)).toBeInTheDocument();
+    expect(sent.redeem).toHaveLength(0);
+    vi.mocked(refreshSession).mockResolvedValue({ status: 'rejected' });
+    await userEventClick('Try again');
+    await screen.findByText('the app');
+    expect(sent.redeem).toHaveLength(1);
+  });
+});
+
+async function userEventClick(name: string) {
+  await act(async () => screen.getByRole('button', { name }).click());
+}
+
+describe('the claim', () => {
+  it('carries the SHA-256 of the verifier that the poll proves', async () => {
+    serve();
+    const { user } = open();
+    await type(user);
+    await tick();
+    const { codeVerifier } = sent.poll[0] as { codeVerifier: string };
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier));
+    const expected = btoa(String.fromCharCode(...new Uint8Array(digest)))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    expect((sent.claim[0] as { codeChallenge: string }).codeChallenge).toBe(expected);
+  });
+});
+
+describe('an answer that comes too late', () => {
+  it('to the claim changes nothing', async () => {
+    serve();
+    const late = held({ code: CODE, digits: '482913', expiresInSeconds: 120 });
+    server.use(http.post(api('/auth/device-link/claim'), late.handler));
+    const { user } = open();
+    await type(user);
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    late.release();
+    await tick(100);
+    expect(screen.getByRole('textbox', { name: 'Code' })).toBeInTheDocument();
+  });
+
+  it('to the poll redeems nothing, even with a new attempt waiting', async () => {
+    serve();
+    const late = held({ status: 'approved' });
+    server.use(http.post(api('/auth/device-link/poll'), late.handler, { once: true }));
+    const { user } = open();
+    await type(user);
+    await tick();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await type(user);
+    await heading('Now approve on your other device');
+    late.release();
+    await tick(100);
+    expect(sent.redeem).toHaveLength(0);
+  });
+});
+
+describe('the link kept from the address bar', () => {
+  it('is forgotten at the press', async () => {
+    serve();
+    await openLinkAndPress();
+    expect(openedLink()).toBeNull();
+  });
+
+  it('is forgotten for someone signed in', async () => {
+    serve();
+    setAccessToken('mine');
+    stopCapture = openLink(`v=1&s=${SECRET}`);
+    open();
+    await heading("You're already signed in");
+    expect(openedLink()).toBeNull();
+  });
+
+  it('is forgotten on leaving the question, so "Use a code" asks for typing', async () => {
+    serve();
+    stopCapture = openLink(`v=1&s=${SECRET}`);
+    const first = open();
+    await screen.findByRole('button', { name: 'Sign in here' });
+    first.unmount();
+    const { user } = open('/login');
+    await user.click(await screen.findByRole('button', { name: 'Use a code' }));
+    expect(await screen.findByRole('textbox', { name: 'Code' })).toBeInTheDocument();
+  });
+
+  it('stays through the double mount of development', async () => {
+    serve();
+    stopCapture = openLink(`v=1&s=${SECRET}`);
+    renderWithKit(
+      <StrictMode>
+        <QueryClientProvider client={createTestQueryClient()}>
+          <MemoryRouter initialEntries={['/link']}>
+            <LinkScreen />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+    await screen.findByRole('button', { name: 'Sign in here' });
+    await tick(100);
+    expect(openedLink()).not.toBeNull();
+  });
+
+  it('says whose account the press signs in to', async () => {
+    serve();
+    stopCapture = openLink(`v=1&s=${SECRET}`);
+    open();
+    expect(
+      await screen.findByText('This signs you in to the account of whoever made the code.'),
+    ).toBeInTheDocument();
+  });
+
+  it('opens the app by its package only', async () => {
+    isAndroid.mockReturnValue(true);
+    serve();
+    stopCapture = openLink(`v=1&s=${SECRET}`);
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Open in the app' }));
+    const origin = encodeURIComponent(window.location.origin);
+    expect(leavePage).toHaveBeenCalledWith(
+      `intent://link?server=${origin}&v=1&s=${SECRET}#Intent;scheme=${ANDROID_APP_PACKAGE};` +
+        `package=${ANDROID_APP_PACKAGE};S.browser_fallback_url=${encodeURIComponent(NATIVE_APP_RELEASE_PAGE)};end`,
+    );
+  });
+});
+
+describe('after the approval', () => {
+  it('names the username with the display name', async () => {
+    serve();
+    server.use(
+      http.get(api('/users/profile'), () => HttpResponse.json({ username: 'mallory', displayName: 'Mike' })),
+    );
+    const { user } = open();
+    await approve(user);
+    await screen.findByText('the app');
+    expect(takeCodeSignInNotice()).toEqual({ name: 'Mike (@mallory)' });
+  });
+
+  it.each([
+    ['fails', () => HttpResponse.error()],
+    ['never answers', never],
+  ])('signs in and takes the name from the token when the profile %s', async (_how, profile) => {
+    serve();
+    server.use(
+      http.post(api('/auth/desktop/token'), () => HttpResponse.json({ accessToken: tokenFor('mallory') })),
+      http.get(api('/users/profile'), profile),
+    );
+    const { user } = open();
+    await approve(user);
+    await tick(6_000);
+    expect(screen.getByText('the app')).toBeInTheDocument();
+    expect(takeCodeSignInNotice()).toEqual({ name: 'mallory' });
+  });
+
+  it('leaves the name for the shell to find when the token has none', async () => {
+    serve();
+    server.use(http.get(api('/users/profile'), () => HttpResponse.error()));
+    const { user } = open();
+    await approve(user);
+    await screen.findByText('the app');
+    expect(takeCodeSignInNotice()).toEqual({ name: null });
+  });
+
+  it('ends with a button when the redeem never answers', async () => {
+    serve();
+    server.use(http.post(api('/auth/desktop/token'), never));
+    const { user } = open();
+    await approve(user);
+    await tick(31_000);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    consoles.find((spy) => spy.getMockName() === 'error')?.mockClear();
+  });
+
+  it('signs out again when the screen is left during the redeem', async () => {
+    serve();
+    const late = held({ accessToken: 'token-1' });
+    server.use(http.post(api('/auth/desktop/token'), late.handler));
+    const { user, unmount } = open();
+    await approve(user);
+    unmount();
+    late.release();
+    await tick(100);
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(isServerSignOutOwed()).toBe(true);
+    expect(getAccessToken()).toBeNull();
+  });
+
+  it('signs out at once when the screen is left while the account is looked up', async () => {
+    serve();
+    server.use(http.get(api('/users/profile'), never));
+    const { user, unmount } = open();
+    await approve(user);
+    await tick(100);
+    unmount();
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(isServerSignOutOwed()).toBe(true);
+    await tick(6_000);
+    expect(getAccessToken()).toBeNull();
+    expect(takeCodeSignInNotice()).toBeNull();
   });
 });

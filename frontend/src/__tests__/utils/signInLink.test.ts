@@ -140,6 +140,23 @@ describe('a link the page was opened with', () => {
     off();
   });
 
+  it.each(['#link', '#/%6Cink', '#//link/', '#/LINK', '#./link'])(
+    'cleans %s, another spelling of the page',
+    (path) => {
+      window.history.replaceState(null, '', `/${path}?v=1&s=${SECRET}`);
+      stop = installSignInLinkCapture();
+      expect(window.location.hash).toBe('#/link');
+      expect(openedLink()).toEqual({ kind: 'ok', secret: SECRET });
+    },
+  );
+
+  it.each(['#/links', '#/join/link', '#/%E0link', '#%2Flink'])('does not take %s for it', (path) => {
+    window.history.replaceState(null, '', `/${path}?v=1`);
+    stop = installSignInLinkCapture();
+    expect(window.location.hash).toBe(`${path}?v=1`);
+    expect(openedLink()).toBeNull();
+  });
+
   it('leaves other addresses alone', () => {
     window.history.replaceState(null, '', '/#/reset-password?token=abc');
     stop = installSignInLinkCapture();

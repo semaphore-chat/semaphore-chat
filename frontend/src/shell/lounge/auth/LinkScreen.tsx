@@ -19,7 +19,7 @@ import { safeReturnTo, usePublicSettings, type LoginLocationState } from '../../
 import { useCodeSignIn, type CameraStatus, type CodeSignIn, type CodeSignInView } from '../../../data/codeSignIn';
 import * as words from '../../../data/deviceLinkWords';
 import { safeLoginReturnTo } from '../../../utils/desktopLogin';
-import { formatTypedCode } from '../../../utils/signInLink';
+import { forgetOpenedLink, formatTypedCode } from '../../../utils/signInLink';
 import { loadLoungeRoot } from '../../loungeRootChunk';
 
 const CAMERA_FAILURES: Partial<Record<CameraStatus, string>> = {
@@ -189,6 +189,7 @@ export function LinkCard({ link, brand, onPassword, onOpenApp }: LinkCardProps):
       body = (
         <Stack gap="md">
           {view.insecure && <Alert severity="warning">{words.CODE_PLAIN_HTTP}</Alert>}
+          <Text as="p">{words.CODE_WHOSE_ACCOUNT}</Text>
           {view.android && (
             <Button variant="primary" size="lg" fullWidth onClick={link.openInApp}>
               {words.CODE_OPEN_IN_APP}
@@ -272,6 +273,18 @@ export function LinkScreen(): JSX.Element {
   const state = useLocation().state as LoginLocationState | null;
   const returnTo = safeLoginReturnTo(state?.returnTo) ?? safeReturnTo(state?.returnTo);
   const done = link.view.step === 'done';
+
+  // Leaving the page drops a link it still holds. Looked at a moment later: StrictMode mounts twice.
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+      queueMicrotask(() => {
+        if (!here.current) forgetOpenedLink();
+      });
+    };
+  }, []);
 
   useEffect(() => {
     if (!done) return;

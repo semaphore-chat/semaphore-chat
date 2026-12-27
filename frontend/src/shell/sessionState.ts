@@ -8,7 +8,7 @@
  * and the switch to another server in Settings (which clears the tokens and reloads).
  */
 import { dismissDesktopSignInNotice } from '../data/signInNotice';
-import { setCodeSignInName } from '../data/codeSignInNotice';
+import { setCodeSignInNotice } from '../data/codeSignInNotice';
 import { forgetConnectionHistory } from '../data/connection';
 import { closeFixtures } from './fixtureAccess';
 import { forgetAllAnnouncements } from './bannerMemory';
@@ -32,7 +32,7 @@ export interface ClearShellSessionStateOptions {
 export function clearShellSessionState({ keepFixtures }: ClearShellSessionStateOptions = {}): void {
   if (!keepFixtures) closeFixtures();
   dismissDesktopSignInNotice();
-  setCodeSignInName(null);
+  setCodeSignInNotice(null);
   forgetConnectionHistory();
   forgetAllAnnouncements();
   forgetRouteMemory();

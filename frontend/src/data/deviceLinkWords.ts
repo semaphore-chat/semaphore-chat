@@ -68,6 +68,7 @@ export const SCAN_CAMERA_FAILED = "The camera didn't start. You can type the cod
 export const NOT_A_SIGN_IN_CODE = "That isn't a Semaphore Chat code.";
 export const CODE_PLAIN_HTTP = "This server's address isn't secure.";
 export const CODE_OPENED = 'You opened a sign-in code.';
+export const CODE_WHOSE_ACCOUNT = 'This signs you in to the account of whoever made the code.';
 export const CODE_SIGN_IN_HERE = 'Sign in here';
 export const CODE_SIGN_IN_IN_BROWSER = 'Sign in here in the browser';
 export const CODE_OPEN_IN_APP = 'Open in the app';
@@ -93,5 +94,9 @@ export const cantReach = (server: string) => `Can't reach ${server}.`;
 export const otherServer = (host: string) =>
   `That code is for ${host}. Open that address in your browser to sign in there.`;
 export const signedInAs = (name: string) => `Signed in as ${name}`;
+/** The account as the notice names it: the username is always in it, the display name alone could be anyone's. */
+export const accountName = (username: string, displayName?: string | null) =>
+  displayName && displayName !== username ? `${displayName} (@${username})` : username;
+export const NOTICE_OK = 'OK';
 export const timeLeft = (seconds: number) =>
   `Time left: ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
