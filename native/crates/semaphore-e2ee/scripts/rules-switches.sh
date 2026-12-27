@@ -29,10 +29,11 @@ while read -r name kind; do
   by=""
   said=""
   if [ "$kind" = case ]; then
-    out="$(E2EE_SWITCH="$name" timeout 600 "$bin" rules::tests::cases rules::tests::saving 2>&1)"
+    out="$(E2EE_SWITCH="$name" timeout 600 "$bin" rules::tests::cases::every_shared_case rules::tests::saving 2>&1)"
     if [ $? = 101 ]; then
       by="case"
-      said="$(printf '%s\n' "$out" | grep -m1 -E 'differences|^thread ')"
+      said="$(printf '%s\n' "$out" | grep -m1 -oE '^[0-9]+ differences')"
+      said="${said:-a test of saving}"
     fi
   else
     out="$(E2EE_SWITCH="$name" E2EE_RUNS="${SWITCH_RUNS:-50000}" timeout 600 \

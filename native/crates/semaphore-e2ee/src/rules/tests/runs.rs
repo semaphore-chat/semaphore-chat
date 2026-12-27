@@ -3,9 +3,10 @@
 //! account of what happened and what was tapped, and every send is checked against it. At the end
 //! every device uses the buttons of section 4 and has to come free.
 //!
-//! `E2EE_RUNS` seeds of each kind (500), from `E2EE_FIRST_SEED` (1), for at most `E2EE_SECONDS` per
-//! kind. `E2EE_SEED` plays one seed and prints what happened. `E2EE_WRITE_RUNS=<dir>` writes one
-//! device's life per seed, at most `E2EE_WRITE_EVENTS` (60) events, for the other implementations.
+//! `E2EE_RUNS` seeds of each kind (10,000, as every pull request runs), from `E2EE_FIRST_SEED`
+//! (1), for at most `E2EE_SECONDS` per kind. `E2EE_SEED` plays one seed and prints what happened. `E2EE_WRITE_RUNS=<dir>` writes one
+//! device's life per seed, at most `E2EE_WRITE_EVENTS` (60) events, for the other implementations
+//! (`E2EE_RUNS=20` made the ones in `tests/vectors/runs/`).
 
 use super::*;
 use crate::{Kind, Role};
@@ -82,10 +83,9 @@ struct Written {
 struct Witness {
     /// This device was shown that the chat is encrypted, and no tap here answered it.
     encrypted: [bool; 2],
-    off_tapped: [bool; 2],
+    /// "Turn off" was tapped, with this record the last one here.
+    off_tapped: [Option<Option<Point>>; 2],
     pressed_on: [bool; 2],
-    /// Records this device signed since its taps.
-    since: HashSet<String>,
     /// Lines that a person was started over, and news that says so.
     lines: [u64; 3],
     /// The first this device saw of a person had a made-up device in it.
@@ -137,6 +137,8 @@ struct World {
     now: u64,
     /// Everything ever signed, by hash, with the hash before it.
     records: BTreeMap<String, (Signed, Option<String>)>,
+    /// The hash of what a device signed: chat, device, on, the record before.
+    signed: BTreeMap<(usize, String, bool, Option<String>), String>,
     made_up: Vec<(usize, String, u64)>,
     stolen: Vec<(usize, String, u64)>,
     /// Devices let in with the keys of a taken one: that one may do so.
@@ -298,16 +300,22 @@ impl World {
         if fork || new_on || rest {
             witness.encrypted[chat] = true;
         }
-        if witness.off_tapped[chat] && !rest {
-            let at = good
-                .iter()
-                .rposition(|r| witness.since.contains(&r.0.hash) && r.0.kind == RecordKind::Off);
-            if let Some(at) = at
-                && !good[at..].iter().any(|r| r.0.kind == RecordKind::On)
-            {
+        // The record a tap asks for follows the one that was the last here. It is signed the
+        // same each time, so one that was shown before answers too.
+        if !rest && let Some(after) = witness.off_tapped[chat].clone() {
+            let me = &device.state.own;
+            let at = after
+                .as_ref()
+                .map_or(0, |a| usize::try_from(a.number).unwrap());
+            let answers = good.len() > at
+                && after.is_none_or(|a| good[at - 1].0.hash == a.hash)
+                && good[at].0.kind == RecordKind::Off
+                && good[at].0.user == me.user
+                && good[at].0.device == me.device
+                && !good[at..].iter().any(|r| r.0.kind == RecordKind::On);
+            if answers {
                 witness.encrypted[chat] = false;
-                witness.off_tapped[chat] = false;
-                witness.since.remove(&good[at].0.hash);
+                witness.off_tapped[chat] = None;
             }
         }
     }
@@ -352,6 +360,16 @@ impl World {
         } = &event
         {
             self.see_records(i, chat_index(chat), chain, rest.is_some());
+        }
+        // Whether the first this device sees of a person has a made-up device in it.
+        if let Event::Lists { user, lists, .. } = &event {
+            let u = USERS.iter().position(|name| name == user).unwrap();
+            let held = self.gone_by(i, u).is_some();
+            if !held && !lists.is_empty() {
+                self.devices[i].witness.first[u] = lists
+                    .iter()
+                    .any(|list| list.0.entries.iter().any(|e| made_up(&e.device)));
+            }
         }
         let logged = self.log.is_some().then(|| format!("{event:?}"));
         let step = self
@@ -519,21 +537,11 @@ impl World {
         view.map_or(&self.server, |at| &self.past[at])
     }
 
-    fn lists_event(&mut self, i: usize, user: usize, faulty: bool) -> Event {
+    fn lists_event(&mut self, user: usize, faulty: bool) -> Event {
         let view = if faulty { self.view() } else { None };
         let mut lists: Vec<List> = self.server_at(view).lists[user].values().cloned().collect();
         if self.lie && faulty && self.rng.chance(45) {
             lists = self.forge(user, lists);
-        }
-        let held = self
-            .state(i)
-            .people
-            .get(USERS[user])
-            .is_some_and(|person| !person.lists.is_empty());
-        if !held && !lists.is_empty() {
-            self.devices[i].witness.first[user] = lists
-                .iter()
-                .any(|list| list.entries.iter().any(|e| made_up(&e.device)));
         }
         let clock = match self.rng.below(50) {
             0 => self.now - 3 * 86400,
@@ -549,7 +557,7 @@ impl World {
     }
 
     fn lists(&mut self, i: usize, user: usize, faulty: bool) {
-        let event = self.lists_event(i, user, faulty);
+        let event = self.lists_event(user, faulty);
         let _ = self.ev(i, event);
     }
 
@@ -972,7 +980,7 @@ impl World {
         match task.action {
             Action::FetchLists { user: of } => {
                 let of = USERS.iter().position(|u| *u == of).unwrap();
-                let event = self.lists_event(i, of, faulty);
+                let event = self.lists_event(of, faulty);
                 if faulty {
                     self.answer(i, event);
                 } else {
@@ -1013,7 +1021,7 @@ impl World {
                 self.server.waiting[user].remove(&me);
                 let device = self.fresh("d");
                 let seal = format!("s-{device}");
-                self.devices[i].witness.off_tapped = [false; 2];
+                self.devices[i].witness.off_tapped = [None, None];
                 let _ = self.ev(i, Event::Keys { device, seal });
             }
             Action::DeleteKeys => did(self),
@@ -1046,12 +1054,22 @@ impl World {
                 let _ = self.ev(i, Event::Note(NoteFact(note)));
             }
             Action::AddEntry { device } => {
-                if !self.server.waiting[user].contains(&device) {
+                // The server refuses a device too many; another of mine added first.
+                let full = self.top(user).is_some_and(|list| {
+                    let active = list.active();
+                    active.values().filter(|e| e.role == Role::App).count() >= 10
+                });
+                let why = if !self.server.waiting[user].contains(&device) {
+                    Some("gone")
+                } else {
+                    full.then_some("full")
+                };
+                if let Some(why) = why {
                     let _ = self.ev(
                         i,
                         Event::Failed {
                             id,
-                            why: "gone".into(),
+                            why: why.into(),
                         },
                     );
                 } else {
@@ -1174,7 +1192,17 @@ impl World {
                         .flatten()
                 };
                 if let Some(generation) = generation {
-                    let hash = self.fresh("r");
+                    // A signature over the same record is the same bytes.
+                    let before = after.as_ref().map(|a| a.hash.clone());
+                    let what = (at, me.clone(), on, before.clone());
+                    let hash = match self.signed.get(&what) {
+                        Some(hash) => hash.clone(),
+                        None => {
+                            let hash = self.fresh("r");
+                            self.signed.insert(what, hash.clone());
+                            hash
+                        }
+                    };
                     let number = if takes {
                         self.server.records[at].len() as u64 + 1
                     } else {
@@ -1192,9 +1220,7 @@ impl World {
                             bytes: hash.clone(),
                         },
                     };
-                    let before = after.map(|a| a.hash);
-                    self.records.insert(hash.clone(), (signed.clone(), before));
-                    self.devices[i].witness.since.insert(hash);
+                    self.records.insert(hash, (signed.clone(), before));
                     if takes {
                         self.server.records[at].push(signed);
                     }
@@ -1669,9 +1695,13 @@ impl World {
             let written = self.written_now(i, chat, false);
             screens.push(Screen::Send(message.clone(), seen, written));
             for (name, person) in &state.people {
-                if person.claimed.is_some() || person.offered.is_some() {
+                let u = USERS.iter().position(|u| u == name).unwrap();
+                // The button is only beside a message that waits for this person.
+                if members(chat).contains(&u)
+                    && (person.claimed.is_some() || person.offered.is_some())
+                {
                     screens.push(Screen::UseServer(
-                        USERS.iter().position(|u| u == name).unwrap(),
+                        u,
                         person.claimed.clone(),
                         person.offered.as_ref().map(head_of),
                         message.clone(),
@@ -1777,7 +1807,9 @@ impl World {
                 self.turn(i, chat, true);
                 let listed = self.state(i).own.status == Status::Listed;
                 let witness = &mut self.devices[i].witness;
-                witness.off_tapped[chat] &= !listed;
+                if listed {
+                    witness.off_tapped[chat] = None;
+                }
                 witness.pressed_on[chat] = true;
             }
             24..26 => {
@@ -1785,7 +1817,12 @@ impl World {
                 if state.own.status == Status::Listed
                     && state.mode(CHATS[chat].0) == Mode::Encrypted
                 {
-                    self.devices[i].witness.off_tapped[chat] = true;
+                    let last = state
+                        .chats
+                        .get(CHATS[chat].0)
+                        .and_then(|c| c.records.last())
+                        .map(Record::point);
+                    self.devices[i].witness.off_tapped[chat] = Some(last);
                 }
                 self.turn(i, chat, false);
             }
@@ -1798,7 +1835,7 @@ impl World {
                         with: USERS[with].into(),
                     },
                 );
-                self.devices[i].witness.off_tapped[chat] = false;
+                self.devices[i].witness.off_tapped[chat] = None;
             }
             27..30 => self.question(i, chat),
             30..32 => self.tap_remove_one(i),
@@ -1841,7 +1878,7 @@ impl World {
                 } else {
                     self.rng.below(3)
                 };
-                let event = self.lists_event(i, of, true);
+                let event = self.lists_event(of, true);
                 self.answer(i, event);
             }
             48..56 => {
@@ -2137,6 +2174,7 @@ fn run(
         count: 0,
         now: 1_000_000,
         records: BTreeMap::new(),
+        signed: BTreeMap::new(),
         made_up: Vec::new(),
         stolen: Vec::new(),
         let_in: HashSet::new(),
@@ -2221,7 +2259,7 @@ struct Total {
 
 fn many(lie: bool) -> Total {
     let first = number("E2EE_FIRST_SEED", 1);
-    let count = number("E2EE_RUNS", 500);
+    let count = number("E2EE_RUNS", 10_000);
     let limit = Duration::from_secs(number("E2EE_SECONDS", u64::MAX / 2));
     let dir = std::env::var_os("E2EE_WRITE_RUNS").map(std::path::PathBuf::from);
     let cap = usize::try_from(number("E2EE_WRITE_EVENTS", 60)).unwrap();
