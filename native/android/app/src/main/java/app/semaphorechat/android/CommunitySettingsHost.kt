@@ -11,6 +11,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +30,7 @@ import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.SettingsGuard
 import app.semaphorechat.android.screens.CommunitySettingsListScreen
+import app.semaphorechat.android.screens.CustomLinkActions
 import app.semaphorechat.android.screens.InviteRowModel
 import app.semaphorechat.android.screens.InviteSheet
 import app.semaphorechat.android.screens.InviteSheetActions
@@ -123,7 +125,7 @@ fun CommunitySettingsHost(
             selected = selected,
         )
         CommunitySection.Overview -> OverviewHost(model.store.communityOverview(route.communityId), onRetry = model.store::retry, onBack = { model.back() })
-        CommunitySection.Invites -> InvitesHost(store, state, name, onRetry = model.store::retry, onBack = { model.back() })
+        CommunitySection.Invites -> InvitesHost(store, model.store.customLink(route.communityId), state, name, onRetry = model.store::retry, onBack = { model.back() })
         CommunitySection.Channels -> ChannelsHost(model, route.communityId, onRetry = model.store::retry, onBack = { model.back() })
         CommunitySection.PrivateChannels -> PrivateChannelsHost(model, route.communityId, onRetry = model.store::retry, onBack = { model.back() })
         CommunitySection.Roles -> RolesHost(model, route.communityId, onRetry = model.store::retry, onBack = { model.back() })
@@ -183,12 +185,24 @@ private fun OverviewHost(store: CommunityOverviewStore, onRetry: () -> Unit, onB
 @Composable
 private fun InvitesHost(
     store: CommunityAdminStore,
+    customLink: CustomLinkStore,
     state: CommunityAdminState,
     community: String,
     onRetry: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    DisposableEffect(customLink) {
+        customLink.open()
+        onDispose { customLink.hide() }
+    }
+    val link by customLink.model.collectOnMain()
+    LaunchedEffect(link.notice) {
+        link.notice?.let {
+            Toast.makeText(context.applicationContext, it, Toast.LENGTH_SHORT).show()
+            customLink.noticeShown()
+        }
+    }
     var open by remember { mutableStateOf<InviteRowModel?>(null) }
     var confirm by rememberSaveable { mutableStateOf<String?>(null) }
     val ui = rememberCoroutineScope()
@@ -199,7 +213,7 @@ private fun InvitesHost(
         Load.Loading -> Load.Loading
     }
     val confirmRow = confirm?.let { code -> (rows as? Load.Ready)?.value?.firstOrNull { it.code == code } }
-    val actions = remember(store, community) {
+    val actions = remember(store, customLink, community) {
         InvitesPageActions(
             onCreate = { store.openSheet(community) },
             onOpen = { open = it },
@@ -218,6 +232,18 @@ private fun InvitesHost(
             },
             // Core retries what failed; the refresh after it reads the list again.
             onRetry = onRetry,
+            custom = CustomLinkActions(
+                onEdit = customLink::edit,
+                onType = customLink::type,
+                onSave = customLink::save,
+                onCloseSheet = customLink::closeSheet,
+                onAskTurnOff = customLink::askTurnOff,
+                onConfirmTurnOff = customLink::confirmTurnOff,
+                onCancelTurnOff = customLink::cancelTurnOff,
+                onCopy = { copyToClipboard(context, "invite link", it, InviteText.COPIED) },
+                onShare = { shareInvite(context, community, it) },
+                onRetry = onRetry,
+            ),
         )
     }
     InvitesScreen(
@@ -227,6 +253,7 @@ private fun InvitesHost(
             confirmDelete = confirmRow,
             deleting = state.deleting != null,
             deleteError = state.deleteError,
+            custom = link.model,
         ),
         actions,
         onBack = onBack,

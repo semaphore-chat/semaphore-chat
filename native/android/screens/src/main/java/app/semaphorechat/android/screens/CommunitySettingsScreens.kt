@@ -313,6 +313,7 @@ fun InvitesScreen(model: InvitesPageModel, actions: InvitesPageActions, onBack: 
             fullWidth = true,
             modifier = Modifier.testTag(CommunitySettingsTags.INVITES_CREATE),
         )
+        model.custom?.let { CustomLinkCard(it, actions.custom) }
         when (val invites = model.invites) {
             Load.Loading -> Column(
                 modifier = Modifier.semantics { contentDescription = InviteText.LOADING },
@@ -328,6 +329,7 @@ fun InvitesScreen(model: InvitesPageModel, actions: InvitesPageActions, onBack: 
         }
     }
     InviteRowSheet(model.open, actions)
+    model.custom?.let { CustomLinkOverlays(it, actions.custom) }
     ConfirmDialog(
         open = model.confirmDelete != null,
         title = InviteText.DELETE_TITLE,

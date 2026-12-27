@@ -15,15 +15,12 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::custom_links::{
-    custom_link_card_note, custom_link_change_warning, custom_link_joined, custom_link_problem,
-    custom_link_problem_text, custom_link_turn_off_text,
+    CUSTOM_LINK_TAKEN_CODE, custom_link_card_note, custom_link_change_warning, custom_link_joined,
+    custom_link_problem, custom_link_problem_text, custom_link_turn_off_text,
 };
 use semaphore_core::model::{AdminAction, AdminActionKind, LoadState, RegistrationMode};
 use semaphore_core::wording;
 use semaphore_design::LoungeIcon;
-
-/// What the server answers when the name is someone else's or reserved.
-const TAKEN_CODE: &str = "CUSTOM_LINK_TAKEN";
 
 /// The custom link's own state on the Invites tab.
 pub(super) struct LinkState {
@@ -126,7 +123,8 @@ impl InvitesTab {
                 cx.emit(InvitesEvent::LinkSaved);
             }
             Some(Outcome::Failed) => {
-                let taken = failure(op, &set_action()).is_some_and(|e| e.code == TAKEN_CODE);
+                let taken =
+                    failure(op, &set_action()).is_some_and(|e| e.code == CUSTOM_LINK_TAKEN_CODE);
                 if let Some(editing) = self.link.editing.as_mut() {
                     editing.sent = None;
                     editing.taken = taken;
@@ -474,6 +472,8 @@ impl InvitesTab {
             wording::CUSTOM_LINK_FIELD,
         )
         .placeholder(wording::CUSTOM_LINK_EXAMPLE)
+        // The answer on its way is about the name that was sent.
+        .disabled(saving)
         .error(error.is_some())
         .helper(error.unwrap_or_else(|| wording::CUSTOM_LINK_HELPER.to_owned()));
         let body = div()
