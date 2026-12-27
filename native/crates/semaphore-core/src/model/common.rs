@@ -141,6 +141,10 @@ pub enum ViewKey {
     Soundboard {
         community_id: String,
     },
+    /// W4: `Core::entrance_sound`.
+    EntranceSound {
+        community_id: String,
+    },
     /// W4: `Core::clips`, my clip library.
     Clips,
     /// W4: `Core::user_clips`.

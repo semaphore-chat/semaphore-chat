@@ -88,6 +88,7 @@ pub mod keys {
     // W4
     pub const DM_VOICE_PRESENCE: &str = "dmVoicePresenceControllerGetDmPresence";
     pub const SOUNDBOARD: &str = "soundboardControllerListCommunitySounds";
+    pub const ENTRANCE_SOUND: &str = "soundboardControllerGetEntranceSound";
     pub const CLIPS: &str = "livekitControllerGetMyClips";
     pub const USER_CLIPS: &str = "livekitControllerGetUserPublicClips";
     pub const REPLAY_SESSION: &str = "livekitControllerGetSessionInfo";
@@ -153,6 +154,8 @@ pub enum CacheValue {
     DmVoicePresence(wire::DmVoicePresenceResponseDto),
     /// W4: a community's soundboard, keyed by community.
     Soundboard(Vec<wire::SoundboardSoundDto>),
+    /// W4: my entrance sound choice in a community. `None`: an older server (404).
+    EntranceSound(Option<wire::EntranceSoundDto>),
     /// W4: my clips, or (keyed by user) another user's public ones.
     Clips(Vec<wire::ClipResponseDto>),
     /// W4: my replay buffer.
@@ -357,6 +360,12 @@ impl QueryCache {
         soundboard_mut,
         Soundboard,
         Vec<wire::SoundboardSoundDto>
+    );
+    typed_read!(
+        entrance_sound,
+        entrance_sound_mut,
+        EntranceSound,
+        Option<wire::EntranceSoundDto>
     );
     typed_read!(clips, clips_mut, Clips, Vec<wire::ClipResponseDto>);
     typed_read!(

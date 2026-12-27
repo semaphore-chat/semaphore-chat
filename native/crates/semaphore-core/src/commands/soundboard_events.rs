@@ -41,6 +41,8 @@ pub const MAX_SOUNDS: usize = 8;
 pub const MAX_SOUND_MS: u64 = 30_000;
 /// How long after joining a call the sounds are read ahead, so the join itself comes first.
 pub const PRELOAD_DELAY_MS: u64 = 3_000;
+/// How old an entrance may be while this app is still joining its voice channel.
+pub const PENDING_ENTRANCE_MS: u64 = 8_000;
 /// Encoded sound files kept (and the most read ahead); least recently used goes first.
 pub const SOUND_FILES_BYTES: usize = 8 * 1024 * 1024;
 /// The server's upload limit: room that must be free to read another sound ahead.
@@ -119,6 +121,13 @@ struct Play {
     keep_ms: u64,
 }
 
+/// An entrance that arrived while this app was still joining its channel.
+struct PendingEntrance {
+    event: wire::SoundboardSoundPlayedPayloadDto,
+    arrived_ms: u64,
+    call: u64,
+}
+
 /// The call's sounds (`State::w4`): gone with the session.
 #[derive(Default)]
 pub(crate) struct Sounds {
@@ -132,6 +141,8 @@ pub(crate) struct Sounds {
     /// Bumped by `stop_sound`: a press whose answer hasn't come is stopped when it does.
     stops: u64,
     cooldown_until_ms: u64,
+    /// Entrances kept until this app's join finishes.
+    pending_entrances: Vec<PendingEntrance>,
 }
 
 fn in_call(status: VoiceStatus) -> bool {
@@ -162,6 +173,30 @@ impl State {
             }
             _ => None,
         }
+    }
+
+    /// The channel this app is still joining, if it is.
+    fn joining_channel(&self) -> Option<&str> {
+        match &self.voice.room {
+            Some(VoiceRoom::Channel { channel_id, .. })
+                if self.voice.status == VoiceStatus::Connecting =>
+            {
+                Some(channel_id.as_str())
+            }
+            _ => None,
+        }
+    }
+
+    fn deafened_here(&self) -> bool {
+        self.media
+            .as_ref()
+            .map_or(self.voice.deafened, |media| media.deafened)
+    }
+
+    fn sender_blocked(&self, user_id: &str) -> bool {
+        self.cache
+            .friends(&keys::op(keys::FRIENDS))
+            .is_some_and(|friends| friends.blocked.iter().any(|user| user.id == user_id))
     }
 
     fn soundboard_volume(&self) -> u32 {
@@ -335,6 +370,11 @@ impl State {
         match event {
             ServerEvent::SoundboardSoundPlayed(played) => self.on_sound_played(played, now),
             ServerEvent::SoundboardSoundStopped(stopped) => {
+                self.w4.sounds.pending_entrances.retain(|pending| {
+                    !(pending.event.channel_id == stopped.channel_id
+                        && pending.event.play_id == stopped.play_id
+                        && pending.event.user_id == stopped.user_id)
+                });
                 if self.sound_call().map(|(channel, _)| channel)
                     == Some(stopped.channel_id.as_str())
                     && self.w4.sounds.plays.iter().any(|play| {
@@ -345,18 +385,32 @@ impl State {
                 }
             }
             ServerEvent::VoiceChannelUserLeft(left) => {
+                self.w4.sounds.pending_entrances.retain(|pending| {
+                    !(pending.event.channel_id == left.channel_id
+                        && pending.event.user_id == left.user_id)
+                });
                 if self.sound_call().map(|(channel, _)| channel) == Some(left.channel_id.as_str()) {
                     self.stop_users_sound(&left.user_id);
                 }
             }
-            ServerEvent::VoiceChannelUserUpdated(updated)
-                if updated.user.is_server_muted
-                    && self.sound_call().map(|(channel, _)| channel)
-                        == Some(updated.channel_id.as_str()) =>
-            {
-                self.stop_users_sound(&updated.user_id);
+            ServerEvent::VoiceChannelUserUpdated(updated) => {
+                if updated.user.is_server_muted {
+                    self.w4.sounds.pending_entrances.retain(|pending| {
+                        !(pending.event.channel_id == updated.channel_id
+                            && pending.event.user_id == updated.user_id)
+                    });
+                    if self.sound_call().map(|(channel, _)| channel)
+                        == Some(updated.channel_id.as_str())
+                    {
+                        self.stop_users_sound(&updated.user_id);
+                    }
+                }
             }
             ServerEvent::UserTimedOut(timed_out) => {
+                self.w4.sounds.pending_entrances.retain(|pending| {
+                    !(pending.event.community_id == timed_out.community_id
+                        && pending.event.user_id == timed_out.user_id)
+                });
                 if self.sound_call().and_then(|(_, community)| community)
                     == Some(timed_out.community_id.as_str())
                 {
@@ -388,21 +442,97 @@ impl State {
         }
     }
 
-    /// `soundboardSoundPlayed`: someone else's, in the call I'm in. Mine played from the answer.
-    fn on_sound_played(&mut self, event: &wire::SoundboardSoundPlayedPayloadDto, now: u64) {
-        if !self.sound_events()
-            || self.sound_call().map(|(channel, _)| channel) != Some(event.channel_id.as_str())
-            || event.user_id == self.me_id()
-            || self.server_muted_in_call(&event.user_id)
+    /// An entrance kept while joining: only the same channel, the same call, and each once.
+    fn remember_pending_entrance(
+        &mut self,
+        event: &wire::SoundboardSoundPlayedPayloadDto,
+        now: u64,
+    ) {
+        if self
+            .w4
+            .sounds
+            .pending_entrances
+            .iter()
+            .any(|pending| pending.event.play_id == event.play_id)
         {
             return;
         }
-        let Some(seq) = self.add_play(event, false, now) else {
+        self.w4.sounds.pending_entrances.push(PendingEntrance {
+            event: event.clone(),
+            arrived_ms: now,
+            call: self.call,
+        });
+    }
+
+    /// Plays kept entrances once the call is up, if they are at most eight seconds old.
+    fn w4_pending_entrances(&mut self) {
+        if self.w4.sounds.pending_entrances.is_empty() {
+            return;
+        }
+        let now = self.w4_platform.now_ms;
+        let joining = self.joining_channel().map(str::to_owned);
+        if !in_call(self.voice.status) {
+            if self.sound_events()
+                && let Some(channel) = joining
+            {
+                let call = self.call;
+                self.w4
+                    .sounds
+                    .pending_entrances
+                    .retain(|pending| pending.call == call && pending.event.channel_id == channel);
+            } else {
+                self.w4.sounds.pending_entrances.clear();
+            }
+            return;
+        }
+        let Some((channel, _)) = self
+            .sound_call()
+            .map(|(channel, community)| (channel.to_owned(), community))
+        else {
+            self.w4.sounds.pending_entrances.clear();
+            return;
+        };
+        let pending = std::mem::take(&mut self.w4.sounds.pending_entrances);
+        for entry in pending {
+            if entry.call == self.call
+                && entry.event.channel_id == channel
+                && now.saturating_sub(entry.arrived_ms) <= PENDING_ENTRANCE_MS
+            {
+                self.on_sound_played(&entry.event, now);
+            }
+        }
+    }
+
+    /// `soundboardSoundPlayed`: someone else's, in the call I'm in, or an entrance sound.
+    fn on_sound_played(&mut self, event: &wire::SoundboardSoundPlayedPayloadDto, now: u64) {
+        if !self.sound_events() {
+            return;
+        }
+        let entrance = event.entrance == Some(true);
+        if self.sound_call().map(|(channel, _)| channel) != Some(event.channel_id.as_str()) {
+            if entrance && self.joining_channel() == Some(event.channel_id.as_str()) {
+                self.remember_pending_entrance(event, now);
+            }
+            return;
+        }
+        if entrance && self.sender_blocked(&event.user_id) {
+            return;
+        }
+        let own = entrance && event.user_id == self.me_id();
+        if !own && event.user_id == self.me_id() {
+            return;
+        }
+        if self.server_muted_in_call(&event.user_id) {
+            return;
+        }
+        let Some(seq) = self.add_play(event, own, now) else {
             return;
         };
         if event.carrier == Carrier::Event
             && self.soundboard_volume() > 0
-            && !self.local.soundboard_muted.contains(&event.user_id)
+            && !self.deafened_here()
+            && (own || !self.local.soundboard_muted.contains(&event.user_id))
+            && (!entrance || self.local.entrance_sounds_on)
         {
             self.push_effect(Effect::PlaySound(seq));
         }
@@ -410,6 +540,7 @@ impl State {
 
     /// Runs after every change: a call that's over takes its sounds with it.
     pub(crate) fn w4_sounds(&mut self) {
+        self.w4_pending_entrances();
         if self.w4.sounds.plays.is_empty()
             || (self.w4.sounds.plays_call == self.call && in_call(self.voice.status))
         {
@@ -449,9 +580,13 @@ impl State {
         self.sounds_changed();
     }
 
-    /// Reads the call's sounds ahead, a little after the join.
+    /// Reads the call's sounds ahead, a little after the join, and the block list for entrances.
     pub(crate) fn preload_sounds_soon(&mut self) {
         if self.sound_events() {
+            let friends = keys::op(keys::FRIENDS);
+            if self.cache.get(&friends).is_none() {
+                self.ensure_query(friends);
+            }
             self.push_effect(Effect::PreloadSounds {
                 call: self.call,
                 delay_ms: PRELOAD_DELAY_MS,

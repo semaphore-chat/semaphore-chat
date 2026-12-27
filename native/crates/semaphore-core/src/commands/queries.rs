@@ -350,6 +350,13 @@ impl Core {
                     .await
                     .map_err(|error| self.backend_failed(error))?,
             ),
+            keys::ENTRANCE_SOUND => CacheValue::EntranceSound(
+                match backend.soundboard_controller_get_entrance_sound(id).await {
+                    Ok(dto) => Some(dto),
+                    Err(error) if error.status == 404 => None,
+                    Err(error) => return Err(self.backend_failed(error)),
+                },
+            ),
             keys::CLIPS => CacheValue::Clips(
                 backend
                     .livekit_controller_get_my_clips()

@@ -176,6 +176,8 @@ pub struct W4State {
     pub(crate) sound_playing: Option<(String, String)>,
     /// Why the last play failed, with its community.
     pub(crate) sound_error: Option<(String, ErrorView)>,
+    /// Entrance sound saves on their way, and the server's last answer.
+    pub(crate) entrance: super::soundboard::EntranceSaves,
     /// The server may be recording a replay buffer for us: a stop is owed once the share ends.
     pub(crate) replay_live: bool,
     /// The video track the buffer was last started for, so a buffer that stopped or failed isn't

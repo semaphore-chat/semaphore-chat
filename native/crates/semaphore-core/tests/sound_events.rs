@@ -6,7 +6,7 @@ mod common;
 use common::w4::sound_json;
 use common::*;
 use semaphore_core::backend::BackendError;
-use semaphore_core::model::{PlayingSoundView, SoundboardBlocked};
+use semaphore_core::model::{LoadState, PlayingSoundView, SoundboardBlocked};
 use semaphore_wire::enums::ErrorCode;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -72,6 +72,11 @@ fn prepared(setup: Setup) -> Rig {
         json!([sound_json(S1, "f1"), sound_json(S2, "f2")]),
     );
     rig.backend.w4.answer("stop_sound", Value::Null);
+    rig.backend.w2.answer("friends", json!([]));
+    rig.backend
+        .w2
+        .answer("requests", json!({ "received": [], "sent": [] }));
+    rig.backend.w2.answer("blocked", json!([]));
     let mut files = rig.backend.files.lock().unwrap();
     files.insert("f1".into(), vec![1, 2, 3]);
     files.insert("f2".into(), vec![4, 5]);
@@ -81,7 +86,13 @@ fn prepared(setup: Setup) -> Rig {
 
 /// In the channel's call, its sounds listed, and core's work running on its own task.
 async fn joined(setup: Setup, volume: u32) -> Rig {
-    let mut rig = prepared(setup).signed_in().await;
+    joined_after(setup, volume, |_| {}).await
+}
+
+async fn joined_after(setup: Setup, volume: u32, configure: impl FnOnce(&Rig)) -> Rig {
+    let rig = prepared(setup);
+    configure(&rig);
+    let mut rig = rig.signed_in().await;
     rig.core.set_soundboard_volume(volume);
     rig.core.channels(COMMUNITY.into());
     rig.settle().await;
@@ -878,6 +889,275 @@ async fn a_new_token_changes_whether_the_calls_sounds_are_events() {
     rig.core.ingest(played("p2", "bob"));
     wait(10).await;
     assert_eq!(calls(&rig, "event"), ["event p2 bob f1 3"]);
+}
+
+fn entrance_from(play: &str, user: &str) -> semaphore_core::realtime::RealtimeEvent {
+    let mut payload = played_json(play, user, S1, "event");
+    payload["entrance"] = json!(true);
+    event("soundboardSoundPlayed", payload)
+}
+
+fn blocked_user(id: &str) -> Value {
+    json!({ "id": id, "username": id, "role": "USER", "displayName": null })
+}
+
+async fn wait_connect(rig: &Rig) {
+    for _ in 0..10_000 {
+        if calls(rig, "connect")
+            .iter()
+            .any(|call| call.starts_with("connect "))
+        {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("the call didn't connect");
+}
+
+async fn ready_to_join() -> Rig {
+    let mut rig = prepared(NEW).signed_in().await;
+    rig.core.set_soundboard_volume(100);
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    let core = rig.core.clone();
+    tokio::spawn(async move { core.drive().await });
+    rig
+}
+
+#[tokio::test(start_paused = true)]
+async fn my_own_entrance_plays_and_stays_stoppable_while_my_press_event_is_ignored() {
+    let rig = joined(NEW, 100).await;
+    rig.core.ingest(entrance_from("p1", ME));
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), [format!("event p1 {ME} f1 3")]);
+    assert_eq!(badges(&rig), [format!("{ME} p1")]);
+    assert_eq!(
+        rig.core.soundboard(COMMUNITY.into()).playing.as_deref(),
+        Some(S1)
+    );
+    // A non-entrance event for me is still ignored: my press plays from the POST's answer.
+    rig.core.ingest(played("p2", ME));
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), [format!("event p1 {ME} f1 3")]);
+    assert_eq!(badges(&rig), [format!("{ME} p1")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_entrance_delivered_twice_plays_once() {
+    let rig = joined(NEW, 100).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), ["event p1 bob f1 3"]);
+    assert_eq!(badges(&rig), ["bob p1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_switch_off_shows_the_badge_and_fetches_nothing_even_for_me() {
+    let rig = joined(NEW, 100).await;
+    rig.core.set_entrance_sounds_on(false);
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    assert_eq!(badges(&rig), ["bob p1"]);
+    assert!(calls(&rig, "event").is_empty());
+    assert_eq!(rig.backend.w4.count("file"), 0);
+
+    let rig = joined(NEW, 100).await;
+    rig.core.set_entrance_sounds_on(false);
+    rig.core.ingest(entrance_from("p2", ME));
+    wait(10).await;
+    assert_eq!(badges(&rig), [format!("{ME} p2")]);
+    assert!(calls(&rig, "event").is_empty());
+    assert_eq!(rig.backend.w4.count("file"), 0);
+    assert_eq!(
+        rig.core.soundboard(COMMUNITY.into()).playing.as_deref(),
+        Some(S1)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn entrance_volume_zero_and_a_muted_person_show_the_badge_and_fetch_nothing() {
+    let rig = joined(NEW, 0).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    assert_eq!(badges(&rig), ["bob p1"]);
+    assert!(calls(&rig, "event").is_empty());
+    assert_eq!(rig.backend.w4.count("file"), 0);
+
+    rig.core.set_soundboard_volume(100);
+    rig.core.set_soundboard_muted("carol".into(), true);
+    rig.core.ingest(entrance_from("p2", "carol"));
+    wait(10).await;
+    assert!(badges(&rig).contains(&"carol p2".to_owned()));
+    assert!(calls(&rig, "event").is_empty());
+    assert_eq!(rig.backend.w4.count("file"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deafened_listener_shows_the_badge_but_plays_nothing() {
+    let rig = joined(NEW, 100).await;
+    rig.core.set_deafened(true).await.unwrap();
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    assert_eq!(badges(&rig), ["bob p1"]);
+    assert!(calls(&rig, "event").is_empty());
+    assert_eq!(rig.backend.w4.count("file"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_blocked_persons_entrance_has_no_badge_but_a_pressed_sound_stays() {
+    let rig = joined_after(NEW, 100, |rig| {
+        rig.backend
+            .w2
+            .answer("blocked", json!([blocked_user("bob")]));
+    })
+    .await;
+    // The list loads after the join, through the preload.
+    assert!(rig.backend.w2.count("friends") > 0);
+    for _ in 0..10_000 {
+        if rig.core.friends().state == LoadState::Ready {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(rig.core.friends().state, LoadState::Ready);
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    assert!(badges(&rig).is_empty());
+    assert!(calls(&rig, "event").is_empty());
+    assert_eq!(rig.backend.w4.count("file"), 0);
+
+    // Pressed sounds of a blocked person are unchanged.
+    rig.core.ingest(played("p2", "bob"));
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), ["event p2 bob f1 3"]);
+    assert_eq!(badges(&rig), ["bob p2"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sound_without_the_entrance_field_is_unchanged() {
+    let rig = joined(NEW, 100).await;
+    rig.core.set_entrance_sounds_on(false);
+    rig.core.ingest(played("p1", "bob"));
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), ["event p1 bob f1 3"]);
+    assert_eq!(badges(&rig), ["bob p1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_servers_core_plays_nothing() {
+    let rig = Rig::with_media();
+    let rig = rig.signed_in().await;
+    rig.core.set_soundboard_volume(100);
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    assert!(badges(&rig).is_empty());
+    assert!(calls(&rig, "event").is_empty());
+    assert_eq!(rig.backend.w4.count("file"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entrance_after_the_call_is_set_plays_directly() {
+    let rig = joined(NEW, 100).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), ["event p1 bob f1 3"]);
+    assert_eq!(badges(&rig), ["bob p1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entrance_during_the_join_plays_once_the_call_is_set() {
+    let rig = ready_to_join().await;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.join_gate.lock().unwrap() = Some(gate);
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.join_voice(VOICE.into()).await });
+    wait_connect(&rig).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    rig.core.ingest(entrance_from("p1", "bob"));
+    rig.core.ingest(played("p2", "carol"));
+    let mut elsewhere = played_json("p3", "carol", S1, "event");
+    elsewhere["entrance"] = json!(true);
+    elsewhere["channelId"] = json!("elsewhere");
+    rig.core.ingest(event("soundboardSoundPlayed", elsewhere));
+    wait(10).await;
+    assert!(calls(&rig, "event").is_empty(), "not in the call yet");
+    assert!(badges(&rig).is_empty());
+    release.send(()).unwrap();
+    join.await.unwrap().unwrap();
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), ["event p1 bob f1 3"]);
+    assert_eq!(badges(&rig), ["bob p1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entrance_older_than_eight_seconds_is_dropped_when_the_join_ends() {
+    for (advance, plays) in [(8_000_u64, true), (8_001_u64, false)] {
+        let rig = ready_to_join().await;
+        let (release, gate) = tokio::sync::oneshot::channel();
+        *rig.backend.join_gate.lock().unwrap() = Some(gate);
+        let core = rig.core.clone();
+        let join = tokio::spawn(async move { core.join_voice(VOICE.into()).await });
+        wait_connect(&rig).await;
+        rig.core.ingest(entrance_from("p1", "bob"));
+        wait(10).await;
+        rig.clock.advance(advance);
+        release.send(()).unwrap();
+        join.await.unwrap().unwrap();
+        wait(10).await;
+        if plays {
+            assert_eq!(calls(&rig, "event"), ["event p1 bob f1 3"], "{advance}");
+            assert_eq!(badges(&rig), ["bob p1"], "{advance}");
+        } else {
+            assert!(calls(&rig, "event").is_empty(), "{advance}");
+            assert!(badges(&rig).is_empty(), "{advance}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entrance_is_dropped_when_the_join_fails() {
+    let rig = ready_to_join().await;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.media.hold_connect.lock().unwrap() = Some(gate);
+    *rig.media.connect_fails.lock().unwrap() = true;
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.join_voice(VOICE.into()).await });
+    wait_connect(&rig).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    release.send(()).unwrap();
+    assert!(join.await.unwrap().is_err());
+    wait(10).await;
+    assert!(calls(&rig, "event").is_empty());
+    assert!(badges(&rig).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entrance_is_dropped_when_the_joiner_leaves_or_the_sender_leaves() {
+    for sender_leaves in [false, true] {
+        let rig = ready_to_join().await;
+        let (release, gate) = tokio::sync::oneshot::channel();
+        *rig.backend.join_gate.lock().unwrap() = Some(gate);
+        let core = rig.core.clone();
+        let join = tokio::spawn(async move { core.join_voice(VOICE.into()).await });
+        wait_connect(&rig).await;
+        rig.core.ingest(entrance_from("p1", "bob"));
+        wait(10).await;
+        if sender_leaves {
+            rig.core
+                .ingest(presence_event("voiceChannelUserLeft", "bob", false));
+        } else {
+            rig.core.leave_voice().await.unwrap();
+        }
+        wait(10).await;
+        release.send(()).unwrap();
+        let _ = join.await.unwrap();
+        wait(10).await;
+        assert!(calls(&rig, "event").is_empty(), "sender={sender_leaves}");
+        assert!(badges(&rig).is_empty(), "sender={sender_leaves}");
+    }
 }
 
 /// Deleted while it plays, my sound is still playing for everyone: it stays stoppable.
