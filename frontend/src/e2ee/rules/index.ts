@@ -66,6 +66,8 @@ export {
   nobodyCanRead,
   note,
   noteOwed,
+  chatIds,
+  finishing,
   opening,
   own,
   person,

@@ -31,13 +31,14 @@ import {
   chat as chatOf,
   consentFactOf,
   listFactOf,
-  load,
   mayHandOver,
   mode,
   nobodyCanRead,
   newState,
   note,
   noteOwed,
+  chatIds,
+  finishing,
   noteFactOf,
   own,
   person,
@@ -111,8 +112,6 @@ const KEY_REFS_PER_READ = 100;
 const MAX_HEADERS = 500;
 const MAX_UNANSWERED = 200;
 
-/** A chat that is in no state: asking about it says what this device can't tell. */
-const PROBE_CHAT = 'probe';
 
 export interface EngineDeps {
   readonly userId: string;
@@ -183,7 +182,6 @@ const isNote = (tap: Tap): tap is ChatNote =>
 /** The parts of a stored state the engine picks things by. */
 interface StoredShape {
   people: AcceptedPeople;
-  chats: Record<string, unknown>;
 }
 
 type Followed =
@@ -306,8 +304,6 @@ export class DeviceEngine {
   /** The stored state's text, and the list bytes beside it. */
   private text: string | null = null;
   private listBytes: ListBytes = {};
-  /** What the chat views are made of, for one text. */
-  private viewOf: { text: string; chats: string[]; finishing: boolean } | null = null;
   /** Who the other person of a chat is, as a tab said, where the state can't. */
   private withOf = new Map<string, string>();
   /** Chats whose records are to be read; the mark is new with every wish. */
@@ -1000,7 +996,6 @@ export class DeviceEngine {
     while (!stopped.aborted) {
       try {
         const passed = await this.turn();
-        await this.views();
         this.publish();
         // Only now: what throws again and again has to reach the end of its pauses
         if (passed) this.retries.delete('open');
@@ -1974,33 +1969,10 @@ export class DeviceEngine {
 
   // What the screens read
 
-  /**
-   * What is the same for every chat of one stored state: which chats it knows,
-   * and whether this device can tell about a chat it has not seen on. The rules
-   * are asked the second, on a copy that is never stored.
-   */
-  private async views(): Promise<void> {
-    const { state, text } = this;
-    if (state === null || text === null || this.viewOf?.text === text) return;
-    const chats = Object.keys((JSON.parse(text) as StoredShape).chats);
-    const copy = load(JSON.parse(text));
-    let finishing = false;
-    if (copy.ok) {
-      const probe = await apply(copy.state, {
-        type: 'tap_write_readable',
-        chat: PROBE_CHAT,
-        with: this.deps.userId,
-        record: null,
-      }).save(async () => {});
-      finishing = probe.ok && probe.value.type === 'none';
-    }
-    this.viewOf = { text, chats, finishing };
-  }
-
   private chatViews(state: State): Record<string, ChatView> {
     const views: Record<string, ChatView> = {};
     const me = this.deps.userId;
-    for (const id of this.viewOf?.chats ?? []) {
+    for (const id of chatIds(state)) {
       const chat = chatOf(state, id);
       if (chat === null) continue;
       const other = this.withUser(id) ?? '';
@@ -2014,8 +1986,7 @@ export class DeviceEngine {
             ? { user: is.user, device: is.device, record: { number: last.number, hash: last.hash } }
             : null,
         turning: chat.turning === null ? null : chat.turning.on ? 'on' : 'off',
-        // Only what was never shown on, and not let go, can be unknown
-        finishing: this.viewOf!.finishing && !chat.was_on && !chat.let_go,
+        finishing: finishing(state, id),
         seen: seen(state, id, other || me),
         lines: chat.records
           .filter((record) => record.kind !== 'other')
