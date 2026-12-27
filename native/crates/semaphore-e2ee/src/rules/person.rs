@@ -342,16 +342,18 @@ impl State {
             person.keep();
         }
         // A start-over of this device that the server shows: what was in doubt about the lists
-        // before it, and what was being removed from them, ends here and not at the tap. That
-        // is also so when it takes the list after the start was canceled.
+        // before it, and what was being removed from them, ends here and not at the tap. After
+        // a cancel it doesn't end: a list that begins with this device can be an old one then,
+        // which the server left for another list and shows again.
         let started_anew = person
             .newest()
             .filter(|new| {
                 mine && new.entries[0].device == device
                     && (starting == Some(new.generation)
-                        || before
-                            .as_ref()
-                            .is_some_and(|old| new.generation > old.generation))
+                        || off("canceled_start_keeps_doubt")
+                            && before
+                                .as_ref()
+                                .is_some_and(|old| new.generation > old.generation))
             })
             .map(|new| new.generation);
         if let Some(generation) = started_anew {
@@ -384,16 +386,16 @@ impl State {
         if started_anew.is_some() {
             self.own.removing.clear();
         }
-        // A list started over without a refused device ends the No.
-        let newer = self.people.get(&user).and_then(Person::newest);
-        if mine
-            && let Some(new) = newer
-            && (started_anew.is_some()
-                || before
-                    .as_ref()
-                    .is_some_and(|old| new.generation > old.generation))
-            && !off("start_over_ends_refusal")
-        {
+        // A No ends with this device's own start-over too. One from elsewhere leaves it: a later
+        // generation can be an old list, shown again.
+        let own_start = started_anew.is_some() && !off("start_over_ends_refusal")
+            || off("others_start_keeps_refusal")
+                && mine
+                && before.as_ref().is_some_and(|old| {
+                    let new = self.people.get(&user).and_then(Person::newest);
+                    new.is_some_and(|new| new.generation > old.generation)
+                });
+        if own_start && let Some(new) = self.people.get(&user).and_then(Person::newest) {
             self.own.refused.retain(|device| new.names(device));
         }
         if mine && !server.is_empty() && !off("start_list_goes") {
