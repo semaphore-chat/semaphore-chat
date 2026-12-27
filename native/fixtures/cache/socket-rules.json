@@ -265,7 +265,9 @@
       "set": []
     },
     "entranceSoundUpdated": {
-      "invalidate": [],
+      "invalidate": [
+        "soundboardControllerGetEntranceSound:communityId"
+      ],
       "remove": [],
       "reset": [],
       "set": []
@@ -684,6 +686,7 @@
     },
     "soundboardSoundDeleted": {
       "invalidate": [
+        "soundboardControllerGetEntranceSound:communityId",
         "soundboardControllerListCommunitySounds:communityId"
       ],
       "remove": [],
