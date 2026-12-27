@@ -393,6 +393,42 @@ describe('signing out', () => {
     expect(server.newest()!.active).toHaveLength(1);
   });
 
+  it('does not count a device that is signed in nowhere', async () => {
+    const { a, b, first, sessionB } = await two();
+    await b.stop();
+    server.sessions.delete(sessionB);
+    expect(await a.signOut('check')).toEqual({ type: 'last_device' });
+    expect(await a.signOut('ask')).toEqual({ type: 'last_device' });
+    expect((await first.record())!.keys).not.toBeNull();
+    expect(server.newest()!.active).toHaveLength(2);
+  });
+
+  it('keeps the keys when the sessions can not be read', async () => {
+    const { b, second } = await two();
+    server.faults.set('sessions', [BROKEN, BROKEN]);
+    expect(await b.signOut('check')).toMatchObject({ type: 'refused' });
+    expect(await b.signOut('ask')).toMatchObject({ type: 'refused' });
+    expect((await second.record())!.keys).not.toBeNull();
+    expect(server.newest()!.active).toHaveLength(2);
+  });
+
+  it('writes a note that is still open before it leaves, and keeps the keys if it can not', async () => {
+    const { a, first, device } = await pair();
+    server.faults.set('putNote', Array.from({ length: 20 }, () => BROKEN));
+    await yes(a, device, false);
+    await until(a, (s) => s.devices.length === 2);
+    await eventually(() => server.count('putNote') === 4);
+    expect(await a.signOut('check')).toEqual({ type: 'none' });
+    expect(server.count('putNote')).toBe(4);
+    expect(await a.signOut('ask')).toMatchObject({ type: 'refused' });
+    expect((await first.record())!.keys).not.toBeNull();
+    expect(server.newest()!.active).toHaveLength(2);
+    server.faults.delete('putNote');
+    expect(await a.signOut('ask')).toEqual({ type: 'done' });
+    expect(server.notes.has(device)).toBe(true);
+    expect(await first.record()).toBeNull();
+  });
+
   it('keeps one device with keys when the last two sign out at once', async () => {
     const { a, b, first, second } = await two();
     const answers = await Promise.all([a.signOut('ask'), b.signOut('ask')]);

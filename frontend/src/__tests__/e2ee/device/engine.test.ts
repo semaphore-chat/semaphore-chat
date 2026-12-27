@@ -121,6 +121,63 @@ describe('the tap', () => {
     expect(server.newest()!.entries).toHaveLength(1);
   });
 
+  it('no after the device was added takes it off the list again', async () => {
+    const { a, sessionB, device } = await pair();
+    await yes(a, device, false);
+    await until(a, (s) => s.devices.length === 2);
+    server.keepSessions = true;
+    expect(await a.no(device)).toEqual({ type: 'none' });
+    expect(server.newest()!.active).toHaveLength(1);
+    expect(server.sessions.has(sessionB)).toBe(false);
+    // Off the list: a second no has nothing to look up
+    const reads = server.count('me');
+    expect(await a.no(device)).toEqual({ type: 'none' });
+    expect(server.count('me')).toBe(reads);
+  });
+
+  /** A yes whose entry gets no answer, sent to the server or not, and is not tried again by itself. */
+  async function unanswered(sent: boolean) {
+    const made = await pair();
+    await made.a.stop();
+    const api = server.api(() => made.sessionA);
+    let lose = true;
+    const engine = made.first.tab(made.sessionA, {
+      pauses: [100_000],
+      api: {
+        ...api,
+        addEntries: async (user, body) => {
+          if (!lose) return api.addEntries(user, body);
+          lose = false;
+          if (sent) await api.addEntries(user, body);
+          return { ok: false, status: null, code: null };
+        },
+      },
+    });
+    await until(engine, (s) => s.waiting.length === 1);
+    await yes(engine, made.device, false);
+    await eventually(() => !lose && server.newest()!.entries.length === (sent ? 2 : 1));
+    return { ...made, engine };
+  }
+
+  it('no takes off the list a device whose entry got through unheard', async () => {
+    const { engine, device, sessionB } = await unanswered(true);
+    server.keepSessions = true;
+    expect(await engine.no(device)).toEqual({ type: 'none' });
+    expect(server.newest()!.active).toHaveLength(1);
+    expect(server.sessions.has(sessionB)).toBe(false);
+  });
+
+  it.each([true, false])('no takes back an entry that did not get through (list read: %s)', async (read) => {
+    const { engine, device, sessionB } = await unanswered(false);
+    if (!read) server.faults.set('me', [{ ok: false, status: 503, code: null }]);
+    expect(await engine.no(device)).toMatchObject({ type: read ? 'none' : 'refused' });
+    // A failed read holds the tasks up until something is new
+    engine.nudge();
+    await eventually(() => !server.sessions.has(sessionB));
+    await until(engine, (s) => s.waiting.length === 0);
+    expect(server.newest()!.entries).toHaveLength(1);
+  });
+
   it('reads again when the list moved on while adding', async () => {
     const { a, device } = await pair();
     server.faults.set('addEntries', [{ ok: false, status: 409, code: 'CONFLICT' }]);
