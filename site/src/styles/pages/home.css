@@ -105,7 +105,7 @@
 .gc{background:var(--c);color:#fff;border:2px solid var(--surface)}
 .gc:has(:checked){box-shadow:0 0 0 2px var(--accent)}
 .gdv{width:1px;height:24px;flex:none;margin:0 2px;background:var(--hairline)}
-.gside{display:flex;flex-direction:column;padding:10px;min-height:440px}
+.gside{display:flex;flex:1;flex-direction:column;padding:10px;min-height:440px}
 .gcom{display:none}
 .gapp:has(.c0:checked) .m0,.gapp:has(.c1:checked) .m1,.gapp:has(.c2:checked) .m2{display:block}
 .gcom ul{list-style:none;margin:0;padding:0}
@@ -126,3 +126,7 @@
 @media(max-width:760px){.gapp{flex-direction:column-reverse}
 .gh,.gside .ucard{display:none}
 .gside{min-height:340px}}
+.gwrap{container-type:inline-size;width:100%}
+@container(min-width:900px){.groups{display:flex;gap:16px;max-width:none}
+.groups .whose{display:none}
+.groups .gapp{display:flex;flex:1 1 0;min-width:0;max-width:320px}}

@@ -2,29 +2,31 @@
 // The app's left column as one person on Samira's server has it: the dock with their communities
 // (shell/lounge/dock.rs), the community's header, channels and voice rooms (community_left.rs)
 // and their own card. On a phone the dock is the bottom bar, without Home, and there is no card
-// (ShellDock.tsx). The picker above it is the website's own control, not the app's.
+// (ShellDock.tsx). The picker above it is the website's own control, not the app's; where all
+// three fit side by side there is no picker.
 import Avatar from './Avatar.astro';
 import Icon from './Icon.astro';
 
 const COMMUNITIES = {
   raid: { name: 'raid night', icon: 'shield', colour: '#c2410c', online: 4, channels: ['general', 'loot-drama'], rooms: [['Raid', ['dropbear', 'pri']], ['Bench', []]] },
   book: { name: 'book club', icon: 'message-square', colour: '#0f766e', online: 3, channels: ['march-book', 'spoilers'], rooms: [] },
-  flat: { name: 'the flat', icon: 'house', colour: '#a21caf', online: 3, channels: ['bins', 'who-ate-it'], rooms: [] },
+  home: { name: 'apartment 4b', icon: 'house', colour: '#a21caf', online: 3, channels: ['trash-day', 'who-ate-it'], rooms: [] },
 } as const satisfies Record<string, { name: string; icon: string; colour: string; online: number; channels: readonly string[]; rooms: readonly (readonly [string, readonly string[]])[] }>;
 type Key = keyof typeof COMMUNITIES;
-const PEOPLE: readonly (readonly [string, readonly Key[]])[] = [
-  ['Samira', ['raid', 'book', 'flat']],
-  ['alexk', ['raid', 'flat']],
-  ['chlo', ['book']],
+// Who, their communities, and the one that is open first.
+const PEOPLE: readonly (readonly [string, readonly Key[], Key])[] = [
+  ['Samira', ['raid', 'book', 'home'], 'raid'],
+  ['alexk', ['raid', 'home'], 'home'],
+  ['chlo', ['book'], 'book'],
 ];
 ---
-<div class="groups">
+<div class="gwrap"><div class="groups">
 <div class="whose"><p class="lbl" id="whose">Whose app</p><div class="seg" role="radiogroup" aria-labelledby="whose">{PEOPLE.map(([who], i) => <label><input type="radio" name="whose" class={`w${i}`} checked={i === 0} />{who}</label>)}</div></div>
-{PEOPLE.map(([who, mine], i) => (
+{PEOPLE.map(([who, mine, first], i) => (
 <div class={`gapp g${i}`} role="group" aria-label={`The app as ${who} has it`}>
   <div class="gdock isl" role="radiogroup" aria-label="Communities">
     <span class="gb gh" aria-hidden="true"><Icon name="house" /></span><span class="gb gi" aria-hidden="true"><Icon name="inbox" /></span><i class="gdv"></i>
-    {mine.map((k, n) => <label class="gb gc" style={`--c:${COMMUNITIES[k].colour}`} title={COMMUNITIES[k].name}><input type="radio" name={`com-${who}`} class={`c${n}`} aria-label={COMMUNITIES[k].name} checked={n === 0} /><span><Icon name={COMMUNITIES[k].icon} /></span></label>)}
+    {mine.map((k, n) => <label class="gb gc" style={`--c:${COMMUNITIES[k].colour}`} title={COMMUNITIES[k].name}><input type="radio" name={`com-${who}`} class={`c${n}`} aria-label={COMMUNITIES[k].name} checked={k === first} /><span><Icon name={COMMUNITIES[k].icon} /></span></label>)}
     <i class="gdv"></i><span class="gb" aria-hidden="true"><Icon name="layout-grid" /></span>
   </div>
   <div class="gside isl">
@@ -39,4 +41,4 @@ const PEOPLE: readonly (readonly [string, readonly Key[]])[] = [
   </div>
 </div>
 ))}
-</div>
+</div></div>
