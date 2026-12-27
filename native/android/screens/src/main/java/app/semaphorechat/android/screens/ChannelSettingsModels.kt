@@ -37,6 +37,8 @@ data class ChannelAdminItem(
      * server's `channels.service.ts` update); null while core hasn't read the channel's rights.
      */
     val managePermissions: Boolean? = null,
+    /** A voice room's own bitrate; null is each person's own quality. */
+    val voiceBitrateKbps: Int? = null,
 )
 
 /** The server's channel name limit (`CreateChannelDto`, `UpdateChannelDto`). */
@@ -180,10 +182,10 @@ class ChannelsPageActions(
 
 // ----- Edit channel ----------------------------------------------------------------------------------
 
-/** What Edit channel changes: the name and slowmode (the type is fixed once made; privacy is on Permissions). */
-data class ChannelEdits(val name: String, val slowmodeSeconds: Int) {
+/** What Edit channel changes: the name, slowmode and a voice room's bitrate (the type is fixed once made; privacy is on Permissions). */
+data class ChannelEdits(val name: String, val slowmodeSeconds: Int, val bitrateKbps: Int? = null) {
     companion object {
-        fun of(channel: ChannelAdminItem) = ChannelEdits(channel.name, channel.slowmodeSeconds)
+        fun of(channel: ChannelAdminItem) = ChannelEdits(channel.name, channel.slowmodeSeconds, channel.voiceBitrateKbps)
     }
 }
 
@@ -192,6 +194,7 @@ fun channelChanges(saved: ChannelAdminItem, draft: ChannelEdits): Int =
     listOf(
         draft.name.trim() != saved.name,
         draft.slowmodeSeconds != saved.slowmodeSeconds,
+        draft.bitrateKbps != saved.voiceBitrateKbps,
     ).count { it }
 
 /** Edit channel: the draft over the saved channel, and what the bar and the delete question need. */
@@ -221,6 +224,11 @@ data class ChannelEditForm(
     val slowmodeOptions: List<Pair<Int, String>> = emptyList(),
     /** Core's sentence under Slowmode. */
     val slowmodeHelper: String = "",
+    /** A voice room's bitrate choices from core; empty (a text channel, an older server) hides the field. */
+    val bitrateOptions: List<Pair<Int?, String>> = emptyList(),
+    /** Core's sentence under Bitrate, and the field's label. */
+    val bitrateHelper: String = "",
+    val bitrateLabel: String = "",
 ) {
     val dirty: Boolean get() = changes > 0
 }
@@ -228,6 +236,7 @@ data class ChannelEditForm(
 class ChannelEditActions(
     val onName: (String) -> Unit = {},
     val onSlowmode: (Int) -> Unit = {},
+    val onBitrate: (Int?) -> Unit = {},
     val onReset: () -> Unit = {},
     val onSave: () -> Unit = {},
     val onFlag: () -> Unit = {},

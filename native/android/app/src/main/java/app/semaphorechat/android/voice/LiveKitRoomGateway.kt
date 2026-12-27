@@ -121,6 +121,17 @@ class LiveKitRoomGateway(
     /** The mic's input volume and voice-activity gate, after WebRTC's own processing. */
     private val mic = MicProcessor(soundboard = soundboard)
 
+    /** What the published mic is sent at; the channel's own rate wins over the preset's. */
+    private val micBitrate = MicBitrate(
+        mic = {
+            lifetime.whileLive {
+                room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+            }
+        },
+        presetBps = { settings.micPreset.bitrate },
+        failed = { AppLog.w(TAG, "the mic's bitrate did not change; it applies at the next publish", it) },
+    )
+
     /** Settings > Voice & video, as last applied. */
     @Volatile private var settings = MediaSettings()
 
@@ -226,6 +237,7 @@ class LiveKitRoomGateway(
 
     override suspend fun connect(url: String, token: String) {
         mic.newCall()
+        micBitrate.newCall()
         val live = liveRoom()
         connecting = true
         audioFollower.beforeConnect()
@@ -262,7 +274,18 @@ class LiveKitRoomGateway(
 
     override suspend fun setMicrophoneEnabled(on: Boolean) {
         liveRoom().localParticipant.enableMicrophone(on)
+        if (on) micBitrate.apply()
     }
+
+    override fun setChannelBitrate(kbps: UInt?) {
+        micBitrate.set(kbps)
+        lifetime.whileLive { room.localParticipant.audioTrackPublishDefaults = publishDefaults() }
+    }
+
+    private fun publishDefaults() = AudioTrackPublishDefaults(
+        audioBitrate = micBitrate.bps(),
+        dtx = settings.micPreset.dtx,
+    )
 
     override fun setMicOpen(open: Boolean) = mic.setOpen(open)
 
@@ -320,10 +343,7 @@ class LiveKitRoomGateway(
         val local = liveRoom().localParticipant
         val options = audioOptions(wanted)
         local.audioTrackCaptureDefaults = options
-        local.audioTrackPublishDefaults = AudioTrackPublishDefaults(
-            audioBitrate = wanted.micPreset.bitrate,
-            dtx = wanted.micPreset.dtx,
-        )
+        local.audioTrackPublishDefaults = publishDefaults()
         val publication = local.getTrackPublication(Track.Source.MICROPHONE) ?: return false
         val track = publication.track as? LocalAudioTrack ?: return false
         if (track.options == options) return false
@@ -478,6 +498,7 @@ class LiveKitRoomGateway(
             }
             is RoomEvent.Reconnecting -> send(RoomGateway.Event.Reconnecting)
             is RoomEvent.Reconnected -> {
+                micBitrate.onEvent(event) { room.localParticipant }
                 lifetime.whileLive { readPermissions(room) }
                 send(RoomGateway.Event.Reconnected)
             }
@@ -540,6 +561,7 @@ class LiveKitRoomGateway(
                 }
             }
             is RoomEvent.TrackPublished -> {
+                micBitrate.onEvent(event) { room.localParticipant }
                 val identity = event.participant.identity?.value ?: ""
                 if (event.publication.kind == Track.Kind.VIDEO) {
                     send(RoomGateway.Event.VideoPublished(identity, event.publication.sid))

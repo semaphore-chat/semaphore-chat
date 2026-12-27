@@ -550,6 +550,17 @@ impl MediaEngine for CallHandle {
         }
     }
 
+    fn set_channel_bitrate(&self, kbps: Option<u32>) {
+        self.order(
+            |member| {
+                if let Some(start) = member.start.as_mut() {
+                    start.channel_kbps = kbps;
+                }
+            },
+            |engine| engine.set_channel_bitrate(kbps),
+        );
+    }
+
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         self.order(
             |member| member.demands = Some(demands.clone()),

@@ -256,6 +256,12 @@ interface RoomGateway {
     suspend fun setMicrophoneEnabled(on: Boolean)
 
     /**
+     * The voice channel's own bitrate, or null for the preset's (and in a DM's call). A published
+     * mic takes it in place, with no republish; the next publish uses it too.
+     */
+    fun setChannelBitrate(kbps: UInt?)
+
+    /**
      * Whether what the mic captures may go out. Closed, only silence does, from the next frame on:
      * this is our own audio path, apart from [setMicrophoneEnabled]. From any thread.
      */

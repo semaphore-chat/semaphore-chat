@@ -194,6 +194,8 @@ pub struct ServerInfo {
     pub provider_support: bool,
     #[uniffi(default = false)]
     pub clip_upload: bool,
+    #[uniffi(default = false)]
+    pub voice_bitrate: bool,
 }
 
 /// The server's own sign-in provider, when it has one on.

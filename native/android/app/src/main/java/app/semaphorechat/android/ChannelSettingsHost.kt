@@ -128,6 +128,7 @@ private fun ChannelEditHost(model: AppModel, route: Route.ChannelSettings) {
         ChannelEditActions(
             onName = { store.setName(id, it) },
             onSlowmode = { store.setSlowmode(id, it) },
+            onBitrate = { store.setBitrate(id, it) },
             onReset = { store.resetEdits(id) },
             onSave = { store.save(id) },
             onFlag = { store.flag(id) },

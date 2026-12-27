@@ -175,6 +175,7 @@ fn channel_row(
         voice_server_muted: Vec::new(),
         voice_replays: Vec::new(),
         slowmode_seconds: integer(get(value, "slowmodeSeconds")).max(0) as u32,
+        voice_bitrate_kbps: None,
         permissions: None,
         preset: match get(value, "preset").as_str() {
             Some("READ_ONLY") => ChannelPreset::ReadOnly,

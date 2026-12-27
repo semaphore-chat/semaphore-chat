@@ -71,6 +71,22 @@ private fun Create(model: CreateChannelModel) = CreateChannelSheet(model, Create
 
 private val WALKS = CHANNELS[1]
 
+/** A voice room on a server with the field; the choices and words are core's, typed out. */
+private fun bitrateForm(kbps: Int?, canEdit: Boolean = true) = ChannelEditForm(
+    CHANNELS[4].copy(voiceBitrateKbps = kbps),
+    canEdit = canEdit,
+    canDelete = canEdit,
+    bitrateOptions = listOf<Pair<Int?, String>>(null to "Default") +
+        listOf(8, 16, 32, 48, 64, 96, 128, 192, 256, 384).map { it to "$it kbps" },
+    bitrateHelper = when (kbps) {
+        null -> "Everyone sends their voice at the quality picked in their own Voice & video settings."
+        else -> "Everyone in this channel sends their voice at this rate. Higher sounds better: each listener uses " +
+            "up to about ${if (kbps > 256) 124 else 67} MB an hour for each person talking." +
+            (if (kbps > 256) " At most about 256 kbps of voice is sent." else "") + " Changes apply right away."
+    },
+    bitrateLabel = "Bitrate",
+)
+
 private val EDIT = ChannelEditForm(
     WALKS,
     canEdit = true,
@@ -125,6 +141,10 @@ val CHANNEL_SETTINGS_STORIES: List<Story> = listOf(
     Story("channel-edit-flagged") { Edit(EDIT.copy(draft = ChannelEdits("walks", 30), changes = 1, flagged = true)) },
     Story("channel-edit-saved") { Edit(EDIT.copy(notice = ChannelText.SAVED)) },
     Story("channel-edit-voice") { Edit(ChannelEditForm(CHANNELS[4], canEdit = true, canDelete = true)) },
+    Story("channel-edit-voice-bitrate-default") { Edit(bitrateForm(null)) },
+    Story("channel-edit-voice-bitrate-set") { Edit(bitrateForm(64)) },
+    Story("channel-edit-voice-bitrate-above-limit") { Edit(bitrateForm(384)) },
+    Story("channel-edit-voice-bitrate-locked") { Edit(bitrateForm(64, canEdit = false)) },
     Story("channel-edit-delete-only") { Edit(EDIT.copy(canEdit = false)) },
     Story("channel-edit-general") {
         Edit(

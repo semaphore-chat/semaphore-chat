@@ -95,6 +95,7 @@ impl LiveKitEngine {
                 unanswered_republish: Mutex::new(None),
                 mic_losses: AtomicU64::new(0),
                 mic_publishes_started: AtomicU64::new(0),
+                bitrate_order: Mutex::new(()),
                 mic_publishes_in_flight: AtomicU64::new(0),
                 fail_mic_publishes: AtomicU64::new(0),
                 delay_mic_publish_ms: AtomicU64::new(0),
@@ -325,6 +326,20 @@ impl LiveKitEngine {
 
     pub fn screen_share_volume(&self, identity: &str) -> u32 {
         self.inner.mixer.screen_share_volume(identity)
+    }
+
+    /// The call's channel changed its bitrate. The running mic takes it in place, with no
+    /// republish; a call about to connect starts with it.
+    pub fn set_channel_bitrate(&self, kbps: Option<u32>) {
+        if let Some((_, next)) = lock(&self.inner.next_call).as_mut() {
+            next.channel_kbps = kbps;
+            return;
+        }
+        lock(&self.inner.wanted).channel_kbps = kbps;
+        let _enter = self.inner.runtime.enter_started();
+        if let Some(room) = self.inner.current_room() {
+            self.inner.apply_mic_bitrate(&room);
+        }
     }
 
     /// Applies at the next join, like the web setting.

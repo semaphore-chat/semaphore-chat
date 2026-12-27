@@ -39,6 +39,9 @@ import uniffi.semaphore.LoadState
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.ViewKey
 import uniffi.semaphore.slowmodeHelper as coreSlowmodeHelper
+import uniffi.semaphore.voiceBitrateHelp as coreBitrateHelp
+import uniffi.semaphore.voiceBitrateLabel as coreBitrateLabel
+import uniffi.semaphore.voiceBitrateOptions as coreBitrateOptions
 import uniffi.semaphore.slowmodeLabel as coreSlowmodeLabel
 import uniffi.semaphore.slowmodeOptions as coreSlowmodeOptions
 
@@ -48,6 +51,8 @@ interface ChannelAdminBackend {
     fun rights(communityId: String): CommunityRights?
     fun channels(communityId: String): Load<List<ChannelAdminItem>>
     /** The new channel's id. */
+    /** Whether this server's voice channels can set a bitrate. */
+    fun takesChannelBitrate(): Boolean = false
     suspend fun createChannel(communityId: String, draft: ChannelDraft): String
     suspend fun updateChannel(channelId: String, draft: ChannelDraft)
     suspend fun deleteChannel(channelId: String)
@@ -65,6 +70,7 @@ class CoreChannelAdmin(private val core: SemaphoreCoreInterface) : ChannelAdminB
         return channelAdminList(state, core.channels(communityId))
     }
 
+    override fun takesChannelBitrate() = core.takesChannelBitrate()
     override suspend fun createChannel(communityId: String, draft: ChannelDraft) = core.createChannel(communityId, draft)
     override suspend fun updateChannel(channelId: String, draft: ChannelDraft) = core.updateChannel(channelId, draft)
     override suspend fun deleteChannel(channelId: String) = core.deleteChannel(channelId)
@@ -85,6 +91,7 @@ fun channelAdminItem(row: ChannelRow) = ChannelAdminItem(
     isPrivate = row.isPrivate,
     slowmodeSeconds = row.slowmodeSeconds.toInt(),
     slowmodeLabel = row.slowmodeSeconds.takeIf { it > 0u }?.let { coreSlowmodeLabel(it) },
+    voiceBitrateKbps = row.voiceBitrateKbps?.toInt(),
     managePermissions = row.permissions?.managePermissions,
 )
 
@@ -100,6 +107,10 @@ fun slowmodeChoices(stored: Int, chosen: Int): List<Pair<Int, String>> {
     }
     return choices
 }
+
+/** Core's bitrate choices, with the stored and picked rates listed whatever they are. */
+private fun bitrateChoices(stored: Int?, chosen: Int?): List<Pair<Int?, String>> =
+    coreBitrateOptions(listOf(stored?.toUInt(), chosen?.toUInt())).map { it.kbps?.toInt() to it.label }
 
 private fun ChannelType.kind() = if (this == ChannelType.Voice) ChannelKind.VOICE else ChannelKind.TEXT
 
@@ -125,6 +136,8 @@ data class ChannelEditState(
 data class ChannelAdminState(
     val rights: CommunityRights? = null,
     val channels: Load<List<ChannelAdminItem>> = Load.Loading,
+    /** The server's voice rooms can set a bitrate: Edit channel offers it only then. */
+    val takesBitrate: Boolean = false,
     val create: CreateChannelModel? = null,
     val created: CreatedChannel? = null,
     /** The row whose actions sheet is open. */
@@ -175,6 +188,7 @@ data class ChannelAdminState(
         val channelRights = ChannelRights.of(rights)
         val draft = edit.draft ?: ChannelEdits.of(channel)
         val slowmode = channel.type == ChannelType.Text
+        val bitrate = channel.type == ChannelType.Voice && takesBitrate
         return Load.Ready(
             ChannelEditForm(
                 channel = channel,
@@ -195,6 +209,9 @@ data class ChannelAdminState(
                 deleteError = edit.deleteError,
                 slowmodeOptions = if (slowmode) slowmodeChoices(channel.slowmodeSeconds, draft.slowmodeSeconds) else emptyList(),
                 slowmodeHelper = if (slowmode) coreSlowmodeHelper() else "",
+                bitrateOptions = if (bitrate) bitrateChoices(channel.voiceBitrateKbps, draft.bitrateKbps) else emptyList(),
+                bitrateHelper = if (bitrate) coreBitrateHelp(draft.bitrateKbps?.toUInt()) else "",
+                bitrateLabel = if (bitrate) coreBitrateLabel() else "",
             ),
         )
     }
@@ -235,7 +252,8 @@ class CommunityChannelsStore(
     private fun readChannels() {
         synchronized(readLock) {
             val channels = backend.channels(communityId)
-            state.update { it.copy(channels = channels) }
+            val takesBitrate = backend.takesChannelBitrate()
+            state.update { it.copy(channels = channels, takesBitrate = takesBitrate) }
         }
     }
 
@@ -403,6 +421,8 @@ class CommunityChannelsStore(
 
     fun setSlowmode(channelId: String, seconds: Int) = edit(channelId) { edit, draft -> edit.edited(draft.copy(slowmodeSeconds = seconds)) }
 
+    fun setBitrate(channelId: String, kbps: Int?) = edit(channelId) { edit, draft -> edit.edited(draft.copy(bitrateKbps = kbps)) }
+
     fun resetEdits(channelId: String) = edit(channelId) { edit, _ ->
         if (edit.saving) edit else edit.copy(draft = null, tried = false, saveError = null, flagged = false)
     }
@@ -419,7 +439,7 @@ class CommunityChannelsStore(
             val draft = edit.draft ?: return@update current
             if (edit.saving) return@update current
             if (channelNameError(draft.name) != null) return@update current.copy(edit = edit.copy(tried = true))
-            send = ChannelDraft(draft.name.trim(), saved.type.kind(), saved.isPrivate, draft.slowmodeSeconds.toUInt())
+            send = ChannelDraft(draft.name.trim(), saved.type.kind(), saved.isPrivate, draft.slowmodeSeconds.toUInt(), draft.bitrateKbps?.toUInt())
             current.copy(edit = edit.copy(tried = true, saving = true, saveError = null, flagged = false))
         }
         val draft = send ?: return

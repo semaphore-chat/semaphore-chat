@@ -91,13 +91,13 @@ describe('EditChannelDialog bitrate', () => {
     expect(bodies).toEqual([{ voiceBitrateKbps: null }]);
   });
 
-  it('says what it costs, and what browsers really send above 256', async () => {
+  it('says what it costs, and what is really sent above 256', async () => {
     const { user } = renderEditor('VOICE', 64);
     expect(screen.getByText(/up to about 67 MB an hour/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('combobox', { name: 'Bitrate' }));
     await user.click(await screen.findByRole('option', { name: '384 kbps' }));
-    expect(screen.getByText(/at most about 256 kbps/)).toBeInTheDocument();
+    expect(screen.getByText(/At most about 256 kbps/)).toBeInTheDocument();
     expect(screen.getByText(/up to about 124 MB an hour/)).toBeInTheDocument();
   });
 

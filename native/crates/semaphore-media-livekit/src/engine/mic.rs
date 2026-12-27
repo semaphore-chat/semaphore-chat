@@ -92,7 +92,10 @@ impl Inner {
         }
         let track =
             LocalAudioTrack::create_audio_track("microphone", RtcAudioSource::Native(source));
-        let (max_bitrate, dtx) = lock(&self.wanted).preset.encoding();
+        let (max_bitrate, dtx) = {
+            let wanted = lock(&self.wanted);
+            (wanted.mic_bitrate(), wanted.preset.encoding().1)
+        };
         let published = local
             .publish_track(
                 LocalTrack::Audio(track),
@@ -117,6 +120,8 @@ impl Inner {
                 // Muted or not as the mic should be; push-to-talk gets its key back.
                 self.release_forced_mute();
                 self.apply_mic_state();
+                // The channel may have changed it while this published.
+                self.apply_mic_bitrate(room);
                 Ok(())
             }
             Ok(publication) => {
@@ -135,6 +140,21 @@ impl Inner {
                     self.lose_mic();
                 }
                 Ok(())
+            }
+        }
+    }
+
+    /// Puts the published mic's sender on the rate it should be at. Its sound is not
+    /// interrupted. The vendored call changes only a sender that is at another rate.
+    pub(super) fn apply_mic_bitrate(&self, room: &Room) {
+        let _order = lock(&self.bitrate_order);
+        let bitrate = lock(&self.wanted).mic_bitrate();
+        for publication in room.local_participant().track_publications().values() {
+            if publication.source() == TrackSource::Microphone
+                && let Err(error) = publication.set_audio_max_bitrate(bitrate)
+            {
+                // The next publish or change tries again.
+                log::warn!("changing the mic's bitrate failed: {error:?}");
             }
         }
     }
