@@ -297,8 +297,27 @@ export class E2eeService {
         ),
       ),
       now: Math.floor(Date.now() / 1000),
-      sealed: false,
+      sealed: await this.anySealedTo(
+        userId,
+        devices.filter((row) => row.status === 'LISTED').map((row) => row.id),
+      ),
     };
+  }
+
+  /**
+   * Whether a key is sealed to one of these devices, the listed ones: what a
+   * start over would lose. Seals of removed devices or an earlier list are none.
+   */
+  private async anySealedTo(
+    userId: string,
+    deviceIds: string[],
+  ): Promise<boolean> {
+    if (deviceIds.length === 0) return false;
+    const found = await this.databaseService.e2eeSealedKey.findFirst({
+      where: { userId, deviceId: { in: deviceIds } },
+      select: { keyRef: true },
+    });
+    return found !== null;
   }
 
   async getLists(

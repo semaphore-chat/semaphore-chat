@@ -1607,6 +1607,64 @@ describe('Encrypted DMs: devices and lists (e2e)', () => {
       ]);
     });
 
+    it('says something is sealed only for a key sealed to a device on the newest list', async () => {
+      await dmWithBob();
+      const { generation, device } = await listedNewest();
+      const dm = await db.directMessageGroup.findFirstOrThrow();
+      const keyRef = Uint8Array.from(randomBytes(32));
+      await db.e2eeSendingKey.create({
+        data: {
+          keyRef,
+          directMessageGroupId: dm.id,
+          userId: aliceId,
+          deviceId: device.id,
+          header: Uint8Array.from([1]),
+          recordNumber: 0n,
+        },
+      });
+      const sealTo = (deviceId: string) =>
+        db.e2eeSealedKey.create({
+          data: {
+            keyRef,
+            userId: aliceId,
+            deviceId,
+            sealed: Uint8Array.from(createSeal()),
+          },
+        });
+      expect((await getMe(alice)).sealed).toBe(false);
+
+      // Removed from the newest list
+      const removed = createDevice();
+      const phone = await newAliceSession();
+      await registerDevice(phone, removed, {
+        consent: b64(
+          removed.consentFor(
+            aliceId,
+            new TestListBuilder(aliceId, generation).first(device).build()
+              .identity,
+          ),
+        ),
+      }).expect(200);
+      await db.e2eeDevice.update({
+        where: { userId_id: { userId: aliceId, id: removed.id } },
+        data: { status: 'REMOVED' },
+      });
+      await sealTo(removed.id);
+      expect((await getMe(alice)).sealed).toBe(false);
+
+      await sealTo(device.id);
+      expect((await getMe(alice)).sealed).toBe(true);
+
+      // Started over: what is sealed to the earlier list's device counts no more
+      const next = createDevice();
+      await postList(
+        alice,
+        new TestListBuilder(aliceId, generation + 1).first(next).build(),
+        { password },
+      ).expect(200);
+      expect((await getMe(alice)).sealed).toBe(false);
+    });
+
     it('lets the nightly clean-up count removals on an older list a listed device stored', async () => {
       await dmWithBob();
       const { generation, device } = await listedNewest();

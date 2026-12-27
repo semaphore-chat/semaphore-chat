@@ -149,6 +149,7 @@ describe('E2eeService', () => {
         },
       ]);
       db.e2eeDevice.updateMany.mockResolvedValue({ count: 1 });
+      db.e2eeSealedKey.findFirst.mockResolvedValue(null);
 
       const me = await service.getMe(USER_ID, 'session-1');
 
@@ -177,6 +178,50 @@ describe('E2eeService', () => {
         where: { userId: USER_ID, sessionId: 'session-1' },
         data: { lastUsedAt: expect.any(Date) },
       });
+    });
+  });
+
+  describe('getMe: whether anything is sealed', () => {
+    const rows = (...statuses: string[]) =>
+      statuses.map((status, index) => ({
+        id: `device-${index}`,
+        userId: USER_ID,
+        role: 1,
+        signKey: new Uint8Array(32).fill(1),
+        sealKey: new Uint8Array(32).fill(2),
+        consent: null,
+        status,
+        sessionId: null,
+        lastUsedAt: null,
+        createdAt: new Date(),
+      }));
+
+    beforeEach(() => db.e2eeDeviceList.findMany.mockResolvedValue([]));
+
+    it.each([
+      [{ keyRef: new Uint8Array(32) }, true],
+      [null, false],
+    ])('asks about the listed devices only: %j', async (found, sealed) => {
+      db.e2eeDevice.findMany.mockResolvedValue(
+        rows('LISTED', 'REMOVED', 'WAITING', 'LISTED'),
+      );
+      db.e2eeSealedKey.findFirst.mockResolvedValue(found);
+
+      expect((await service.getMe(USER_ID)).sealed).toBe(sealed);
+      expect(db.e2eeSealedKey.findFirst).toHaveBeenCalledWith({
+        where: {
+          userId: USER_ID,
+          deviceId: { in: ['device-0', 'device-3'] },
+        },
+        select: { keyRef: true },
+      });
+    });
+
+    it('is false with no listed device, without asking', async () => {
+      db.e2eeDevice.findMany.mockResolvedValue(rows('REMOVED', 'WAITING'));
+
+      expect((await service.getMe(USER_ID)).sealed).toBe(false);
+      expect(db.e2eeSealedKey.findFirst).not.toHaveBeenCalled();
     });
   });
 

@@ -19001,7 +19001,7 @@
           },
           "sealed": {
             "type": "boolean",
-            "description": "Whether anything was sealed yet (always false until sealed keys exist)."
+            "description": "Whether a key is sealed to a device on your newest list, that is whether starting over would lose messages."
           }
         },
         "required": [
