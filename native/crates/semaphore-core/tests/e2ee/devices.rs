@@ -381,7 +381,7 @@ async fn with_the_server_out_of_reach_the_keys_stay_unless_deleting_was_chosen()
 }
 
 #[tokio::test(start_paused = true)]
-async fn two_devices_signing_out_at_once_do_not_both_delete_their_keys() {
+async fn two_devices_signing_out_at_once_leave_one_with_its_keys() {
     let server = server();
     let (a, b) = pair(&server).await;
     server.hold("add_entries");

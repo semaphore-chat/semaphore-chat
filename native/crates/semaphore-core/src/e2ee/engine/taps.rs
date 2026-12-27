@@ -195,7 +195,7 @@ impl Run<'_> {
             if self.history_to_send() {
                 return E2eeAnswer::SendingHistory;
             }
-            // Its keys may be the only ones left for the older messages.
+            // A stopped device asks first.
             if status == Status::Stopped {
                 return E2eeAnswer::LastDevice;
             }
