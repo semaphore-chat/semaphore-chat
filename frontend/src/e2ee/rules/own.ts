@@ -50,7 +50,7 @@ import {
   type List,
   type Mark,
   type Point,
-  type State,
+  type StateData,
 } from './types';
 
 const DAY = 24 * 60 * 60;
@@ -69,7 +69,7 @@ function generation(highest: number, now: number, clock: number): number | null 
 }
 
 function beingRemoved(
-  state: State,
+  state: StateData,
   device: Id,
   list: List,
   active: Map<string, Entry>,
@@ -86,7 +86,7 @@ function beingRemoved(
 
 /** The table "Stand". */
 export function stand(
-  state: State,
+  state: StateData,
   before: List | null,
   held: readonly List[],
   over: boolean,
@@ -244,7 +244,7 @@ export function stand(
   }
 }
 
-function register(state: State, list: List): void {
+function register(state: StateData, list: List): void {
   task(state, {
     type: 'register',
     identity: list.entries.length === 0 ? null : list.entries[0].hash,
@@ -253,7 +253,7 @@ function register(state: State, list: List): void {
 
 /** The last row of "Stand": what the new entries of my list ask of a listed device. */
 function stillListed(
-  state: State,
+  state: StateData,
   before: List | null,
   list: List,
 ): void {
@@ -295,7 +295,7 @@ function stillListed(
 }
 
 /** "Stop": the list was started over elsewhere, or my devices don't agree about it. */
-export function stop(state: State): void {
+export function stop(state: StateData): void {
   state.own.status = 'stopped';
   state.own.adding = newStringMap<boolean>();
   dropTasks(state, (action) => {
@@ -308,7 +308,7 @@ export function stop(state: State): void {
 }
 
 /** A pending turn-on stays: it holds what the person thinks is going to be encrypted. */
-function dropPendingOff(state: State): void {
+function dropPendingOff(state: StateData): void {
   for (const key of Object.keys(state.chats)) {
     const chat = state.chats[key];
     if (chat.turning !== null && !chat.turning.on) {
@@ -317,7 +317,7 @@ function dropPendingOff(state: State): void {
   }
 }
 
-export function leave(state: State, tellServer: boolean): void {
+export function leave(state: StateData, tellServer: boolean): void {
   state.own.status = 'removed';
   state.todo = [];
   if (tellServer) task(state, { type: 'remove_self' });
@@ -327,7 +327,7 @@ export function leave(state: State, tellServer: boolean): void {
 }
 
 /** 2.7, `Keys`. */
-export function keysMade(state: State, device: Id, seal: Mark): void {
+export function keysMade(state: StateData, device: Id, seal: Mark): void {
   state.own.device = device;
   state.own.seal = seal;
   const asked = state.todo.some((item) => item.do.type === 'new_keys');
@@ -352,7 +352,7 @@ export function keysMade(state: State, device: Id, seal: Mark): void {
 
 /** Whether the app may ask its person about a waiting device. */
 export function askAbout(
-  state: State,
+  state: StateData,
   device: Id,
   consent: ConsentFact,
 ): Ask {
@@ -371,7 +371,7 @@ export function askAbout(
 
 /** 2.7, `TapYes`. */
 export function tapYes(
-  state: State,
+  state: StateData,
   device: Id,
   consent: ConsentFact,
   history: boolean,
@@ -396,14 +396,14 @@ export function tapYes(
 }
 
 /** 2.7, `TapNo`: also takes back a yes given here. */
-export function tapNo(state: State, device: Id): void {
+export function tapNo(state: StateData, device: Id): void {
   if (device === state.own.device) return;
   mapDelete(state.own.adding, device);
   task(state, { type: 'end_session', device });
 }
 
 /** 2.7, `TapRemove`: also while my own list is in doubt. */
-export function tapRemove(state: State, device: Id): Answer {
+export function tapRemove(state: StateData, device: Id): Answer {
   if (device === state.own.device) return { type: 'none' };
   const list = mine(state);
   const active =
@@ -432,7 +432,7 @@ export function tapRemove(state: State, device: Id): Answer {
   return { type: 'none' };
 }
 
-export function tapSendHistory(state: State, device: Id): void {
+export function tapSendHistory(state: StateData, device: Id): void {
   if (!vouches(state)) return;
   const list = mine(state);
   if (list !== null && listActive(list).has(device)) {
@@ -441,7 +441,7 @@ export function tapSendHistory(state: State, device: Id): void {
 }
 
 /** 2.7, `TapSignOut`. */
-export function tapSignOut(state: State): Answer {
+export function tapSignOut(state: StateData): Answer {
   const listed = state.own.status === 'listed';
   const list = mine(state);
   let last = false;
@@ -460,7 +460,7 @@ export function tapSignOut(state: State): Answer {
 
 /** 2.7, `TapStartOver`. */
 export function tapStartOver(
-  state: State,
+  state: StateData,
   proven: boolean,
   sealed: boolean,
   now: number,
@@ -497,7 +497,7 @@ export function tapStartOver(
 }
 
 export function tapMakeRecovery(
-  state: State,
+  state: StateData,
   device: Id,
   native: boolean,
 ): Answer {
@@ -517,7 +517,7 @@ export function tapMakeRecovery(
 }
 
 export function recovery(
-  state: State,
+  state: StateData,
   device: Id,
   consent: ConsentFact,
 ): Answer {
@@ -543,7 +543,7 @@ export function recovery(
 }
 
 /** 2.7, `BadSeal`. */
-export function badSeal(state: State, key: Mark): void {
+export function badSeal(state: StateData, key: Mark): void {
   const existing = mapGet(state.own.bad_seals, key);
   if (
     existing === undefined &&
@@ -559,7 +559,7 @@ export function badSeal(state: State, key: Mark): void {
 }
 
 /** What is written into the handover note. */
-export function note(state: State): Note {
+export function note(state: StateData): Note {
   const chats: [Id, Id, Point][] = [];
   for (const id of Object.keys(state.chats).sort(compareCodePoints)) {
     const chat = state.chats[id];
@@ -620,7 +620,7 @@ function keepNewest(heads: Head[]): void {
 }
 
 /** 2.5, `Note`: a doubt travels in it. */
-export function takeNote(state: State, noteFact: NoteFact): void {
+export function takeNote(state: StateData, noteFact: NoteFact): void {
   if (!state.own.awaits_note) return;
   state.own.awaits_note = false;
   dropTasks(state, (action) => action.type === 'fetch_note');

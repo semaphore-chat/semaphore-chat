@@ -13,8 +13,10 @@ import {
   type Action,
   type Answer,
   type Event,
-  type State,
+  type StateData,
 } from './types';
+import { checkEvent } from './checks';
+import { readState, takeState, type State } from './handle';
 import {
   cloneState,
   dropTasks,
@@ -52,11 +54,11 @@ import {
 } from './outgoing';
 import { makeUnsaved, type Unsaved } from './save';
 
-function did(state: State, id: number): void {
+function did(state: StateData, id: number): void {
   state.todo = state.todo.filter((item) => item.id !== id);
 }
 
-function failed(state: State, id: number, why: string): void {
+function failed(state: StateData, id: number, why: string): void {
   const item = state.todo.find((candidate) => candidate.id === id);
   if (item === undefined) return;
   const action = item.do;
@@ -96,7 +98,7 @@ function failed(state: State, id: number, why: string): void {
 }
 
 /** 2.2, "Goals make tasks": at the end of every event. */
-function goals(state: State): void {
+function goals(state: StateData): void {
   const wanted: Action[] = [];
   if (readableKeys(state)) {
     for (const device of removingActive(state)) {
@@ -155,7 +157,7 @@ function goals(state: State): void {
   }
 }
 
-function dispatch(state: State, event: Event): Answer {
+function dispatch(state: StateData, event: Event): Answer {
   switch (event.type) {
     case 'lists':
       lists(state, event.user, event.lists, event.now, event.clock);
@@ -276,9 +278,11 @@ function dispatch(state: State, event: Event): Answer {
   return { type: 'none' };
 }
 
-/** Take a copy of the state, apply an event, and give it back once saved. */
+/** Use up the state, apply an event, and give a new one once saved. */
 export function apply(state: State, event: Event): Unsaved<Answer> {
-  const working = cloneState(state);
+  readState(state);
+  checkEvent(event);
+  const working = cloneState(takeState(state));
   const answer = dispatch(working, event);
   goals(working);
   return makeUnsaved(working, answer);

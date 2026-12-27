@@ -25,7 +25,6 @@ export {
   type Refusal,
   type Removing,
   type Rest,
-  type State,
   type Status,
   type StoppedBy,
   type StringMap,
@@ -33,6 +32,7 @@ export {
   type Tell,
   type Turning,
 } from './types';
+export { type State } from './handle';
 export {
   type Entry,
   type EntryKind,
@@ -52,16 +52,26 @@ export {
 } from './facts';
 export {
   addedBy,
-  chatOf as chat,
+  askAbout,
+  chat,
   counts,
-  draftOf as draft,
+  draft,
+  isAppDevice,
+  isAppDeviceAt,
+  mayHandOver,
+  mayRepair,
+  mode,
   newState,
+  nobodyCanRead,
+  note,
+  opening,
   own,
-  personOf as person,
+  person,
+  seen,
   stoppedBy,
   todo,
-} from './state';
-export { type Mode, mode } from './chat';
+} from './api';
+export { type Mode } from './chat';
 export {
   KEY_SECONDS,
   KEY_USES,
@@ -74,19 +84,12 @@ export {
   type ReleaseResult,
   type Seals,
   type Seen,
-  isAppDevice,
-  isAppDeviceAt,
   keyMade,
-  mayHandOver,
-  mayRepair,
-  nobodyCanRead,
-  opening,
   outgoing,
   release,
-  seen,
   stillGood,
 } from './outgoing';
-export { type Ask, askAbout, note } from './own';
+export { type Ask } from './own';
 export { apply } from './apply';
 export { load, type LoadError, type LoadResult } from './load';
 export {

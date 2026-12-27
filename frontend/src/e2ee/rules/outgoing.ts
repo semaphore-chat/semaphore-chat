@@ -3,6 +3,8 @@
  * keys it uses, who a key may be sealed to, and what is shown for a sealed row.
  */
 import { finishing, mode, modeOf } from './chat';
+import { checkNumber, checkText } from './checks';
+import { readState, takeState, type State } from './handle';
 import { line } from './person';
 import {
   chatEncrypt,
@@ -51,7 +53,7 @@ import {
   type Mark,
   type Point,
   type Refusal,
-  type State,
+  type StateData,
   type StringMap,
 } from './types';
 
@@ -101,11 +103,19 @@ interface PlanState {
   used: boolean;
 }
 
+/** Only this module has it, so only the gate makes a plan or a release. */
+const MADE = Symbol('made');
+
+function onlyHere(made: symbol): void {
+  if (made !== MADE) throw new TypeError('only the gate makes this');
+}
+
 /** A plan the gate gave: it cannot be made or copied by hand. */
 class Plan {
   readonly #state: PlanState;
 
-  constructor(state: PlanState) {
+  constructor(made: symbol, state: PlanState) {
+    onlyHere(made);
     this.#state = state;
   }
 
@@ -155,7 +165,8 @@ class Release {
   readonly #message: Id;
   readonly #key: Mark | null;
 
-  constructor(message: Id, key: Mark | null) {
+  constructor(made: symbol, message: Id, key: Mark | null) {
+    onlyHere(made);
     this.#message = message;
     this.#key = key;
   }
@@ -198,24 +209,24 @@ export type ReleaseResult =
   | { readonly ok: true; readonly release: Release }
   | { readonly ok: false; readonly plan: Plan };
 
-function restartsOf(state: State, user: Id): number {
+function restartsOf(state: StateData, user: Id): number {
   const person = mapGet(state.people, user);
   return person === undefined ? 0 : person.restarts;
 }
 
-function membersOf(state: State, withId: Id): [Id, Id] {
+function membersOf(state: StateData, withId: Id): [Id, Id] {
   const members: [Id, Id] = [state.own.user, withId];
   members.sort(compareCodePoints);
   return members;
 }
 
-function isTurningOn(state: State, chatId: Id): boolean {
+function isTurningOn(state: StateData, chatId: Id): boolean {
   const chat = mapGet(state.chats, chatId);
   return chat !== undefined && chat.turning !== null && chat.turning.on;
 }
 
 /** What the screen of a chat is drawn with. */
-export function seen(state: State, chatId: Id, withId: Id): Seen {
+export function seen(state: StateData, chatId: Id, withId: Id): Seen {
   const restarts = newStringMap<number>();
   for (const user of membersOf(state, withId)) {
     mapSet(restarts, user, restartsOf(state, user));
@@ -229,7 +240,7 @@ export function seen(state: State, chatId: Id, withId: Id): Seen {
 
 /** 2.8, `Write`. */
 export function writeEvent(
-  state: State,
+  state: StateData,
   message: Id,
   chatId: Id,
   withId: Id,
@@ -250,7 +261,7 @@ export function writeEvent(
 }
 
 /** 2.8, `TapRetry`. */
-export function retryEvent(state: State, message: Id): void {
+export function retryEvent(state: StateData, message: Id): void {
   const draft = mapGet(state.outbox, message);
   if (draft === undefined) return;
   draft.rounds = 0;
@@ -264,7 +275,7 @@ export function retryEvent(state: State, message: Id): void {
 }
 
 /** 2.8, `TapSend`: `seen` is what was on the screen. */
-export function tapSendEvent(state: State, message: Id, seenValue: Seen): void {
+export function tapSendEvent(state: StateData, message: Id, seenValue: Seen): void {
   const draft = mapGet(state.outbox, message);
   if (draft !== undefined) {
     draft.seen = cloneNumberMap(seenValue.restarts);
@@ -274,7 +285,7 @@ export function tapSendEvent(state: State, message: Id, seenValue: Seen): void {
 
 /** 2.8, `TapUseServerDevices`: only for what was on the screen. */
 export function tapUseServerDevicesEvent(
-  state: State,
+  state: StateData,
   user: Id,
   head: Head | null,
   claims: readonly Head[],
@@ -327,7 +338,7 @@ export function tapUseServerDevicesEvent(
 
 /** 2.8, `Refused`. A server that says "encrypted" has shown the chat to be. */
 export function refusedEvent(
-  state: State,
+  state: StateData,
   message: Id,
   why: Refusal,
 ): void {
@@ -348,7 +359,7 @@ export function refusedEvent(
   }
 }
 
-export function doneEvent(state: State, message: Id): void {
+export function doneEvent(state: StateData, message: Id): void {
   mapDelete(state.outbox, message);
 }
 
@@ -360,7 +371,7 @@ function blocked(why: Blocked): GateResult {
   return { ok: false, blocked: why };
 }
 
-function gate(state: State, message: Id, now: number): GateResult {
+function gate(state: StateData, message: Id, now: number): GateResult {
   const draft = mapGet(state.outbox, message);
   if (draft === undefined) return blocked({ why: 'no_draft' });
   const chat = mapGet(state.chats, draft.chat);
@@ -455,7 +466,10 @@ export function outgoing(
   message: Id,
   now: number,
 ): Unsaved<Gate> {
-  const working = cloneState(state);
+  readState(state);
+  checkText(message, 'message');
+  checkNumber(now, 'now');
+  const working = cloneState(takeState(state));
   const result = gate(working, message, now);
   let answer: Gate;
   if (result.ok) {
@@ -463,7 +477,7 @@ export function outgoing(
       const key = mapGet(working.keys, result.draft.chat);
       if (key !== undefined) key.uses = bump(key.uses);
     }
-    const plan = new Plan({
+    const plan = new Plan(MADE, {
       message,
       draft: result.draft,
       sealing: result.sealing,
@@ -483,8 +497,10 @@ export function keyMade(
   plan: Plan,
   key: Mark,
 ): Unsaved<null> {
+  readState(state);
   const planState = livePlan(plan);
-  const working = cloneState(state);
+  checkText(key, 'key');
+  const working = cloneState(takeState(state));
   if (planState.sealing !== null) {
     const use: KeyUse = {
       key,
@@ -499,7 +515,7 @@ export function keyMade(
   return makeUnsaved(working, null);
 }
 
-function stillGoodFor(state: State, planState: PlanState, now: number): boolean {
+function stillGoodFor(state: StateData, planState: PlanState, now: number): boolean {
   const result = gate(state, planState.message, now);
   if (!result.ok) return false;
   if (!sameValue(result.draft, planState.draft)) return false;
@@ -521,8 +537,10 @@ function stillGoodFor(state: State, planState: PlanState, now: number): boolean 
 
 /** Whether the gate still says what the plan says. */
 export function stillGood(state: State, plan: Plan, now: number): boolean {
+  const data = readState(state);
   const planState = livePlan(plan);
-  return stillGoodFor(state, planState, now);
+  checkNumber(now, 'now');
+  return stillGoodFor(data, planState, now);
 }
 
 /** The last question before posting. The plan comes back if the answer is no. */
@@ -531,13 +549,15 @@ export function release(
   plan: Plan,
   now: number,
 ): ReleaseResult {
+  const data = readState(state);
   const planState = livePlan(plan);
-  if (!stillGoodFor(state, planState, now)) return { ok: false, plan };
+  checkNumber(now, 'now');
+  if (!stillGoodFor(data, planState, now)) return { ok: false, plan };
   let key: Mark | null;
   if (planState.sealing === null) {
     key = null;
   } else {
-    const held = mapGet(state.keys, planState.draft.chat);
+    const held = mapGet(data.keys, planState.draft.chat);
     if (
       held === undefined ||
       held.stale ||
@@ -549,11 +569,11 @@ export function release(
     key = held.key;
   }
   planState.used = true;
-  return { ok: true, release: new Release(planState.message, key) };
+  return { ok: true, release: new Release(MADE, planState.message, key) };
 }
 
 /** No device and no recovery key of this person is active. */
-export function nobodyCanRead(state: State, user: Id): boolean {
+export function nobodyCanRead(state: StateData, user: Id): boolean {
   const person = mapGet(state.people, user);
   if (person === undefined) return true;
   const list = personNewest(person);
@@ -563,7 +583,7 @@ export function nobodyCanRead(state: State, user: Id): boolean {
 
 /** Whether an older key, with `ownHead` for me in its header, may be sealed to `target`. */
 export function mayHandOver(
-  state: State,
+  state: StateData,
   ownHead: Head,
   target: Id,
 ): boolean {
@@ -582,7 +602,7 @@ export function mayHandOver(
 
 /** Whether this device may seal such a key to `target` by itself. */
 export function mayRepair(
-  state: State,
+  state: StateData,
   ownHead: Head,
   target: Id,
 ): boolean {
@@ -598,7 +618,7 @@ export function mayRepair(
 
 /** Whether this is an active app device of `user`, on the newest list accepted. */
 export function isAppDevice(
-  state: State,
+  state: StateData,
   user: Id,
   device: Id,
 ): boolean {
@@ -611,7 +631,7 @@ export function isAppDevice(
 
 /** Whether it was an active app device at `head`, on an accepted list. */
 export function isAppDeviceAt(
-  state: State,
+  state: StateData,
   user: Id,
   head: Head,
   device: Id,
@@ -628,7 +648,7 @@ export function isAppDeviceAt(
 
 /** What to show for a sealed row with the key `key`. */
 export function opening(
-  state: State,
+  state: StateData,
   key: Mark,
   found: Seals,
 ): Opening {

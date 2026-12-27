@@ -18,11 +18,11 @@ import {
   mapKeysSorted,
   type Id,
   type Point,
-  type State,
+  type StateData,
 } from './types';
 
 /** 2.5, `Header`, steps 1 to 5. */
-export function header(state: State, fact: HeaderFact): void {
+export function header(state: StateData, fact: HeaderFact): void {
   const person = mapGet(state.people, fact.user);
   if (person === undefined) return;
   const named = person.lists.some((list) => listNames(list, fact.device));
@@ -65,7 +65,7 @@ export function header(state: State, fact: HeaderFact): void {
 }
 
 /** Step 4, for a header and for the note alike: the chat was shown to be encrypted. */
-export function namedRecord(state: State, chatId: Id, record: Point): void {
+export function namedRecord(state: StateData, chatId: Id, record: Point): void {
   const entry = mapGet(state.chats, chatId);
   if (entry === undefined) return;
   if (chatHolds(entry, record)) return;

@@ -284,7 +284,8 @@ export interface Task {
   do: Action;
 }
 
-export interface State {
+/** The open shape of a state. Only the rules see it: see handle.ts. */
+export interface StateData {
   v: number;
   saves: number;
   next_task: number;

@@ -1,7 +1,9 @@
 /**
  * 3.2: the state comes back from a change only by saving it.
  */
-import { bump, type State } from './types';
+import { makeHandle, type State } from './handle';
+import { loadData } from './load';
+import { bump, sameValue, type StateData } from './types';
 
 /**
  * Resolves once the text is stored for good, for example when the IndexedDB
@@ -25,13 +27,16 @@ export type SaveResult<T> =
  * A changed state that is not saved yet, with what the change answered.
  * `save` consumes it; a failed put gives it back to try again.
  */
+const MADE = Symbol('made');
+
 class Unsaved<T> {
-  readonly #state: State;
+  readonly #state: StateData;
   readonly #value: T;
   #saving = false;
   #used = false;
 
-  constructor(state: State, value: T) {
+  constructor(made: symbol, state: StateData, value: T) {
+    if (made !== MADE) throw new TypeError('only a change makes this');
     this.#state = state;
     this.#value = value;
   }
@@ -49,7 +54,13 @@ class Unsaved<T> {
     const stored = this.#state.saves;
     const saves = bump(stored);
     // The held state keeps the old number until the put has succeeded.
-    const text = JSON.stringify({ ...this.#state, saves });
+    const next = { ...this.#state, saves };
+    const text = JSON.stringify(next);
+    // A text that would not load again is never put: it would end this device.
+    const back = loadData(JSON.parse(text));
+    if (!back.ok || !sameValue(back.data, next)) {
+      throw new TypeError('the state would not load again');
+    }
     this.#saving = true;
     try {
       await put(text, saves, stored);
@@ -60,12 +71,12 @@ class Unsaved<T> {
     }
     this.#used = true;
     this.#state.saves = saves;
-    return { ok: true, state: this.#state, value: this.#value };
+    return { ok: true, state: makeHandle(this.#state), value: this.#value };
   }
 }
 
-export function makeUnsaved<T>(state: State, value: T): Unsaved<T> {
-  return new Unsaved(state, value);
+export function makeUnsaved<T>(state: StateData, value: T): Unsaved<T> {
+  return new Unsaved(MADE, state, value);
 }
 
 export type { Unsaved };

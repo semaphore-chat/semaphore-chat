@@ -1,7 +1,7 @@
 /**
  * What the rules know of a list, a record, a header, the note and a consent:
  * only what their readers passed. A fact is a branded type, made only by the
- * constructors here from accepted formats.
+ * constructors here from accepted formats, and frozen.
  */
 import { e2ee } from '@semaphore-chat/shared';
 import { cloneRecord, listContains, listHead } from './model';
@@ -16,8 +16,8 @@ import {
   type Point,
   type Record,
   type Rest,
-  type State,
 } from './types';
+import { readState, type State } from './handle';
 
 export type EntryKind = 'first' | 'add' | 'remove' | 'new_seal_key';
 
@@ -79,6 +79,28 @@ export type NoteFact = FactBrand<Note, 'NoteFact'>;
 /** A consent to join a list, verified. */
 export type ConsentFact = FactBrand<Consent, 'ConsentFact'>;
 
+export type FactKind = 'list' | 'record' | 'header' | 'note' | 'consent';
+
+const made = new WeakMap<object, FactKind>();
+
+function deepFreeze(value: unknown): void {
+  if (typeof value !== 'object' || value === null) return;
+  for (const item of Object.values(value)) deepFreeze(item);
+  Object.freeze(value);
+}
+
+/** Freeze a value and know it as a fact of this kind. */
+export function madeFact<T>(kind: FactKind, value: object): T {
+  deepFreeze(value);
+  made.set(value, kind);
+  return value as T;
+}
+
+/** Throws for anything the constructors did not make. */
+export function realFact(kind: FactKind, value: object): void {
+  if (made.get(value) !== kind) throw new TypeError(`not a ${kind} fact`);
+}
+
 /** Where a list entry holds what the list reader gives no field for. */
 const ROLE_AT = 4;
 const SEAL_AT = 78;
@@ -114,8 +136,16 @@ function entryKindOf(kind: number): EntryKind {
 
 /** Make a list fact from a list that passed its reader. */
 export async function listFactOf(list: e2ee.DeviceList): Promise<ListFact> {
+  // Copied before the first wait: the caller may reuse its buffers.
+  const generation = list.generation;
+  const copied = list.entries.map((entry) => ({
+    bytes: e2ee.copyBytes(entry.bytes),
+    hash: e2ee.copyBytes(entry.hash),
+    subject: e2ee.copyBytes(entry.subject) as e2ee.SignKey,
+    kind: entry.kind,
+  }));
   const entries: Entry[] = [];
-  for (const entry of list.entries) {
+  for (const entry of copied) {
     // The reader checked the entry; it gives no field for these three.
     const raw = entry.bytes;
     const subjectDevice = uuidText(await e2ee.deviceId(entry.subject));
@@ -131,12 +161,13 @@ export async function listFactOf(list: e2ee.DeviceList): Promise<ListFact> {
       by: signerDevice,
     });
   }
-  const fact: List = { generation: list.generation, entries };
-  return fact as unknown as ListFact;
+  const fact: List = { generation, entries };
+  return madeFact('list', fact);
 }
 
 /** The newest entry of an accepted list fact. */
 export function listFactHead(fact: ListFact): Head {
+  realFact('list', fact);
   return listHead(fact);
 }
 
@@ -164,7 +195,7 @@ export function headerFactOf(
       hash: hashText(header.record.hash),
     },
   };
-  return data as unknown as HeaderFact;
+  return madeFact('header', data);
 }
 
 /**
@@ -202,7 +233,7 @@ export function noteFactOf(
     people.push([uuidText(person.user), newest, older]);
   }
   const data: Note = { chats, people };
-  return data as unknown as NoteFact;
+  return madeFact('note', data);
 }
 
 /** Make a consent fact only when its signature fits. */
@@ -215,24 +246,28 @@ export async function consentFactOf(
   consent: Uint8Array,
 ): Promise<ConsentFact | null> {
   const roleByte = role === 'app' ? 1 : 2;
+  // Copied before the first wait: the caller may reuse its buffers.
+  const signKey = e2ee.copyBytes(sign) as e2ee.SignKey;
+  const identityText = hashText(identity);
   const body = e2ee.concat(
     user,
     identity,
     new Uint8Array([roleByte, 1]),
-    sign,
+    signKey,
     seal,
   );
-  const checked = await e2ee.verifySignature(sign, 'join', body, consent);
+  const signature = e2ee.copyBytes(consent);
+  const checked = await e2ee.verifySignature(signKey, 'join', body, signature);
   if (!checked.ok) return null;
   const data: Consent = {
-    device: uuidText(await e2ee.deviceId(sign)),
-    identity: hashText(identity),
+    device: uuidText(await e2ee.deviceId(signKey)),
+    identity: identityText,
   };
-  return data as unknown as ConsentFact;
+  return madeFact('consent', data);
 }
 
 function recordFactOf(record: Record): RecordFact {
-  return cloneRecord(record) as unknown as RecordFact;
+  return madeFact('record', cloneRecord(record));
 }
 
 function syntheticPrevious(
@@ -253,25 +288,43 @@ function syntheticPrevious(
   };
 }
 
-async function deviceNamed(
-  list: e2ee.DeviceList,
-  device: e2ee.DeviceId,
-): Promise<boolean> {
-  for (const entry of list.entries) {
-    const id = await e2ee.deviceId(entry.subject);
-    if (e2ee.equal(id, device)) return true;
-  }
-  return false;
+type NamedDevices = (list: e2ee.DeviceList) => Promise<Set<string>>;
+
+/** The device ids a served list names, each worked out once. */
+function namedDevices(): NamedDevices {
+  const ids = new Map<string, Promise<string>>();
+  const lists = new Map<e2ee.DeviceList, Promise<Set<string>>>();
+  const idOf = (subject: e2ee.SignKey): Promise<string> => {
+    const key = e2ee.bytesToBase64Url(subject);
+    let id = ids.get(key);
+    if (id === undefined) {
+      id = e2ee.deviceId(subject).then(uuidText);
+      ids.set(key, id);
+    }
+    return id;
+  };
+  return (list) => {
+    let found = lists.get(list);
+    if (found === undefined) {
+      found = Promise.all(list.entries.map((entry) => idOf(entry.subject))).then(
+        (all) => new Set(all),
+      );
+      lists.set(list, found);
+    }
+    return found;
+  };
 }
 
 async function generationOf(
   record: e2ee.Record,
   served: readonly e2ee.DeviceList[],
+  named: NamedDevices,
 ): Promise<number> {
   let best = 0;
+  const device = uuidText(record.device);
   for (const list of served) {
     if (!e2ee.equal(list.user, record.user)) continue;
-    if (await deviceNamed(list, record.device)) {
+    if ((await named(list)).has(device)) {
       if (list.generation > best) best = list.generation;
     }
   }
@@ -290,6 +343,14 @@ export async function readRecords(
   records: readonly Uint8Array[],
   served: readonly e2ee.DeviceList[],
 ): Promise<[RecordFact[], Rest | null]> {
+  // Everything is read or copied before the first wait. The lists are the
+  // reader's own objects, so only the array of them is copied.
+  const data = readState(state);
+  const chatId = e2ee.copyBytes(chat) as e2ee.ChatId;
+  const meId = e2ee.copyBytes(me) as e2ee.UserId;
+  const otherId = e2ee.copyBytes(withUser) as e2ee.UserId;
+  const given = records.map((bytes) => e2ee.copyBytes(bytes));
+  const lists = served.slice();
   const accepted = (list: e2ee.DeviceList): boolean => {
     const last = list.entries[list.entries.length - 1];
     const head: Head = {
@@ -297,32 +358,32 @@ export async function readRecords(
       number: list.entries.length,
       hash: last === undefined ? '' : hashText(last.hash),
     };
-    const person = mapGet(state.people, uuidText(list.user));
+    const person = mapGet(data.people, uuidText(list.user));
     return (
       person !== undefined &&
       person.lists.some((ours) => listContains(ours, head))
     );
   };
-  const ordered = served
+  const ordered = lists
     .map((list, index) => ({ list, index, accepted: accepted(list) }))
     .sort((a, b) => Number(b.accepted) - Number(a.accepted) || a.index - b.index)
     .map((item) => item.list);
   const contextBase = {
-    chat,
-    people: [me, withUser] as const,
+    chat: chatId,
+    people: [meId, otherId] as const,
     lists: ordered,
   };
-  const stored = mapGet(state.chats, uuidText(chat));
+  const stored = mapGet(data.chats, uuidText(chatId))?.records.map(cloneRecord);
+  const named = namedDevices();
   const chain: RecordFact[] = [];
   const zeroHash = new Uint8Array(32) as e2ee.Hash;
   let expected: { number: number; hash: e2ee.Hash } | null = {
     number: 1,
     hash: zeroHash,
   };
-  for (const bytes of records) {
+  for (const bytes of given) {
     const hash = await e2ee.hash('record hash', bytes);
-    const storedRecord =
-      stored === undefined ? undefined : stored.records[chain.length];
+    const storedRecord = stored?.[chain.length];
     const known =
       storedRecord !== undefined && storedRecord.hash === hashText(hash)
         ? storedRecord
@@ -333,10 +394,10 @@ export async function readRecords(
     } else {
       const previous =
         expected === null
-          ? syntheticPrevious(chat, me, 0xffffffff, zeroHash)
+          ? syntheticPrevious(chatId, meId, 0xffffffff, zeroHash)
           : syntheticPrevious(
-              chat,
-              me,
+              chatId,
+              meId,
               expected.number - 1,
               expected.hash,
             );
@@ -350,7 +411,7 @@ export async function readRecords(
           read.outcome === 'tooNew' ? 'too_new' : 'unchecked',
         ];
       }
-      const generation = await generationOf(read, served);
+      const generation = await generationOf(read, lists, named);
       const record: Record = {
         number: read.number,
         hash: hashText(read.hash),

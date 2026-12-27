@@ -19,6 +19,7 @@ import {
   type NoteFactRaw,
   type RecordFactRaw,
 } from './rulesFacts';
+import { stateDataForTest as open } from '../../e2ee/rules/testing';
 import rulesRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/rules.json?raw';
 
 type Obj = { [key: string]: unknown };
@@ -531,7 +532,7 @@ async function saveNoCount<T>(
     stored = before;
   });
   if (!result.ok) throw result.error;
-  result.state.saves = stored;
+  open(result.state).saves = stored;
   return { state: result.state, value: result.value };
 }
 
@@ -793,9 +794,9 @@ describe('e2ee rules shared cases', () => {
         const step = ruleCase.given[i];
         const run = await runStep(state, step);
         state = run.state;
-        if (compact(step.tasks) !== compact(state.todo)) {
+        if (compact(step.tasks) !== compact(open(state).todo)) {
           failures.push(
-            `${name}: tasks after given step ${i}: ${compact(state.todo)}`,
+            `${name}: tasks after given step ${i}: ${compact(open(state).todo)}`,
           );
         }
       }
@@ -805,21 +806,21 @@ describe('e2ee rules shared cases', () => {
         state = run.state;
         answer = run.answer;
       }
-      const loaded = rules.load(JSON.parse(JSON.stringify(state)));
+      const loaded = rules.load(JSON.parse(JSON.stringify(open(state))));
       if (
         !loaded.ok ||
-        compact(loaded.state) !== compact(state)
+        compact(open(loaded.state)) !== compact(open(state))
       ) {
         failures.push(`${name}: the state does not load again`);
       }
       if (compact(ruleCase.then.answer) !== compact(answer)) {
         failures.push(`${name}: answer ${compact(answer)}`);
       }
-      if (compact(ruleCase.then.tasks) !== compact(state.todo)) {
-        failures.push(`${name}: tasks ${compact(state.todo)}`);
+      if (compact(ruleCase.then.tasks) !== compact(open(state).todo)) {
+        failures.push(`${name}: tasks ${compact(open(state).todo)}`);
       }
-      if (compact(ruleCase.then.state) !== compact(state)) {
-        failures.push(`${name}: state ${compact(state)}`);
+      if (compact(ruleCase.then.state) !== compact(open(state))) {
+        failures.push(`${name}: state ${compact(open(state))}`);
       }
     }
     expect(replayed).toBe(rulesFile.cases.length);
@@ -848,19 +849,19 @@ describe('e2ee rules shared cases', () => {
         }
         const run = await runStep(state, args);
         state = run.state;
-        state.saves += 1;
+        open(state).saves += 1;
         const at = `${path} step ${i} ${step.type}`;
         if (compact(run.answer) !== compact(step.answer)) {
           failures.push(`${at}: answer ${compact(run.answer)}`);
         }
-        if (sha256Hex(compact(state)) !== step.sha) {
-          failures.push(`${at}: sha ${sha256Hex(compact(state))}`);
+        if (sha256Hex(compact(open(state))) !== step.sha) {
+          failures.push(`${at}: sha ${sha256Hex(compact(open(state)))}`);
         }
-        if (step.state !== undefined && compact(step.state) !== compact(state)) {
+        if (step.state !== undefined && compact(step.state) !== compact(open(state))) {
           failures.push(`${at}: state`);
         }
       }
-      if (compact(life.end) !== compact(state)) {
+      if (compact(life.end) !== compact(open(state))) {
         failures.push(`${path}: state at the end`);
       }
     }
@@ -873,8 +874,9 @@ describe('e2ee rules shared cases', () => {
 describe('e2ee rules details', () => {
   it('never changes the state it was given', async () => {
     const state = await readyState();
-    const before = compact(state);
-    deepFreeze(state);
+    const given = open(state);
+    const before = compact(given);
+    deepFreeze(given);
     const seen = rules.seen(state, 'c', 'pat');
     const event: rules.Event = {
       type: 'write',
@@ -885,13 +887,14 @@ describe('e2ee rules details', () => {
     };
     deepFreeze(event);
     const written = await saveNoCount(rules.apply(state, event));
-    expect(compact(state)).toBe(before);
-    expect(compact(written.state)).not.toBe(before);
+    expect(compact(given)).toBe(before);
+    expect(compact(open(written.state))).not.toBe(before);
     const outState = written.state;
-    const outBefore = compact(outState);
-    deepFreeze(outState);
+    const outGiven = open(outState);
+    const outBefore = compact(outGiven);
+    deepFreeze(outGiven);
     const gate = await saveNoCount(rules.outgoing(outState, 'm', 2000));
-    expect(compact(outState)).toBe(outBefore);
+    expect(compact(outGiven)).toBe(outBefore);
     expect(gate.value.kind).toBe('send');
   });
 
@@ -917,7 +920,7 @@ describe('e2ee rules details', () => {
     if (saved.ok) {
       expect(rules.own(saved.state).unreadable).toBe(true);
       expect(saved.value).toEqual({ type: 'none' });
-      expect(saved.state.saves).toBe(1);
+      expect(open(saved.state).saves).toBe(1);
     }
     await expect(unsaved.save(async () => {})).rejects.toThrow();
 
@@ -976,13 +979,13 @@ describe('e2ee rules details', () => {
       });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(done).toBe(false);
-    expect((JSON.parse(text) as rules.State).saves).toBe(1);
+    expect((JSON.parse(text) as { saves: number }).saves).toBe(1);
     await expect(unsaved.save(async () => {})).rejects.toThrow('being saved');
     expect(done).toBe(false);
     finish();
     const saved = await saving;
     expect(saved.ok).toBe(true);
-    if (saved.ok) expect(saved.state.saves).toBe(1);
+    if (saved.ok) expect(open(saved.state).saves).toBe(1);
     await expect(unsaved.save(async () => {})).rejects.toThrow('already saved');
   });
 
@@ -1044,7 +1047,7 @@ describe('e2ee rules details', () => {
     if (!result.ok) throw result.error;
     const loaded = rules.load(JSON.parse(text));
     expect(loaded.ok).toBe(true);
-    if (loaded.ok) expect(loaded.state).toStrictEqual(result.state);
+    if (loaded.ok) expect(open(loaded.state)).toStrictEqual(open(result.state));
   });
 
   it('gives out copies: changing one leaves the state as it was', async () => {
@@ -1057,7 +1060,7 @@ describe('e2ee rules details', () => {
       seen: rules.seen(state, 'c', 'pat'),
     });
     state = await runEvent(state, { type: 'bad_seal', key: 'k' });
-    const before = compact(state);
+    const before = compact(open(state));
     const spoil = (value: unknown): void => {
       if (typeof value !== 'object' || value === null) return;
       const object = value as { [key: string]: unknown };
@@ -1082,9 +1085,9 @@ describe('e2ee rules details', () => {
       rules.note(state),
       rules.addedBy(state, 'd1'),
     ];
-    expect(state.todo.length).toBeGreaterThan(0);
+    expect(open(state).todo.length).toBeGreaterThan(0);
     given.forEach(spoil);
-    expect(compact(state)).toBe(before);
+    expect(compact(open(state))).toBe(before);
 
     const out = await saveNoCount(rules.outgoing(state, 'm', 2000));
     expect(out.value.kind).toBe('send');
@@ -1096,7 +1099,7 @@ describe('e2ee rules details', () => {
     spoil(plan.heads());
     spoil(plan.sealTo());
     expect(read()).toBe(planned);
-    expect(compact(out.state)).toBe(before);
+    expect(compact(open(out.state))).toBe(before);
   });
 
   it('is safe for __proto__, constructor and toString as ids', async () => {
@@ -1115,12 +1118,12 @@ describe('e2ee rules details', () => {
       clock: 1000,
     });
     expect(
-      Object.prototype.hasOwnProperty.call(state.people, '__proto__'),
+      Object.prototype.hasOwnProperty.call(open(state).people, '__proto__'),
     ).toBe(true);
-    expect(state.people['__proto__'].lists.length).toBe(1);
-    expect(state.people['constructor']).toBeUndefined();
-    expect(state.people['toString']).toBeUndefined();
-    expect(Object.getPrototypeOf(state.people)).toBeNull();
+    expect(open(state).people['__proto__'].lists.length).toBe(1);
+    expect(open(state).people['constructor']).toBeUndefined();
+    expect(open(state).people['toString']).toBeUndefined();
+    expect(Object.getPrototypeOf(open(state).people)).toBeNull();
     expect(({}).toString).toBe(Object.prototype.toString);
     const seen = rules.seen(state, '__proto__', 'constructor');
     state = await runEvent(state, {
@@ -1131,37 +1134,37 @@ describe('e2ee rules details', () => {
       seen,
     });
     expect(
-      Object.prototype.hasOwnProperty.call(state.outbox, '__proto__'),
+      Object.prototype.hasOwnProperty.call(open(state).outbox, '__proto__'),
     ).toBe(true);
     expect(
-      Object.prototype.hasOwnProperty.call(state.chats, '__proto__'),
+      Object.prototype.hasOwnProperty.call(open(state).chats, '__proto__'),
     ).toBe(true);
     state = await runEvent(state, { type: 'bad_seal', key: '__proto__' });
     expect(
-      Object.prototype.hasOwnProperty.call(state.own.bad_seals, '__proto__'),
+      Object.prototype.hasOwnProperty.call(open(state).own.bad_seals, '__proto__'),
     ).toBe(true);
     expect(rules.own(state).bad_seals['__proto__']).toBe(1);
-    const loaded = rules.load(JSON.parse(JSON.stringify(state)));
+    const loaded = rules.load(JSON.parse(JSON.stringify(open(state))));
     expect(loaded.ok).toBe(true);
     if (loaded.ok) {
-      expect(compact(loaded.state)).toBe(compact(state));
+      expect(compact(open(loaded.state))).toBe(compact(open(state)));
       expect(
-        Object.prototype.hasOwnProperty.call(loaded.state.people, '__proto__'),
+        Object.prototype.hasOwnProperty.call(open(loaded.state).people, '__proto__'),
       ).toBe(true);
-      expect(Object.getPrototypeOf(loaded.state.people)).toBeNull();
+      expect(Object.getPrototypeOf(open(loaded.state).people)).toBeNull();
     }
   });
 
   it('refuses newer, damaged and over-large saved states', async () => {
     const base = JSON.parse(
-      JSON.stringify(rules.newState('me', 'd1', 's-d1')),
+      JSON.stringify(open(rules.newState('me', 'd1', 's-d1'))),
     ) as Obj;
 
     const fresh = rules.load(base);
     expect(fresh.ok).toBe(true);
     if (fresh.ok) {
-      expect(compact(fresh.state)).toBe(
-        compact(rules.newState('me', 'd1', 's-d1')),
+      expect(compact(open(fresh.state))).toBe(
+        compact(open(rules.newState('me', 'd1', 's-d1'))),
       );
     }
 
@@ -1184,7 +1187,7 @@ describe('e2ee rules details', () => {
     const withExtra = rules.load({ ...base, extra: 'ignored' });
     expect(withExtra.ok).toBe(true);
     if (withExtra.ok) {
-      expect(compact(withExtra.state)).toBe(compact(base));
+      expect(compact(open(withExtra.state))).toBe(compact(base));
     }
 
     const missing = JSON.parse(JSON.stringify(base)) as Obj;

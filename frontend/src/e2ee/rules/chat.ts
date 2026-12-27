@@ -28,7 +28,7 @@ import {
   type Point,
   type Record,
   type Rest,
-  type State,
+  type StateData,
   type Turning,
 } from './types';
 
@@ -42,7 +42,7 @@ export type Mode =
       readonly device: Id;
     };
 
-export function modeOf(state: State, chat: Chat): Mode {
+export function modeOf(state: StateData, chat: Chat): Mode {
   if (chat.let_go || !chat.was_on) return { type: 'readable' };
   if (chat.named !== null || chat.rest !== null) return { type: 'encrypted' };
   for (let i = chat.records.length - 1; i >= 0; i--) {
@@ -57,13 +57,13 @@ export function modeOf(state: State, chat: Chat): Mode {
 }
 
 /** 2.2, `mode`. */
-export function mode(state: State, chatId: Id): Mode {
+export function mode(state: StateData, chatId: Id): Mode {
   const chat = mapGet(state.chats, chatId);
   return chat === undefined ? { type: 'readable' } : modeOf(state, chat);
 }
 
 /** A device that waits for its note knows nothing about this chat: it may not be readable. */
-export function finishing(state: State, chat: Chat): boolean {
+export function finishing(state: StateData, chat: Chat): boolean {
   return (
     state.own.awaits_note &&
     !chat.was_on &&
@@ -74,7 +74,7 @@ export function finishing(state: State, chat: Chat): boolean {
 
 /** 2.6, `Records`. */
 export function records(
-  state: State,
+  state: StateData,
   id: Id,
   withId: Id,
   factChain: readonly RecordFact[],
@@ -149,7 +149,7 @@ export function records(
 
 /** The table of the pending turn, judged on the server's chain, not on the one kept. */
 function pendingTurn(
-  state: State,
+  state: StateData,
   id: Id,
   chain: readonly Record[],
   rest: Rest | null,
@@ -230,7 +230,7 @@ function pendingTurn(
 
 /** 2.6, `TapTurn`. "Turn it on" is kept whatever this device's state is. */
 export function tapTurn(
-  state: State,
+  state: StateData,
   chatId: Id,
   withId: Id,
   on: boolean,
@@ -251,13 +251,13 @@ export function tapTurn(
   };
 }
 
-export function tapCancelTurn(state: State, chatId: Id, withId: Id): void {
+export function tapCancelTurn(state: StateData, chatId: Id, withId: Id): void {
   chatEntry(state, chatId, withId).turning = null;
 }
 
 /** 2.6, `TapWriteReadable`: only for what was on the screen. */
 export function tapWriteReadable(
-  state: State,
+  state: StateData,
   chatId: Id,
   withId: Id,
   record: Point | null,

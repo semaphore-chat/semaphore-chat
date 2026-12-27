@@ -12,6 +12,7 @@ import type {
   Point,
   RecordFact,
 } from '../../e2ee/rules';
+import { factForTest } from '../../e2ee/rules/testing';
 
 export interface ListFactRaw {
   generation: number;
@@ -56,7 +57,7 @@ export function listFactForTest(value: ListFactRaw): ListFact {
     seal: entry.seal,
     by: entry.by,
   }));
-  return { generation: value.generation, entries } as unknown as ListFact;
+  return factForTest('list', { generation: value.generation, entries });
 }
 
 export function recordFactForTest(value: RecordFactRaw): RecordFact {
@@ -69,7 +70,7 @@ export function recordFactForTest(value: RecordFactRaw): RecordFact {
     generation: value.generation,
     bytes: value.bytes,
   };
-  return record as unknown as RecordFact;
+  return factForTest('record', record);
 }
 
 export function headerFactForTest(value: HeaderFactRaw): HeaderFact {
@@ -92,7 +93,7 @@ export function headerFactForTest(value: HeaderFactRaw): HeaderFact {
     heads,
     record: { number: value.record.number, hash: value.record.hash },
   };
-  return data as unknown as HeaderFact;
+  return factForTest('header', data);
 }
 
 export function noteFactForTest(value: NoteFactRaw): NoteFact {
@@ -114,12 +115,12 @@ export function noteFactForTest(value: NoteFactRaw): NoteFact {
       })),
     ],
   );
-  return { chats, people } as unknown as NoteFact;
+  return factForTest('note', { chats, people });
 }
 
 export function consentFactForTest(value: ConsentFactRaw): ConsentFact {
-  return {
+  return factForTest('consent', {
     device: value.device,
     identity: value.identity,
-  } as unknown as ConsentFact;
+  });
 }

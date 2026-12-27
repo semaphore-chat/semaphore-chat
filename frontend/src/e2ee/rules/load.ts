@@ -22,17 +22,22 @@ import {
   type Record,
   type Removing,
   type Rest,
-  type State,
+  type StateData,
   type Status,
   type Task,
   type Tell,
   type Turning,
 } from './types';
+import { makeHandle, type State } from './handle';
 
 export type LoadError = 'tooNew' | 'damaged';
 
 export type LoadResult =
   | { readonly ok: true; readonly state: State }
+  | { readonly ok: false; readonly error: LoadError };
+
+type DataResult =
+  | { readonly ok: true; readonly data: StateData }
   | { readonly ok: false; readonly error: LoadError };
 
 const DAMAGED = Symbol('damaged');
@@ -423,7 +428,7 @@ function parseTask(value: unknown): Task {
   };
 }
 
-function parseState(value: UnknownObject): State {
+function parseState(value: UnknownObject): StateData {
   return {
     v: parseNumber(field(value, 'v')),
     saves: parseNumber(field(value, 'saves')),
@@ -454,6 +459,11 @@ function numbersFit(value: unknown): boolean {
 }
 
 export function load(value: unknown): LoadResult {
+  const result = loadData(value);
+  return result.ok ? { ok: true, state: makeHandle(result.data) } : result;
+}
+
+export function loadData(value: unknown): DataResult {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return { ok: false, error: 'damaged' };
   }
@@ -474,7 +484,7 @@ export function load(value: unknown): LoadResult {
   }
   if (!numbersFit(root)) return { ok: false, error: 'damaged' };
   try {
-    return { ok: true, state: parseState(root) };
+    return { ok: true, data: parseState(root) };
   } catch (error) {
     if (error === DAMAGED) return { ok: false, error: 'damaged' };
     throw error;

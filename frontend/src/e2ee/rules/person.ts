@@ -31,11 +31,11 @@ import {
   type Action,
   type Id,
   type List,
-  type State,
+  type StateData,
 } from './types';
 
 export function heard(
-  state: State,
+  state: StateData,
   user: Id,
   head: { generation: number; number: number; hash: string },
   by: Id,
@@ -58,7 +58,7 @@ export function heard(
 
 /** Keep the claim. One more than there is room for is not kept, and holds on its own. */
 export function claim(
-  state: State,
+  state: StateData,
   user: Id,
   head: { generation: number; number: number; hash: string },
   by: Id,
@@ -82,7 +82,7 @@ export function claim(
  * doubt that only the button ends. Each counts once, and holds what waits.
  */
 export function contradiction(
-  state: State,
+  state: StateData,
   user: Id,
   head: { generation: number; number: number; hash: string },
   by: Id,
@@ -113,21 +113,21 @@ export function contradiction(
 }
 
 /** A friend's list was named that is of an earlier generation than the one gone by. */
-export function olderNamed(state: State, user: Id): void {
+export function olderNamed(state: StateData, user: Id): void {
   const person = personEntry(state, user);
   person.restarts = bump(person.restarts);
   line(state, user);
 }
 
 /** The line "started over". */
-export function line(state: State, user: Id): void {
+export function line(state: StateData, user: Id): void {
   const count = personEntry(state, user).restarts;
   tell(state, { type: 'started_over', user, count });
 }
 
 /** 2.4, `Lists`, steps 1 to 8. */
 export function lists(
-  state: State,
+  state: StateData,
   user: Id,
   factLists: readonly ListFact[],
   now: number,
@@ -281,7 +281,7 @@ export function lists(
 }
 
 /** Step 5: what the server lacks of the accepted lists. */
-function handBack(state: State, user: Id, server: readonly List[]): void {
+function handBack(state: StateData, user: Id, server: readonly List[]): void {
   const mine = user === state.own.user;
   let top = 0;
   for (const list of server) {
@@ -336,7 +336,7 @@ function handBack(state: State, user: Id, server: readonly List[]): void {
 }
 
 /** 2.4, `BadList`. */
-export function badList(state: State, user: Id, tooNew: boolean): void {
+export function badList(state: StateData, user: Id, tooNew: boolean): void {
   personEntry(state, user).too_new = tooNew;
   dropTasks(
     state,

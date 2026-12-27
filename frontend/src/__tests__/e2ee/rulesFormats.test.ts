@@ -9,6 +9,7 @@ import * as crypto from '../../e2ee/crypto';
 import { signLabeled } from '../../e2ee/crypto/keys';
 import * as rules from '../../e2ee/rules';
 import { personEntry } from '../../e2ee/rules/state';
+import { stateDataForTest } from '../../e2ee/rules/testing';
 import listRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors.json?raw';
 import recordRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/record.json?raw';
 import {
@@ -283,10 +284,10 @@ async function setup() {
       served,
     );
   const accept = async (list: e2ee.DeviceList) => {
-    personEntry(state, uuid(list.user)).lists.push(await rules.listFactOf(list));
+    personEntry(stateDataForTest(state), uuid(list.user)).lists.push(await rules.listFactOf(list));
   };
   const store = (records: rules.Record[]) => {
-    state.chats[uuid(hexBytes(CHAT))] = {
+    stateDataForTest(state).chats[uuid(hexBytes(CHAT))] = {
       with: uuid(hexBytes(BOB)),
       records,
       named: null,
@@ -371,8 +372,9 @@ describe('readRecords', () => {
     const [chain, rest] = await read([first()], []);
     expect(rest).toBeNull();
     expect(chain).toEqual([stored]);
-    chain[0].bytes = 'changed';
-    expect(stored.bytes).toBe('as stored');
+    // A copy, frozen like every fact.
+    expect(chain[0]).not.toBe(stored);
+    expect(Object.isFrozen(chain[0])).toBe(true);
   });
 
   it('follows a stored record by its number and the hash of its bytes', async () => {

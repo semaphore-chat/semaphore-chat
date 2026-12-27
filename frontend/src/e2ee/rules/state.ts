@@ -41,7 +41,7 @@ import {
   type Own,
   type Person,
   type Record,
-  type State,
+  type StateData,
   type StoppedBy,
   type Task,
   type Tell,
@@ -60,7 +60,7 @@ export function newPerson(): Person {
   };
 }
 
-export function newState(user: Id, device: Id, seal: Mark): State {
+export function newState(user: Id, device: Id, seal: Mark): StateData {
   return {
     v: STATE_VERSION,
     saves: 0,
@@ -85,7 +85,7 @@ export function newState(user: Id, device: Id, seal: Mark): State {
   };
 }
 
-export function personEntry(state: State, user: Id): Person {
+export function personEntry(state: StateData, user: Id): Person {
   const found = mapGet(state.people, user);
   if (found !== undefined) return found;
   const person = newPerson();
@@ -93,7 +93,7 @@ export function personEntry(state: State, user: Id): Person {
   return person;
 }
 
-export function chatEntry(state: State, chat: Id, withId: Id): Chat {
+export function chatEntry(state: StateData, chat: Id, withId: Id): Chat {
   const found = mapGet(state.chats, chat);
   if (found !== undefined) {
     if (found.with === '') found.with = withId;
@@ -104,43 +104,43 @@ export function chatEntry(state: State, chat: Id, withId: Id): Chat {
   return entry;
 }
 
-export function task(state: State, action: Action): void {
+export function task(state: StateData, action: Action): void {
   if (state.todo.some((item) => sameValue(item.do, action))) return;
   state.todo.push({ id: state.next_task, do: action });
   state.next_task = bump(state.next_task);
 }
 
-export function tell(state: State, what: Tell): void {
+export function tell(state: StateData, what: Tell): void {
   task(state, { type: 'tell', what });
 }
 
 export function dropTasks(
-  state: State,
+  state: StateData,
   gone: (action: Action) => boolean,
 ): void {
   state.todo = state.todo.filter((item) => !gone(item.do));
 }
 
-export function mine(state: State): List | null {
+export function mine(state: StateData): List | null {
   const person = mapGet(state.people, state.own.user);
   return person === undefined ? null : personNewest(person);
 }
 
-export function claimedMe(state: State): boolean {
+export function claimedMe(state: StateData): boolean {
   const person = mapGet(state.people, state.own.user);
   return person !== undefined && personClaimed(person);
 }
 
-export function readableKeys(state: State): boolean {
+export function readableKeys(state: StateData): boolean {
   return state.own.status === 'listed' && !state.own.unreadable;
 }
 
-export function vouches(state: State): boolean {
+export function vouches(state: StateData): boolean {
   return readableKeys(state) && !claimedMe(state);
 }
 
 export function removingFrom(
-  state: State,
+  state: StateData,
   device: Id,
   generation: number,
 ): boolean {
@@ -150,12 +150,12 @@ export function removingFrom(
   );
 }
 
-export function isRemoving(state: State, device: Id): boolean {
+export function isRemoving(state: StateData, device: Id): boolean {
   const list = mine(state);
   return list !== null && removingFrom(state, device, list.generation);
 }
 
-export function removingActive(state: State): Id[] {
+export function removingActive(state: StateData): Id[] {
   const list = mine(state);
   const active = list === null ? new Map<string, Entry>() : listActive(list);
   return state.own.removing
@@ -164,7 +164,7 @@ export function removingActive(state: State): Id[] {
 }
 
 export function room(
-  state: State,
+  state: StateData,
   list: List,
 ): 'list_full' | 'pick_device_to_remove' | null {
   const active = listActive(list);
@@ -181,13 +181,13 @@ export function room(
   return null;
 }
 
-export function stoppedBy(state: State): StoppedBy | null {
+export function stoppedBy(state: StateData): StoppedBy | null {
   if (state.own.status !== 'stopped') return null;
   const person = mapGet(state.people, state.own.user);
   return person !== undefined && person.claims_over ? 'forked' : 'started_over';
 }
 
-export function addedBy(state: State, device: Id): Id[] {
+export function addedBy(state: StateData, device: Id): Id[] {
   const list = mine(state);
   if (list === null) return [];
   const out: Id[] = [];
@@ -201,31 +201,31 @@ export function addedBy(state: State, device: Id): Id[] {
 
 // What these give out is a copy: changing it changes nothing in the state.
 
-export function own(state: State): Own {
+export function own(state: StateData): Own {
   return cloneOwn(state.own);
 }
 
-export function chatOf(state: State, chat: Id): Chat | null {
+export function chatOf(state: StateData, chat: Id): Chat | null {
   const found = mapGet(state.chats, chat);
   return found === undefined ? null : cloneChat(found);
 }
 
-export function personOf(state: State, user: Id): Person | null {
+export function personOf(state: StateData, user: Id): Person | null {
   const found = mapGet(state.people, user);
   return found === undefined ? null : clonePerson(found);
 }
 
-export function draftOf(state: State, message: Id): Draft | null {
+export function draftOf(state: StateData, message: Id): Draft | null {
   const found = mapGet(state.outbox, message);
   return found === undefined ? null : cloneDraft(found);
 }
 
-export function todo(state: State): readonly Task[] {
+export function todo(state: StateData): readonly Task[] {
   return state.todo.map(cloneTask);
 }
 
 /** Whether a record counts (2.2). */
-export function counts(state: State, record: Record): boolean {
+export function counts(state: StateData, record: Record): boolean {
   switch (record.kind) {
     case 'on':
       return true;
@@ -372,7 +372,7 @@ function cloneOwn(value: Own): Own {
   };
 }
 
-export function cloneState(state: State): State {
+export function cloneState(state: StateData): StateData {
   const people = newStringMap<Person>();
   for (const key of Object.keys(state.people)) {
     mapSet(people, key, clonePerson(state.people[key]));
