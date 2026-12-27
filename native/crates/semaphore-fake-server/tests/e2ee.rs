@@ -1133,7 +1133,7 @@ async fn events_go_to_the_user_and_dm_friends() {
 
 #[tokio::test]
 async fn removing_a_device_ends_its_session_and_keeps_one_row_per_session() {
-    let (server, client, base) = started().await;
+    let (_server, client, base) = started().await;
     let user = id("me");
     let (access_a, _) = login_tokens(&client, &base, "mike").await;
     let bearer_a = format!("Bearer {access_a}");
@@ -1279,13 +1279,16 @@ async fn removing_a_device_ends_its_session_and_keeps_one_row_per_session() {
     )
     .await;
     assert_eq!(status, 401, "{profile}");
-    let heard = settle(&server, &mut [&mut socket_b]).await;
-    assert!(
-        heard[0].iter().any(|(name, payload)| {
-            name == "sessionTerminated" && payload["reason"] == "SESSION_REVOKED"
-        }),
-        "{heard:?}"
-    );
+    // Told why, then disconnected.
+    loop {
+        let (name, payload) = event(&socket_b.next_text().await);
+        if name == "sessionTerminated" {
+            assert_eq!(payload["reason"], "SESSION_REVOKED");
+            break;
+        }
+    }
+    assert_eq!(socket_b.next_text().await, "41");
+    assert!(matches!(socket_b.next(WAIT).await, Incoming::Closed));
     let (_, me) = send(
         &client,
         reqwest::Method::GET,

@@ -1660,7 +1660,7 @@ pub mod types {
         }
     }
     ///The account's password: approving a new device needs more than a session. Either this or `oidcFlow`.
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[derive(::serde::Serialize, Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct AuthorizeDesktopLoginRequestDtoPassword(::std::string::String);
     impl ::std::ops::Deref for AuthorizeDesktopLoginRequestDtoPassword {
@@ -3206,7 +3206,7 @@ pub mod types {
         }
     }
     ///The account's password. Needed when a list already exists and this one has a higher generation. Either this or oidcFlow.
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[derive(::serde::Serialize, Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct CreateEeListDtoPassword(::std::string::String);
     impl ::std::ops::Deref for CreateEeListDtoPassword {
@@ -3814,7 +3814,7 @@ pub mod types {
         }
     }
     ///`CreateUserDtoPassword`
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[derive(::serde::Serialize, Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct CreateUserDtoPassword(::std::string::String);
     impl ::std::ops::Deref for CreateUserDtoPassword {
@@ -6674,7 +6674,7 @@ pub mod types {
         pub username: OidcLinkExistingRequestDtoUsername,
     }
     ///`OidcLinkExistingRequestDtoPassword`
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[derive(::serde::Serialize, Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct OidcLinkExistingRequestDtoPassword(::std::string::String);
     impl ::std::ops::Deref for OidcLinkExistingRequestDtoPassword {
@@ -7052,7 +7052,7 @@ pub mod types {
         }
     }
     ///`link`: the account's password.
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[derive(::serde::Serialize, Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct OidcStartLinkedRequestDtoPassword(::std::string::String);
     impl ::std::ops::Deref for OidcStartLinkedRequestDtoPassword {
@@ -7231,7 +7231,7 @@ pub mod types {
         pub password: OidcUnlinkRequestDtoPassword,
     }
     ///`OidcUnlinkRequestDtoPassword`
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[derive(::serde::Serialize, Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct OidcUnlinkRequestDtoPassword(::std::string::String);
     impl ::std::ops::Deref for OidcUnlinkRequestDtoPassword {
@@ -8764,7 +8764,7 @@ pub mod types {
         pub token: ResetPasswordRequestDtoToken,
     }
     ///`ResetPasswordRequestDtoNewPassword`
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[derive(::serde::Serialize, Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct ResetPasswordRequestDtoNewPassword(::std::string::String);
     impl ::std::ops::Deref for ResetPasswordRequestDtoNewPassword {
@@ -9260,7 +9260,7 @@ pub mod types {
         pub password: SetUserPasswordDtoPassword,
     }
     ///`SetUserPasswordDtoPassword`
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[derive(::serde::Serialize, Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct SetUserPasswordDtoPassword(::std::string::String);
     impl ::std::ops::Deref for SetUserPasswordDtoPassword {
@@ -9349,7 +9349,7 @@ pub mod types {
         pub setup_token: ::std::string::String,
     }
     ///`SetupInstanceDtoAdminPassword`
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[derive(::serde::Serialize, Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct SetupInstanceDtoAdminPassword(::std::string::String);
     impl ::std::ops::Deref for SetupInstanceDtoAdminPassword {
@@ -9905,7 +9905,7 @@ pub mod types {
         }
     }
     ///The account's password. Either this or `oidcFlow`.
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[derive(::serde::Serialize, Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct StartDeviceLinkRequestDtoPassword(::std::string::String);
     impl ::std::ops::Deref for StartDeviceLinkRequestDtoPassword {
@@ -12394,6 +12394,56 @@ pub mod types {
             fn from(value: String) -> Self {
                 Self(value.into())
             }
+        }
+    }
+    impl ::std::fmt::Debug for AuthorizeDesktopLoginRequestDtoPassword {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("AuthorizeDesktopLoginRequestDtoPassword(..)")
+        }
+    }
+    impl ::std::fmt::Debug for CreateEeListDtoPassword {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("CreateEeListDtoPassword(..)")
+        }
+    }
+    impl ::std::fmt::Debug for CreateUserDtoPassword {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("CreateUserDtoPassword(..)")
+        }
+    }
+    impl ::std::fmt::Debug for OidcLinkExistingRequestDtoPassword {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("OidcLinkExistingRequestDtoPassword(..)")
+        }
+    }
+    impl ::std::fmt::Debug for OidcStartLinkedRequestDtoPassword {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("OidcStartLinkedRequestDtoPassword(..)")
+        }
+    }
+    impl ::std::fmt::Debug for OidcUnlinkRequestDtoPassword {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("OidcUnlinkRequestDtoPassword(..)")
+        }
+    }
+    impl ::std::fmt::Debug for ResetPasswordRequestDtoNewPassword {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ResetPasswordRequestDtoNewPassword(..)")
+        }
+    }
+    impl ::std::fmt::Debug for SetUserPasswordDtoPassword {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SetUserPasswordDtoPassword(..)")
+        }
+    }
+    impl ::std::fmt::Debug for SetupInstanceDtoAdminPassword {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SetupInstanceDtoAdminPassword(..)")
+        }
+    }
+    impl ::std::fmt::Debug for StartDeviceLinkRequestDtoPassword {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("StartDeviceLinkRequestDtoPassword(..)")
         }
     }
 }

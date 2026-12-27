@@ -609,17 +609,36 @@ impl Inner {
     /// Sends to the sockets of a session: those that connected with one of its tokens.
     pub fn emit_to_tokens(&self, tokens: &[String], event: &str, payload: Value) {
         let frame = crate::socket::event_frame(event, payload);
-        let sockets: Vec<_> = {
-            let held = lock(&self.socket_tokens);
-            lock(&self.sockets)
-                .iter()
-                .filter(|(sid, _)| held.get(sid).is_some_and(|token| tokens.contains(token)))
-                .map(|(_, tx)| tx.clone())
-                .collect()
-        };
-        for socket in sockets {
+        for socket in self.sockets_of_tokens(tokens) {
             self.enqueue_text(&socket, frame.clone());
         }
+    }
+
+    /// Tells a session's sockets why it ends and disconnects them, as
+    /// `WebsocketService.terminateSessionsInRoom` does.
+    pub fn terminate_sockets(&self, tokens: &[String], reason: &str) {
+        self.emit_to_tokens(
+            tokens,
+            "sessionTerminated",
+            serde_json::json!({ "reason": reason }),
+        );
+        for socket in self.sockets_of_tokens(tokens) {
+            // Socket.IO's disconnect, then the transport's close.
+            self.enqueue_text(&socket, "41".to_owned());
+            self.enqueue(&socket, crate::Outbound::Close);
+        }
+    }
+
+    fn sockets_of_tokens(
+        &self,
+        tokens: &[String],
+    ) -> Vec<tokio::sync::mpsc::UnboundedSender<crate::Outbound>> {
+        let held = lock(&self.socket_tokens);
+        lock(&self.sockets)
+            .iter()
+            .filter(|(sid, _)| held.get(sid).is_some_and(|token| tokens.contains(token)))
+            .map(|(_, tx)| tx.clone())
+            .collect()
     }
 
     /// Sends to a user's sockets, except those of the session that holds `except_tokens`.

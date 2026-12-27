@@ -1366,11 +1366,7 @@ fn after_list_write(inner: &Inner, user_id: &str, outcome: &ListWriteOutcome) {
         ended
     };
     for (_, tokens) in &ended {
-        inner.emit_to_tokens(
-            tokens,
-            "sessionTerminated",
-            json!({ "reason": "SESSION_REVOKED" }),
-        );
+        inner.terminate_sockets(tokens, "SESSION_REVOKED");
     }
     for device_id in &outcome.added_device_ids {
         inner.emit_to_user(user_id, "e2eeDeviceAdded", json!({ "deviceId": device_id }));

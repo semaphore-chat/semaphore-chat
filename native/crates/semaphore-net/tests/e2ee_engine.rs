@@ -242,3 +242,70 @@ async fn a_second_device_is_let_in_takes_its_note_and_signs_out() {
     second.end();
     first.end();
 }
+
+/// A first and a second device, both listed.
+async fn two_listed(server: &FakeServer) -> (App, App) {
+    let first = App::start(server).await;
+    first.phase(E2eePhase::Listed).await;
+    let second = App::start(server).await;
+    second.phase(E2eePhase::Waiting).await;
+    let waiting = view(&first, "asked", |view| {
+        view.waiting.first().is_some_and(|w| w.name.is_some())
+    })
+    .await
+    .waiting[0]
+        .clone();
+    let answer = first
+        .stack
+        .core()
+        .e2ee_yes(waiting.id, waiting.shown, false)
+        .await;
+    assert_eq!(answer, E2eeAnswer::Taken);
+    second.phase(E2eePhase::Listed).await;
+    view(&first, "both listed", |view| view.devices.len() == 2).await;
+    (first, second)
+}
+
+/// Waits until the app is signed out: the server has ended its session.
+async fn signed_out(app: &App) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while app.stack.core().e2ee().phase != E2eePhase::Off {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session ends");
+}
+
+const ADD: &str = "E2eeController_addEntries";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn signing_out_is_finished_when_the_server_ends_the_session_before_it_answers() {
+    for choice in [E2eeSignOut::Ask, E2eeSignOut::Delete] {
+        let server = server().await;
+        let (first, second) = two_listed(&server).await;
+        server.hold_responses(ADD, Some(Duration::from_secs(30)));
+        let core = second.stack.core().clone();
+        let tap = tokio::spawn(async move { core.e2ee_sign_out(choice).await });
+        signed_out(&second).await;
+        server.release_responses();
+        assert_eq!(tap.await.unwrap(), E2eeAnswer::Taken, "{choice:?}");
+        assert!(second.secrets.keys().is_none(), "{choice:?}");
+        view(&first, "one left", |view| view.devices.len() == 1).await;
+        second.end();
+        first.end();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn signing_out_with_the_removals_answer_lost_is_finished() {
+    let server = server().await;
+    let (first, second) = two_listed(&server).await;
+    server.lose_route_answers(ADD, 1);
+    let answer = second.stack.core().e2ee_sign_out(E2eeSignOut::Ask).await;
+    assert_eq!(answer, E2eeAnswer::Taken);
+    assert!(second.secrets.keys().is_none());
+    view(&first, "one left", |view| view.devices.len() == 1).await;
+    second.end();
+    first.end();
+}
