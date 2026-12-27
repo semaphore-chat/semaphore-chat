@@ -79,6 +79,13 @@ export type NoteFact = FactBrand<Note, 'NoteFact'>;
 /** A consent to join a list, verified. */
 export type ConsentFact = FactBrand<Consent, 'ConsentFact'>;
 
+/** Where a list entry holds what the list reader gives no field for. */
+const ROLE_AT = 4;
+const SEAL_AT = 78;
+const SEAL_END = 110;
+const SIGNER_AT = 110;
+const SIGNER_END = 142;
+
 function uuidText(bytes: Uint8Array): string {
   const text = e2ee.bytesToUuid(bytes);
   if (text === null) throw new TypeError('not a 16-byte id');
@@ -90,8 +97,8 @@ function hashText(bytes: Uint8Array): string {
   return e2ee.bytesToBase64Url(bytes);
 }
 
-function entryKindOf(byte: number): EntryKind {
-  switch (byte) {
+function entryKindOf(kind: number): EntryKind {
+  switch (kind) {
     case 1:
       return 'first';
     case 2:
@@ -101,7 +108,7 @@ function entryKindOf(byte: number): EntryKind {
     case 4:
       return 'new_seal_key';
     default:
-      throw new TypeError(`unknown kind ${byte}`);
+      throw new TypeError(`unknown kind ${kind}`);
   }
 }
 
@@ -109,17 +116,18 @@ function entryKindOf(byte: number): EntryKind {
 export async function listFactOf(list: e2ee.DeviceList): Promise<ListFact> {
   const entries: Entry[] = [];
   for (const entry of list.entries) {
+    // The reader checked the entry; it gives no field for these three.
     const raw = entry.bytes;
     const subjectDevice = uuidText(await e2ee.deviceId(entry.subject));
-    const signer = e2ee.checkSignKey(raw.subarray(110, 142));
+    const signer = e2ee.checkSignKey(raw.subarray(SIGNER_AT, SIGNER_END));
     if (!signer.ok) throw new TypeError('bad signer key');
     const signerDevice = uuidText(await e2ee.deviceId(signer.key));
     entries.push({
       hash: hashText(entry.hash),
-      kind: entryKindOf(raw[3]),
-      role: raw[4] === 2 ? 'recovery' : 'app',
+      kind: entryKindOf(entry.kind),
+      role: raw[ROLE_AT] === 2 ? 'recovery' : 'app',
       device: subjectDevice,
-      seal: hashText(raw.subarray(78, 110)),
+      seal: hashText(raw.subarray(SEAL_AT, SEAL_END)),
       by: signerDevice,
     });
   }
@@ -297,7 +305,7 @@ export async function readRecords(
   };
   const ordered = served
     .map((list, index) => ({ list, index, accepted: accepted(list) }))
-    .sort((a, b) => Number(a.accepted) - Number(b.accepted) || a.index - b.index)
+    .sort((a, b) => Number(b.accepted) - Number(a.accepted) || a.index - b.index)
     .map((item) => item.list);
   const contextBase = {
     chat,

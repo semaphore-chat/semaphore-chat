@@ -199,24 +199,29 @@ export function addedBy(state: State, device: Id): Id[] {
   return out;
 }
 
+// What these give out is a copy: changing it changes nothing in the state.
+
 export function own(state: State): Own {
-  return state.own;
+  return cloneOwn(state.own);
 }
 
 export function chatOf(state: State, chat: Id): Chat | null {
-  return mapGet(state.chats, chat) ?? null;
+  const found = mapGet(state.chats, chat);
+  return found === undefined ? null : cloneChat(found);
 }
 
 export function personOf(state: State, user: Id): Person | null {
-  return mapGet(state.people, user) ?? null;
+  const found = mapGet(state.people, user);
+  return found === undefined ? null : clonePerson(found);
 }
 
 export function draftOf(state: State, message: Id): Draft | null {
-  return mapGet(state.outbox, message) ?? null;
+  const found = mapGet(state.outbox, message);
+  return found === undefined ? null : cloneDraft(found);
 }
 
 export function todo(state: State): readonly Task[] {
-  return state.todo;
+  return state.todo.map(cloneTask);
 }
 
 /** Whether a record counts (2.2). */
@@ -348,19 +353,26 @@ function cloneHeadValue(head: Head): Head {
   return { generation: head.generation, number: head.number, hash: head.hash };
 }
 
-export function cloneState(state: State): State {
-  const ownValue: Own = {
-    user: state.own.user,
-    device: state.own.device,
-    seal: state.own.seal,
-    status: state.own.status,
-    unreadable: state.own.unreadable,
-    awaits_note: state.own.awaits_note,
-    starting: state.own.starting,
-    removing: state.own.removing.map(cloneRemoving),
-    adding: cloneBoolMap(state.own.adding),
-    bad_seals: cloneNumberMap(state.own.bad_seals),
+function cloneTask(item: Task): Task {
+  return { id: item.id, do: cloneAction(item.do) };
+}
+
+function cloneOwn(value: Own): Own {
+  return {
+    user: value.user,
+    device: value.device,
+    seal: value.seal,
+    status: value.status,
+    unreadable: value.unreadable,
+    awaits_note: value.awaits_note,
+    starting: value.starting,
+    removing: value.removing.map(cloneRemoving),
+    adding: cloneBoolMap(value.adding),
+    bad_seals: cloneNumberMap(value.bad_seals),
   };
+}
+
+export function cloneState(state: State): State {
   const people = newStringMap<Person>();
   for (const key of Object.keys(state.people)) {
     mapSet(people, key, clonePerson(state.people[key]));
@@ -381,12 +393,12 @@ export function cloneState(state: State): State {
     v: state.v,
     saves: state.saves,
     next_task: state.next_task,
-    own: ownValue,
+    own: cloneOwn(state.own),
     people,
     chats,
     outbox,
     keys,
-    todo: state.todo.map((item) => ({ id: item.id, do: cloneAction(item.do) })),
+    todo: state.todo.map(cloneTask),
   };
 }
 

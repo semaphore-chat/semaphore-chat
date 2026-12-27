@@ -523,11 +523,11 @@ function gateAnswer(gate: rules.Gate): unknown {
 }
 
 /** Save without counting the save, as the shared cases do. */
-function saveNoCount<T>(
+async function saveNoCount<T>(
   unsaved: rules.Unsaved<T>,
-): { state: rules.State; value: T } {
+): Promise<{ state: rules.State; value: T }> {
   let stored = -1;
-  const result = unsaved.save((_text, _number, before) => {
+  const result = await unsaved.save(async (_text, _number, before) => {
     stored = before;
   });
   if (!result.ok) throw result.error;
@@ -543,10 +543,10 @@ function omitTasks(step: Obj): Obj {
   return out;
 }
 
-function runStep(
+async function runStep(
   state: rules.State,
   raw: Obj,
-): { state: rules.State; answer: unknown } {
+): Promise<{ state: rules.State; answer: unknown }> {
   const step = asObj(filled(omitTasks(raw)));
   const type = str(step, 'type');
   if (type === 'outgoing') {
@@ -555,7 +555,7 @@ function runStep(
     const repeat =
       typeof repeatRaw === 'number' ? repeatRaw : 1;
     for (let i = 0; i < repeat; i++) {
-      const saved = saveNoCount(
+      const saved = await saveNoCount(
         rules.outgoing(state, str(step, 'message'), num(step, 'now')),
       );
       state = saved.state;
@@ -564,12 +564,12 @@ function runStep(
     return { state, answer };
   }
   if (type === 'key_made') {
-    const out = saveNoCount(
+    const out = await saveNoCount(
       rules.outgoing(state, str(step, 'message'), num(step, 'now')),
     );
     state = out.state;
     if (out.value.kind === 'send') {
-      const made = saveNoCount(
+      const made = await saveNoCount(
         rules.keyMade(state, out.value.plan, str(step, 'key')),
       );
       state = made.state;
@@ -659,7 +659,7 @@ function runStep(
   if (type === 'note_to_write') {
     return { state, answer: rules.note(state) };
   }
-  const saved = saveNoCount(rules.apply(state, eventFromStep(step)));
+  const saved = await saveNoCount(rules.apply(state, eventFromStep(step)));
   return { state: saved.state, answer: saved.value };
 }
 
@@ -718,27 +718,30 @@ function recordFact(
   });
 }
 
-function runEvent(state: rules.State, event: rules.Event): rules.State {
-  return saveNoCount(rules.apply(state, event)).state;
+async function runEvent(
+  state: rules.State,
+  event: rules.Event,
+): Promise<rules.State> {
+  return (await saveNoCount(rules.apply(state, event))).state;
 }
 
-function readyState(): rules.State {
+async function readyState(): Promise<rules.State> {
   let state = rules.newState('me', 'd1', 's-d1');
-  state = runEvent(state, {
+  state = await runEvent(state, {
     type: 'lists',
     user: 'me',
     lists: [mineListFact()],
     now: 1000,
     clock: 1000,
   });
-  state = runEvent(state, {
+  state = await runEvent(state, {
     type: 'lists',
     user: 'pat',
     lists: [patsListFact()],
     now: 1000,
     clock: 1000,
   });
-  state = runEvent(state, {
+  state = await runEvent(state, {
     type: 'records',
     chat: 'c',
     with: 'pat',
@@ -758,7 +761,7 @@ function deepFreeze<T>(value: T): T {
 }
 
 describe('e2ee rules shared cases', () => {
-  it('replays every case of rules.json', () => {
+  it('replays every case of rules.json', async () => {
     const failures: string[] = [];
     let replayed = 0;
     for (const ruleCase of rulesFile.cases) {
@@ -788,7 +791,7 @@ describe('e2ee rules shared cases', () => {
       }
       for (let i = 0; i < ruleCase.given.length; i++) {
         const step = ruleCase.given[i];
-        const run = runStep(state, step);
+        const run = await runStep(state, step);
         state = run.state;
         if (compact(step.tasks) !== compact(state.todo)) {
           failures.push(
@@ -798,7 +801,7 @@ describe('e2ee rules shared cases', () => {
       }
       let answer: unknown = null;
       if (ruleCase.when !== null && ruleCase.when !== undefined) {
-        const run = runStep(state, ruleCase.when);
+        const run = await runStep(state, ruleCase.when);
         state = run.state;
         answer = run.answer;
       }
@@ -824,7 +827,7 @@ describe('e2ee rules shared cases', () => {
     expect(failures.join('\n')).toBe('');
   });
 
-  it('replays every written run with its state hash', () => {
+  it('replays every written run with its state hash', async () => {
     const failures: string[] = [];
     let replayed = 0;
     for (const path of Object.keys(runModules).sort()) {
@@ -843,7 +846,7 @@ describe('e2ee rules shared cases', () => {
             args[key] = step[key];
           }
         }
-        const run = runStep(state, args);
+        const run = await runStep(state, args);
         state = run.state;
         state.saves += 1;
         const at = `${path} step ${i} ${step.type}`;
@@ -868,8 +871,8 @@ describe('e2ee rules shared cases', () => {
 });
 
 describe('e2ee rules details', () => {
-  it('never changes the state it was given', () => {
-    const state = readyState();
+  it('never changes the state it was given', async () => {
+    const state = await readyState();
     const before = compact(state);
     deepFreeze(state);
     const seen = rules.seen(state, 'c', 'pat');
@@ -881,30 +884,30 @@ describe('e2ee rules details', () => {
       seen,
     };
     deepFreeze(event);
-    const written = saveNoCount(rules.apply(state, event));
+    const written = await saveNoCount(rules.apply(state, event));
     expect(compact(state)).toBe(before);
     expect(compact(written.state)).not.toBe(before);
     const outState = written.state;
     const outBefore = compact(outState);
     deepFreeze(outState);
-    const gate = saveNoCount(rules.outgoing(outState, 'm', 2000));
+    const gate = await saveNoCount(rules.outgoing(outState, 'm', 2000));
     expect(compact(outState)).toBe(outBefore);
     expect(gate.value.kind).toBe('send');
   });
 
-  it('uses up unsaved and plans, and gives a failed save back', () => {
+  it('uses up unsaved and plans, and gives a failed save back', async () => {
     const base = rules.newState('me', 'd1', 's-d1');
     const unsaved = rules.apply(base, {
       type: 'keys_readable',
       readable: false,
     });
-    const failed = unsaved.save(() => {
+    const failed = await unsaved.save(async () => {
       throw new Error('disk full');
     });
     expect(failed.ok).toBe(false);
     if (!failed.ok) expect(failed.error).toBeInstanceOf(Error);
     let calls = 0;
-    const saved = unsaved.save((_text, number, stored) => {
+    const saved = await unsaved.save(async (_text, number, stored) => {
       calls++;
       expect(number).toBe(1);
       expect(stored).toBe(0);
@@ -916,17 +919,17 @@ describe('e2ee rules details', () => {
       expect(saved.value).toEqual({ type: 'none' });
       expect(saved.state.saves).toBe(1);
     }
-    expect(() => unsaved.save(() => {})).toThrow();
+    await expect(unsaved.save(async () => {})).rejects.toThrow();
 
-    let state = readyState();
-    state = runEvent(state, {
+    let state = await readyState();
+    state = await runEvent(state, {
       type: 'write',
       message: 'm',
       chat: 'c',
       with: 'pat',
       seen: rules.seen(state, 'c', 'pat'),
     });
-    const out = saveNoCount(rules.outgoing(state, 'm', 2000));
+    const out = await saveNoCount(rules.outgoing(state, 'm', 2000));
     state = out.state;
     expect(out.value.kind).toBe('send');
     if (out.value.kind !== 'send') return;
@@ -938,7 +941,7 @@ describe('e2ee rules details', () => {
     const first = rules.release(state, plan, 2000);
     expect(first.ok).toBe(false);
     expect(rules.stillGood(state, plan, 2000)).toBe(true);
-    state = saveNoCount(rules.keyMade(state, plan, 'k1')).state;
+    state = (await saveNoCount(rules.keyMade(state, plan, 'k1'))).state;
     const released = rules.release(state, plan, 2000);
     expect(released.ok).toBe(true);
     if (released.ok) {
@@ -951,7 +954,152 @@ describe('e2ee rules details', () => {
     expect(() => rules.release(state, plan, 2000)).toThrow();
   });
 
-  it('is safe for __proto__, constructor and toString as ids', () => {
+  it('gives the state out only after the put resolved', async () => {
+    const base = rules.newState('me', 'd1', 's-d1');
+    const unsaved = rules.apply(base, {
+      type: 'keys_readable',
+      readable: false,
+    });
+    let finish: () => void = () => {};
+    let text = '';
+    let done = false;
+    const saving = unsaved
+      .save((given) => {
+        text = given;
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      })
+      .then((result) => {
+        done = true;
+        return result;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(done).toBe(false);
+    expect((JSON.parse(text) as rules.State).saves).toBe(1);
+    await expect(unsaved.save(async () => {})).rejects.toThrow('being saved');
+    expect(done).toBe(false);
+    finish();
+    const saved = await saving;
+    expect(saved.ok).toBe(true);
+    if (saved.ok) expect(saved.state.saves).toBe(1);
+    await expect(unsaved.save(async () => {})).rejects.toThrow('already saved');
+  });
+
+  it('sends the same number again after a put that failed', async () => {
+    const unsaved = rules.apply(rules.newState('me', 'd1', 's-d1'), {
+      type: 'keys_readable',
+      readable: false,
+    });
+    const seen: [string, number, number][] = [];
+    const rejected = new Error('rejected');
+    const thrown = new Error('thrown');
+    const puts: rules.Put[] = [
+      () => Promise.reject(rejected),
+      () => {
+        throw thrown;
+      },
+      () => Promise.resolve(),
+    ];
+    const results: rules.SaveResult<rules.Answer>[] = [];
+    for (const put of puts) {
+      results.push(
+        await unsaved.save((text, number, stored) => {
+          seen.push([text, number, stored]);
+          return put(text, number, stored);
+        }),
+      );
+    }
+    expect(results.map((result) => result.ok)).toEqual([false, false, true]);
+    const [first, second] = results;
+    if (first.ok || second.ok) return;
+    expect(first.error).toBe(rejected);
+    expect(second.error).toBe(thrown);
+    expect(first.unsaved).toBe(unsaved);
+    expect(second.unsaved).toBe(unsaved);
+    expect(seen.map(([, number, stored]) => [number, stored])).toEqual([
+      [1, 0],
+      [1, 0],
+      [1, 0],
+    ]);
+    expect(seen[2][0]).toBe(seen[0][0]);
+  });
+
+  it('writes a text that reads back as the state it gives out', async () => {
+    let state = await readyState();
+    state = await runEvent(state, {
+      type: 'write',
+      message: '__proto__',
+      chat: 'toJSON',
+      with: 'pat',
+      seen: rules.seen(state, 'toJSON', 'pat'),
+    });
+    state = await runEvent(state, { type: 'bad_seal', key: '\ud83d' });
+    let text = '';
+    const result = await rules
+      .apply(state, { type: 'bad_seal', key: 'k' })
+      .save(async (given) => {
+        text = given;
+      });
+    if (!result.ok) throw result.error;
+    const loaded = rules.load(JSON.parse(text));
+    expect(loaded.ok).toBe(true);
+    if (loaded.ok) expect(loaded.state).toStrictEqual(result.state);
+  });
+
+  it('gives out copies: changing one leaves the state as it was', async () => {
+    let state = await readyState();
+    state = await runEvent(state, {
+      type: 'write',
+      message: 'm',
+      chat: 'c',
+      with: 'pat',
+      seen: rules.seen(state, 'c', 'pat'),
+    });
+    state = await runEvent(state, { type: 'bad_seal', key: 'k' });
+    const before = compact(state);
+    const spoil = (value: unknown): void => {
+      if (typeof value !== 'object' || value === null) return;
+      const object = value as { [key: string]: unknown };
+      for (const key of Object.keys(object)) {
+        spoil(object[key]);
+        const held = object[key];
+        if (typeof held === 'string') object[key] = 'spoilt';
+        if (typeof held === 'number') object[key] = 99;
+        if (typeof held === 'boolean') object[key] = !held;
+      }
+      if (Array.isArray(value)) value.length = 0;
+    };
+    const given = [
+      rules.own(state),
+      rules.chat(state, 'c'),
+      rules.person(state, 'me'),
+      rules.person(state, 'pat'),
+      rules.draft(state, 'm'),
+      rules.todo(state),
+      rules.seen(state, 'c', 'pat'),
+      rules.mode(state, 'c'),
+      rules.note(state),
+      rules.addedBy(state, 'd1'),
+    ];
+    expect(state.todo.length).toBeGreaterThan(0);
+    given.forEach(spoil);
+    expect(compact(state)).toBe(before);
+
+    const out = await saveNoCount(rules.outgoing(state, 'm', 2000));
+    expect(out.value.kind).toBe('send');
+    if (out.value.kind !== 'send') return;
+    const plan = out.value.plan;
+    const read = () => compact([plan.record(), plan.heads(), plan.sealTo()]);
+    const planned = read();
+    spoil(plan.record());
+    spoil(plan.heads());
+    spoil(plan.sealTo());
+    expect(read()).toBe(planned);
+    expect(compact(out.state)).toBe(before);
+  });
+
+  it('is safe for __proto__, constructor and toString as ids', async () => {
     let state = rules.newState('me', 'd1', 's-d1');
     const list = listFactForTest({
       generation: 10,
@@ -959,7 +1107,7 @@ describe('e2ee rules details', () => {
         makeEntry('f1', 'first', 'constructor', '__proto__'),
       ],
     });
-    state = runEvent(state, {
+    state = await runEvent(state, {
       type: 'lists',
       user: '__proto__',
       lists: [list],
@@ -975,7 +1123,7 @@ describe('e2ee rules details', () => {
     expect(Object.getPrototypeOf(state.people)).toBeNull();
     expect(({}).toString).toBe(Object.prototype.toString);
     const seen = rules.seen(state, '__proto__', 'constructor');
-    state = runEvent(state, {
+    state = await runEvent(state, {
       type: 'write',
       message: '__proto__',
       chat: '__proto__',
@@ -988,7 +1136,7 @@ describe('e2ee rules details', () => {
     expect(
       Object.prototype.hasOwnProperty.call(state.chats, '__proto__'),
     ).toBe(true);
-    state = runEvent(state, { type: 'bad_seal', key: '__proto__' });
+    state = await runEvent(state, { type: 'bad_seal', key: '__proto__' });
     expect(
       Object.prototype.hasOwnProperty.call(state.own.bad_seals, '__proto__'),
     ).toBe(true);
@@ -1004,7 +1152,7 @@ describe('e2ee rules details', () => {
     }
   });
 
-  it('refuses newer, damaged and over-large saved states', () => {
+  it('refuses newer, damaged and over-large saved states', async () => {
     const base = JSON.parse(
       JSON.stringify(rules.newState('me', 'd1', 's-d1')),
     ) as Obj;
@@ -1054,7 +1202,7 @@ describe('e2ee rules details', () => {
     expect(rules.load(maxed).ok).toBe(true);
   });
 
-  it('types facts and plans as branded', () => {
+  it('types facts and plans as branded', async () => {
     // @ts-expect-error a list fact is made only by ListFact's constructor
     const list: rules.ListFact = { generation: 1, entries: [] };
     // @ts-expect-error a record fact is made only by readRecords

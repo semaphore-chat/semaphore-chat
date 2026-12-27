@@ -131,18 +131,22 @@ class Plan {
   /** The record and heads a new key's header names. */
   record(): Point | null {
     const state = livePlan(this);
-    return state.sealing === null ? null : state.sealing.record;
+    return state.sealing === null ? null : clonePoint(state.sealing.record);
   }
 
   heads(): StringMap<Head> | null {
     const state = livePlan(this);
-    return state.sealing === null ? null : state.sealing.heads;
+    return state.sealing === null
+      ? null
+      : cloneHeadsMap(state.sealing.heads);
   }
 
   /** (user, device) a new key is sealed to. */
   sealTo(): readonly (readonly [Id, Id])[] {
     const state = livePlan(this);
-    return state.sealing === null ? [] : state.sealing.sealTo;
+    return state.sealing === null
+      ? []
+      : state.sealing.sealTo.map(([user, device]) => [user, device] as const);
   }
 }
 

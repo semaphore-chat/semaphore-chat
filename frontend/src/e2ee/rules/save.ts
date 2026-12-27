@@ -3,7 +3,15 @@
  */
 import { bump, type State } from './types';
 
-export type Put = (text: string, number: number, stored: number) => void;
+/**
+ * Resolves once the text is stored for good, for example when the IndexedDB
+ * transaction has completed.
+ */
+export type Put = (
+  text: string,
+  number: number,
+  stored: number,
+) => Promise<void>;
 
 export type SaveResult<T> =
   | { readonly ok: true; readonly state: State; readonly value: T }
@@ -20,6 +28,7 @@ export type SaveResult<T> =
 class Unsaved<T> {
   readonly #state: State;
   readonly #value: T;
+  #saving = false;
   #used = false;
 
   constructor(state: State, value: T) {
@@ -29,26 +38,28 @@ class Unsaved<T> {
 
   /**
    * `put` gets the text, its number, and the number the stored one must have
-   * now (0 for no state yet). It must throw when the stored number is another:
+   * now (0 for no state yet). It must reject when the stored number is another:
    * something else wrote, and the app loads again and applies the event again.
-   * A throw gives this object back with the old number, to be saved again.
+   * A rejection or a throw gives this object back with the old number, to be
+   * saved again. One save runs at a time.
    */
-  save(put: Put): SaveResult<T> {
+  async save(put: Put): Promise<SaveResult<T>> {
     if (this.#used) throw new TypeError('unsaved state already saved');
+    if (this.#saving) throw new TypeError('unsaved state is being saved');
     const stored = this.#state.saves;
-    this.#state.saves = bump(stored);
-    const text = JSON.stringify(this.#state);
-    if (text === undefined) {
-      this.#state.saves = stored;
-      throw new TypeError('state is not JSON');
-    }
+    const saves = bump(stored);
+    // The held state keeps the old number until the put has succeeded.
+    const text = JSON.stringify({ ...this.#state, saves });
+    this.#saving = true;
     try {
-      put(text, this.#state.saves, stored);
+      await put(text, saves, stored);
     } catch (error) {
-      this.#state.saves = stored;
       return { ok: false, unsaved: this, error };
+    } finally {
+      this.#saving = false;
     }
     this.#used = true;
+    this.#state.saves = saves;
     return { ok: true, state: this.#state, value: this.#value };
   }
 }
