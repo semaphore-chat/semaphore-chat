@@ -23,6 +23,7 @@ pub enum ServerState {
     Online,
     Offline,
     SignedOut,
+    TooOld,
 }
 
 #[uniffi::remote(Record)]
