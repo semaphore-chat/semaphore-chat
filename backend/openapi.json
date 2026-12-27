@@ -18355,15 +18355,6 @@
       "RegisterEeDeviceDto": {
         "type": "object",
         "properties": {
-          "role": {
-            "enum": [
-              1,
-              2
-            ],
-            "type": "number",
-            "default": 1,
-            "description": "1 = app device, 2 = recovery key."
-          },
           "signKey": {
             "type": "string",
             "description": "The device's Ed25519 sign key, base64url without padding."
@@ -18374,7 +18365,7 @@
           },
           "proof": {
             "type": "string",
-            "description": "The device's own signature for this session, base64url without padding (64 bytes, 86 characters): its sign key signs, under the label `session`, user id || session id || role || suite || sign key || seal key."
+            "description": "The device's own signature for this session, base64url without padding (64 bytes, 86 characters): its sign key signs, under the label `session`, user id || session id || role (1) || suite || sign key || seal key."
           },
           "consent": {
             "type": "string",

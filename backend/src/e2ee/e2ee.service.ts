@@ -42,6 +42,7 @@ import {
 import { e2eeOffException, listConflictException } from './e2ee.errors';
 
 const SUITE_DEVICE = 1;
+const ROLE_APP = 1;
 const WAITING_DEVICE_AGE_MS = 24 * 60 * 60 * 1000;
 
 const STATUS_VALUES: Record<E2eeDeviceStatus, EeDeviceStatusValue> = {
@@ -319,7 +320,8 @@ export class E2eeService {
       decodeBase64Url(dto.sealKey, 'sealKey'),
       'sealKey',
     );
-    const role = dto.role ?? 1;
+    // The recovery key is on lists only; it is never a device in a session
+    const role = ROLE_APP;
     const consentBytes =
       dto.consent === undefined
         ? null

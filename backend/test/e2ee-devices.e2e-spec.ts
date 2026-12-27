@@ -1206,7 +1206,8 @@ describe('Encrypted DMs: devices and lists (e2e)', () => {
           proof: b64(a.proofFor(aliceId, sessionIdOf(alice), 1, seal)),
         })
         .expect(409);
-      await registerDevice(alice, a, { role: 2 }).expect(409);
+      // A recovery key is never a device in a session
+      await registerDevice(alice, createDevice(), { role: 2 }).expect(400);
     });
 
     it('allows twenty waiting devices a person', async () => {

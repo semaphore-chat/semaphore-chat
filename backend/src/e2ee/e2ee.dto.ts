@@ -4,7 +4,6 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
-  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -31,16 +30,6 @@ const SIGNATURE_B64 = /^[A-Za-z0-9_-]{86}$/;
 const PROOF_NONCE_B64 = /^[A-Za-z0-9_-]{43}$/;
 
 export class RegisterEeDeviceDto {
-  @ApiPropertyOptional({
-    enum: [1, 2],
-    default: 1,
-    description: '1 = app device, 2 = recovery key.',
-  })
-  @IsOptional()
-  @IsInt()
-  @IsIn([1, 2])
-  role?: 1 | 2;
-
   @ApiProperty({
     description: "The device's Ed25519 sign key, base64url without padding.",
   })
@@ -57,7 +46,7 @@ export class RegisterEeDeviceDto {
 
   @ApiProperty({
     description:
-      "The device's own signature for this session, base64url without padding (64 bytes, 86 characters): its sign key signs, under the label `session`, user id || session id || role || suite || sign key || seal key.",
+      "The device's own signature for this session, base64url without padding (64 bytes, 86 characters): its sign key signs, under the label `session`, user id || session id || role (1) || suite || sign key || seal key.",
   })
   @IsString()
   @Matches(SIGNATURE_B64)
