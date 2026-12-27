@@ -18,19 +18,18 @@ describe('EncryptedAttachmentStrategy', () => {
   });
 
   const attached = (over: Record<string, unknown> = {}) => ({
-    authorId: 'poster',
     directMessageGroupId: 'dm-1',
     deletedAt: null,
     attachments: [{ id: 'attachment-1' }],
     ...over,
   });
 
-  it('allows the poster', async () => {
-    db.message.findUnique.mockResolvedValue(attached());
+  it('refuses a poster who is no longer a member', async () => {
+    db.message.findUnique.mockResolvedValue(attached({ authorId: 'poster' }));
+    db.directMessageGroupMember.findUnique.mockResolvedValue(null);
     await expect(
       strategy.checkAccess('poster', 'msg-1', 'file-1'),
-    ).resolves.toBe(true);
-    expect(db.directMessageGroupMember.findUnique).not.toHaveBeenCalled();
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('allows a member of the DM', async () => {

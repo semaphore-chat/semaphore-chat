@@ -603,7 +603,7 @@ describe('MessagesService sealed edits', () => {
       expect(db.message.update).not.toHaveBeenCalled();
     });
 
-    it('applies a list on a repeated identical edit without announcing it', async () => {
+    it('ignores the list of a repeated identical edit', async () => {
       const bytes = makeSealed({ revision: 1 });
       const stored = messageRow({ sealed: bytes, sealedRevision: 1 });
       db.message.findUnique.mockResolvedValue(stored);
@@ -616,9 +616,7 @@ describe('MessagesService sealed edits', () => {
       await expect(editWithAttachments(bytes, ['f1'])).resolves.toMatchObject({
         changed: false,
       });
-      expect(db.messageAttachment.deleteMany).toHaveBeenCalledWith({
-        where: { messageId: MESSAGE, fileId: { in: ['f2'] } },
-      });
+      expect(db.messageAttachment.deleteMany).not.toHaveBeenCalled();
       expect(db.message.update).not.toHaveBeenCalled();
     });
   });

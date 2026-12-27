@@ -763,12 +763,14 @@ describe('Encrypted DMs: sealed reactions (e2e)', () => {
   it('keeps a sending key a reaction uses, and deletes an unused one after two days', async () => {
     await turn(alice, 1);
     const key = await sendingKey();
+    // Used by the reaction alone: no message names it
+    const reactionKey = await sendingKey();
     const message = sealedMessage(key);
     await sendSealed(alice, message.sealed).expect(201);
     await putReaction(
       alice.session,
       message.id,
-      reaction(key, message.id, alice),
+      reaction(reactionKey, message.id, alice),
     ).expect(200);
     const unused = await sendingKey();
     const old = (days: number, ...keys: TestHeader[]) =>
@@ -778,14 +780,16 @@ describe('Encrypted DMs: sealed reactions (e2e)', () => {
         },
         data: { createdAt: new Date(Date.now() - days * DAY_MS) },
       });
-    await old(2.1, key, unused);
+    await old(2.1, key, reactionKey, unused);
 
     await app.get(E2eeKeysService).cleanupE2ee();
 
     const left = (await db.e2eeSendingKey.findMany()).map((row) =>
       b64(row.keyRef),
     );
-    expect(left).toEqual([b64(key.keyRef)]);
+    expect(left.sort()).toEqual(
+      [b64(key.keyRef), b64(reactionKey.keyRef)].sort(),
+    );
   }, 60_000);
 
   it('never stores an emoji set in database columns, Redis or logs', async () => {

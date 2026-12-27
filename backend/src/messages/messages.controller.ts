@@ -532,7 +532,7 @@ export class MessagesController {
     );
 
     // Adding files in an edit needs ATTACH_FILES like sending them. A sealed
-    // edit carries no files; its DTO is checked by the service.
+    // edit can only keep or remove files; the service checks its list.
     if (updateMessageDto.sealed == null) {
       const newFileIds = (updateMessageDto.attachments ?? []).filter(
         (fileId) => !originalFileIds.includes(fileId),

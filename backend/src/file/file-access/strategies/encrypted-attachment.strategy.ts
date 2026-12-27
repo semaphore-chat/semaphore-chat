@@ -8,9 +8,9 @@ import { DatabaseService } from '@/database/database.service';
 import { IFileAccessStrategy } from './file-access-strategy.interface';
 
 /**
- * An encrypted attachment of a sealed DM message: its poster and the DM's
- * members may read it, nobody else. The file is only reachable once attached
- * to that message.
+ * An encrypted attachment of a sealed DM message: the DM's members may read
+ * it, nobody else, as for a readable DM attachment. The file is only reachable
+ * once attached to that message.
  */
 @Injectable()
 export class EncryptedAttachmentStrategy implements IFileAccessStrategy {
@@ -26,7 +26,6 @@ export class EncryptedAttachmentStrategy implements IFileAccessStrategy {
     const message = await this.databaseService.message.findUnique({
       where: { id: messageId },
       select: {
-        authorId: true,
         directMessageGroupId: true,
         deletedAt: true,
         attachments: {
@@ -41,7 +40,6 @@ export class EncryptedAttachmentStrategy implements IFileAccessStrategy {
     if (message.deletedAt || message.attachments.length === 0) {
       throw new ForbiddenException('Access denied');
     }
-    if (message.authorId === userId) return true;
     if (!message.directMessageGroupId) {
       throw new ForbiddenException('Access denied');
     }

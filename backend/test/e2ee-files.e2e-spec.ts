@@ -8,6 +8,8 @@ import { FileService } from '@/file/file.service';
 import { ThumbnailService } from '@/file/thumbnail.service';
 import { MediaDimensionsService } from '@/file/media-dimensions.service';
 import { MessagePostService } from '@/messages/posting/message-post.service';
+import { releaseMessageFiles } from '@/common/utils/file-release.utils';
+import { Prisma } from '@prisma/client';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import {
   CapturingLogger,
@@ -19,6 +21,7 @@ import {
   resetDatabase,
   seedInstanceInvite,
 } from './helpers/e2e-app';
+import { lockHarness } from './helpers/lock-harness';
 import {
   b64,
   createDevice,
@@ -54,6 +57,7 @@ describe('Encrypted DMs: encrypted attachments (e2e)', () => {
   let generation: number;
   const logger = new CapturingLogger();
   const sockets: Socket[] = [];
+  const { hold, waitBlocked } = lockHarness(() => db);
 
   const http = () => request(app.getHttpServer());
   const as = (who: LoginResult) => {
@@ -345,6 +349,30 @@ describe('Encrypted DMs: encrypted attachments (e2e)', () => {
     expect(videoThumb).not.toHaveBeenCalled();
   }, 60_000);
 
+  it('takes any declared type for an encrypted upload', async () => {
+    const res = await upload(alice.session, randomBytes(64), {
+      contentType: 'model/stl',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ mimeType: 'application/octet-stream' });
+  }, 60_000);
+
+  it('gives a readable upload no room for encryption overhead', async () => {
+    await setting({ maxFileSizeBytes: MiB });
+    refused(
+      await http()
+        .post('/api/file-upload')
+        .set('Authorization', `Bearer ${alice.session.accessToken}`)
+        .field('resourceType', 'MESSAGE_ATTACHMENT')
+        .attach('file', Buffer.alloc(MiB + 16, 7), {
+          filename: 'a.txt',
+          contentType: 'text/plain',
+        }),
+      413,
+      ErrorCode.STORAGE_QUOTA_EXCEEDED,
+    );
+  }, 60_000);
+
   it('allows the upload limit plus encryption overhead, and no more', async () => {
     await setting({ maxFileSizeBytes: MiB });
     const allowed = MiB + 16 + 16;
@@ -598,20 +626,208 @@ describe('Encrypted DMs: encrypted attachments (e2e)', () => {
     await sendSealed(alice, dmMessage.sealed, {
       attachments: dmFiles,
     }).expect(201);
-    await db.$transaction((tx) =>
-      tx.directMessageGroup.delete({ where: { id: dm } }),
-    );
-    expect(await db.file.count({ where: { id: { in: dmFiles } } })).toBe(0);
+    // Whoever deletes a DM releases its messages' files first: the cascade
+    // would drop the rows and leave the bytes and the quota behind
+    await db.$transaction(async (tx) => {
+      await releaseMessageFiles(
+        tx,
+        Prisma.sql`m."directMessageGroupId" = ${dm}`,
+      );
+      expect(
+        await tx.file.count({
+          where: { id: { in: dmFiles }, deletedAt: null },
+        }),
+      ).toBe(0);
+      await tx.directMessageGroup.delete({ where: { id: dm } });
+    });
+    expect(await used()).toBe(baseline);
   }, 60_000);
 
-  it('frees an account’s encrypted files when the account is deleted', async () => {
+  it('keeps the files of a deleted account’s messages, and frees its unattached ones', async () => {
     const key = await openChat();
-    const f1 = await uploaded(alice.session);
+    const attached = await uploaded(alice.session);
+    const unused = await uploaded(alice.session);
     await sendSealed(alice, sealedMessage(key).sealed, {
-      attachments: [f1],
+      attachments: [attached],
     }).expect(201);
+    await as(bob.session).get(`/api/file/${attached}`).expect(200);
+
     await as(owner).delete(`/api/users/admin/${alice.id}`).expect(200);
-    expect((await row(f1))?.deletedAt).toBeInstanceOf(Date);
+
+    expect((await row(attached))?.deletedAt).toBeNull();
+    expect((await row(unused))?.deletedAt).toBeInstanceOf(Date);
+    await as(bob.session).get(`/api/file/${attached}`).expect(200);
+  }, 60_000);
+
+  it('refuses a poster who left the DM, as for a readable attachment', async () => {
+    const key = await openChat();
+    const fileId = await uploaded(alice.session);
+    await sendSealed(alice, sealedMessage(key).sealed, {
+      attachments: [fileId],
+    }).expect(201);
+    await as(alice.session).get(`/api/file/${fileId}`).expect(200);
+
+    await db.directMessageGroupMember.deleteMany({
+      where: { groupId: dm, userId: alice.id },
+    });
+
+    await as(alice.session).get(`/api/file/${fileId}`).expect(403);
+  }, 60_000);
+
+  async function twoFiles(who: Person = alice) {
+    return [await uploaded(who.session), await uploaded(who.session)];
+  }
+
+  // Message row free to lock at once: nothing holds it
+  const messageFree = (id: string) =>
+    db.$transaction(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "Message" WHERE "id" = ${id} FOR UPDATE NOWAIT`,
+    );
+  const holdUser = (userId: string) =>
+    hold(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`,
+    );
+  const sealedEdit = (
+    who: Person,
+    key: TestHeader,
+    id: string,
+    keep: string[],
+  ) => {
+    const bytes = createSealedMessage({
+      id,
+      dm,
+      user: alice.id,
+      writer: who.device,
+      header: key,
+      revision: 1,
+      body: { spans: [{ type: 'PLAINTEXT', text: 'edited' }] },
+    });
+    return Promise.resolve(
+      as(who.session)
+        .patch(`/api/messages/${id}`, {
+          sealed: b64(bytes),
+          attachments: keep,
+        })
+        .then((res) => res),
+    );
+  };
+
+  it('locks the author before the message when an edit drops a file', async () => {
+    const key = await openChat();
+    const [kept, dropped] = await twoFiles();
+    const message = sealedMessage(key);
+    await sendSealed(alice, message.sealed, {
+      attachments: [kept, dropped],
+    }).expect(201);
+
+    const held = holdUser(alice.id);
+    await held.locked;
+    const edit = sealedEdit(alice, key, message.id, [kept]);
+    try {
+      await waitBlocked(1);
+      await messageFree(message.id);
+    } finally {
+      await held.release();
+    }
+    expect((await edit).status).toBe(200);
+  }, 60_000);
+
+  it('lets two devices of one author drop files from two messages at once', async () => {
+    const second: Person = {
+      ...alice,
+      session: await loginUser(app, 'alice', password),
+      device: createDevice(),
+    };
+    const { sub, sid } = sessionOf(second.session);
+    await as(second.session)
+      .post('/api/e2ee/devices', {
+        signKey: second.device.signKeyB64,
+        sealKey: second.device.sealKeyB64,
+        proof: b64(second.device.proofFor(sub, sid, 1)),
+        consent: b64(
+          second.device.consentFor(alice.id, alice.list.build().identity, 1),
+        ),
+      })
+      .expect(200);
+    alice.list.add(alice.device, second.device);
+    await as(alice.session)
+      .post(`/api/e2ee/lists/${alice.id}/entries`, {
+        generation,
+        from: 2,
+        entries: [b64(alice.list.entries[1])],
+      })
+      .expect(200);
+    const key = await openChat();
+    const secondKey = await sendingKey(second);
+
+    const messages: { id: string; kept: string; dropped: string }[] = [];
+    for (let i = 0; i < 2; i++) {
+      const [kept, dropped] = await twoFiles();
+      const message = sealedMessage(key);
+      await sendSealed(alice, message.sealed, {
+        attachments: [kept, dropped],
+      }).expect(201);
+      messages.push({ id: message.id, kept, dropped });
+    }
+
+    // Both edits hold their shared locks and wait for the author's row
+    const held = holdUser(alice.id);
+    await held.locked;
+    const edits = [
+      sealedEdit(alice, key, messages[0].id, [messages[0].kept]),
+      sealedEdit(second, secondKey, messages[1].id, [messages[1].kept]),
+    ];
+    try {
+      await waitBlocked(2);
+    } finally {
+      await held.release();
+    }
+    const results = await Promise.all(edits);
+    expect(results.map((res) => res.status)).toEqual([200, 200]);
+    for (const { dropped } of messages) {
+      expect((await row(dropped))?.deletedAt).toBeInstanceOf(Date);
+    }
+  }, 60_000);
+
+  it('gives a late edit that lists a dropped file the stored version', async () => {
+    const key = await openChat();
+    const [kept, dropped] = await twoFiles();
+    const message = sealedMessage(key);
+    await sendSealed(alice, message.sealed, {
+      attachments: [kept, dropped],
+    }).expect(201);
+    const winner = await sealedEdit(alice, key, message.id, [kept]);
+    expect(winner.status).toBe(200);
+
+    const late = await sealedEdit(alice, key, message.id, [kept, dropped]);
+
+    refused(late, 409, ErrorCode.E2EE_REVISION_STALE);
+    expect(late.body).toMatchObject({ revision: 1 });
+  }, 60_000);
+
+  it('changes nothing when the stored bytes are sent again with a shorter list', async () => {
+    const key = await openChat();
+    const [kept, dropped] = await twoFiles();
+    const message = sealedMessage(key);
+    await sendSealed(alice, message.sealed, {
+      attachments: [kept, dropped],
+    }).expect(201);
+
+    await as(alice.session)
+      .patch(`/api/messages/${message.id}`, {
+        sealed: message.sealed,
+        attachments: [],
+      })
+      .expect(200);
+
+    expect(
+      await db.messageAttachment.count({ where: { messageId: message.id } }),
+    ).toBe(2);
+    for (const fileId of [kept, dropped]) {
+      expect((await row(fileId))?.deletedAt).toBeNull();
+    }
   }, 60_000);
 
   it('uses an attached file only once, even when two posts race', async () => {

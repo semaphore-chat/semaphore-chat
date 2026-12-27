@@ -476,6 +476,9 @@ export class MessagesService {
           );
         }
         let removedAttachments: string[] = [];
+        // Refused only after the revision check, so a late edit gets the
+        // stored version
+        let unknownFile = false;
         if (listedAttachments !== null) {
           const currentFiles = await tx.messageAttachment.findMany({
             where: { messageId: id },
@@ -483,27 +486,18 @@ export class MessagesService {
             orderBy: { position: 'asc' },
           });
           const allowed = new Set(currentFiles.map((row) => row.fileId));
-          if (listedAttachments.some((fileId) => !allowed.has(fileId))) {
-            throw fileNotAttachableException();
-          }
+          unknownFile = listedAttachments.some(
+            (fileId) => !allowed.has(fileId),
+          );
           removedAttachments = currentFiles
             .map((row) => row.fileId)
             .filter((fileId) => !listedAttachments.includes(fileId));
         }
-        const applyAttachments = async () => {
-          if (listedAttachments === null || removedAttachments.length === 0) {
-            return;
-          }
-          await tx.messageAttachment.deleteMany({
-            where: { messageId: id, fileId: { in: removedAttachments } },
-          });
-          await releaseRemovedAttachments(tx, authorId, removedAttachments);
-        };
         const stored = Uint8Array.from(current.sealed);
         const storedRevision = current.sealedRevision;
-        // A repeated identical edit is a success and changes nothing
+        // A repeated identical edit is a success and changes nothing, its file
+        // list included
         if (e2ee.equal(stored, bytes)) {
-          await applyAttachments();
           const unchanged = await tx.message.findUniqueOrThrow({
             where: { id },
             include: MESSAGE_INCLUDE_WITH_REPLY,
@@ -522,6 +516,7 @@ export class MessagesService {
             storedRevision,
           );
         }
+        if (unknownFile) throw fileNotAttachableException();
         const message = read.message;
         const signatureGood = await isSealedSignatureGood(
           tx,
@@ -536,7 +531,12 @@ export class MessagesService {
           message,
           signatureGood,
         });
-        await applyAttachments();
+        if (removedAttachments.length > 0) {
+          await tx.messageAttachment.deleteMany({
+            where: { messageId: id, fileId: { in: removedAttachments } },
+          });
+          await releaseRemovedAttachments(tx, authorId, removedAttachments);
+        }
         const updated = await tx.message.update({
           where: { id },
           data: {

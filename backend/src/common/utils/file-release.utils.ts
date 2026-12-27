@@ -374,7 +374,8 @@ export async function releaseOwnedFiles(
       ? Prisma.sql`f."fileCommunityId" = ${owner.communityId}`
       : Prisma.sql`f."fileUserId" = ${owner.userId}
           OR (f."resourceType" = ${ResourceType.ENCRYPTED_ATTACHMENT}::"ResourceType"
-            AND f."uploadedById" = ${owner.userId})`;
+            AND f."uploadedById" = ${owner.userId}
+            AND f."fileMessageId" IS NULL)`;
   await softDeleteFiles(tx, owned);
   await tx.file.updateMany({
     where:
