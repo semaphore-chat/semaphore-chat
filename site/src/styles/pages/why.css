@@ -28,6 +28,7 @@ td small,th small{display:block;font-size:15px;color:var(--textSecondary);font-w
 .tline p{max-width:40em}
 .src{font-size:15px;color:var(--textSecondary)}
 .src a{display:inline-flex;align-items:center;min-height:28px}
+.src .nw{white-space:nowrap}
 .hd1{display:grid;gap:12px}
 .plain{padding-left:20px;display:grid;gap:10px;margin:0;max-width:40em}
 .plain li::marker{color:var(--accentText)}

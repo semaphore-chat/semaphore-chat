@@ -16,6 +16,7 @@ import { AuthBanners } from './AuthBanners';
 import { DesktopLoginScreen } from './DesktopLoginScreen';
 import { ForgotPasswordScreen } from './ForgotPasswordScreen';
 import { JoinInviteScreen } from './JoinInviteScreen';
+import { LinkScreen } from './LinkScreen';
 import { LoginScreen } from './LoginScreen';
 import { OidcScreen } from './OidcScreen';
 import { OnboardingScreen } from './OnboardingScreen';
@@ -33,6 +34,7 @@ const SCREENS: Record<AuthScreenId, ComponentType> = {
   onboarding: OnboardingScreen,
   desktopLogin: DesktopLoginScreen,
   oidc: OidcScreen,
+  link: LinkScreen,
 };
 
 export interface LoungeAuthRootProps {

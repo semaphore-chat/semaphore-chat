@@ -291,6 +291,11 @@ pub(super) fn zoom_row(percent: u16) -> Option<usize> {
 }
 
 impl AppearanceSettings {
+    /// The zoom the select shows: "150%".
+    pub fn shown_zoom(&self, cx: &App) -> Option<SharedString> {
+        self.zoom.read(cx).selected_value().cloned()
+    }
+
     pub(super) fn on_zoom(
         &mut self,
         _: &Entity<SelectState<Vec<SharedString>>>,
@@ -380,6 +385,9 @@ impl Render for AppearanceSettings {
                 .flex()
                 .flex_col()
                 .gap(spacing(3.))
+                .children(self.note.clone().map(|note| {
+                    text(Variant::Body2, note).text_color(cx.sem().role.text_secondary)
+                }))
                 .children(failed)
                 .child(body)
                 .child(self.zoom_section(cx)),

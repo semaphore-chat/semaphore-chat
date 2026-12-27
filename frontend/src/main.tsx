@@ -11,6 +11,7 @@ import { queryClient } from "./queryClient";
 import { pathLinkToHash } from "./utils/pathLinkToHash";
 import { loadLoungeRoot } from "./shell/loungeRootChunk";
 import { installFirstPopState } from "./utils/firstPopState";
+import { installSignInLinkCapture } from "./utils/signInLink";
 
 // Configure the generated API client (auth interceptors, base URL)
 configureApiClient();
@@ -41,6 +42,9 @@ const hashUrl = pathLinkToHash(window.location);
 if (hashUrl) {
   history.replaceState(null, "", hashUrl);
 }
+
+// A sign-in code's secret leaves the address bar before anything else runs, and before the router listens.
+installSignInLinkCapture();
 
 // The shell's chunk: fetch it now rather than after sign-in. A failure is retried, and shown, by AppShell.
 loadLoungeRoot().catch(() => undefined);

@@ -109,3 +109,28 @@ shot invite-phone-desktop
 story invite-phone 390 844 light-blue-balanced
 wait idle
 shot invite-phone-phone
+# A community's custom link that can't make an account.
+story invite-sign-in-only 1280 800 dark-blue-balanced
+wait idle
+shot invite-sign-in-only-desktop
+story invite-sign-in-only 390 844 light-blue-balanced
+wait idle
+shot invite-sign-in-only-phone
+story invite-sign-in-only-closed 1280 800 dark-blue-balanced
+wait idle
+shot invite-sign-in-only-closed-desktop
+story invite-sign-in-only-closed 390 844 light-blue-balanced
+wait idle
+shot invite-sign-in-only-closed-phone
+story invite-sign-in-only-provider 1280 800 dark-blue-balanced
+wait idle
+shot invite-sign-in-only-provider-desktop
+story invite-sign-in-only-provider 390 844 light-blue-balanced
+wait idle
+shot invite-sign-in-only-provider-phone
+story invite-sign-in-only-provider-only 1280 800 dark-blue-balanced
+wait idle
+shot invite-sign-in-only-provider-only-desktop
+story invite-sign-in-only-provider-only 390 844 light-blue-balanced
+wait idle
+shot invite-sign-in-only-provider-only-phone

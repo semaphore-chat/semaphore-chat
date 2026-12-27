@@ -737,3 +737,39 @@ fn friends_name_a_signed_out_server_and_keep_its_rows() {
     assert_eq!(merged.groups[1].list.friends.len(), 1);
     assert_eq!(merged.incoming, 1);
 }
+
+#[test]
+fn nobody_on_a_server_that_cant_be_reached_is_online() {
+    let mut sources = [
+        friends(1, &[("ann", true)], &[]),
+        friends(2, &[("bea", true), ("cal", false)], &[]),
+    ];
+    for state in [ServerState::Offline, ServerState::TooOld] {
+        sources[1].server.state = state;
+        let all = merge_friends(FriendsTab::All, "", &sources);
+        assert_eq!(all.online, 1);
+        assert_eq!(all.groups[1].list.friends.len(), 2);
+        assert!(all.groups[1].list.friends.iter().all(|row| !row.online));
+        let online = merge_friends(FriendsTab::Online, "", &sources);
+        assert_eq!(online.groups[0].list.friends.len(), 1);
+        assert!(online.groups[1].list.friends.is_empty());
+    }
+}
+
+#[test]
+fn a_server_too_old_is_named_as_needing_an_update() {
+    assert_eq!(ServerState::TooOld.label(), Some("Needs an update"));
+    let one = [
+        server(1, ServerState::Online),
+        server(2, ServerState::TooOld),
+    ];
+    assert_eq!(servers_notice(&one).as_deref(), Some("s2 needs an update."));
+    let two = [
+        server(1, ServerState::TooOld),
+        server(2, ServerState::TooOld),
+    ];
+    assert_eq!(
+        servers_notice(&two).as_deref(),
+        Some("s1 and s2 need an update.")
+    );
+}

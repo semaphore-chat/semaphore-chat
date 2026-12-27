@@ -8420,6 +8420,280 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Sends a `GET` request to `/api/e2ee/keys`
+
+    Arguments:
+    - `refs`: Comma-separated (or repeated) key refs, base64url without padding. One to 100.
+    */
+    pub async fn e2ee_keys_controller_get_keys<'a>(
+        &'a self,
+        refs: &'a ::std::vec::Vec<::std::string::String>,
+    ) -> Result<ResponseValue<::std::vec::Vec<types::EeKeyDto>>, Error<()>> {
+        let url = format!("{}/api/e2ee/keys", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new("refs", &refs))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "e2ee_keys_controller_get_keys",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/e2ee/keys`
+
+    */
+    pub async fn e2ee_keys_controller_post_keys<'a>(
+        &'a self,
+        body: &'a types::PostEeKeyDto,
+    ) -> Result<ResponseValue<types::EeKeyStoredDto>, Error<()>> {
+        let url = format!("{}/api/e2ee/keys", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "e2ee_keys_controller_post_keys",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/e2ee/keys/missing`
+
+    Arguments:
+    - `before`: The last ref of the previous page, to continue after it. Base64url without padding.
+    - `device`: The device id that has no seal yet.
+    - `limit`: How many refs at most. Defaults to 300.
+    */
+    pub async fn e2ee_keys_controller_get_missing_keys<'a>(
+        &'a self,
+        before: Option<&'a str>,
+        device: &'a str,
+        limit: Option<::std::num::NonZeroU64>,
+    ) -> Result<ResponseValue<::std::vec::Vec<types::EeKeyHeaderDto>>, Error<()>> {
+        let url = format!("{}/api/e2ee/keys/missing", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new("before", &before))
+            .query(&progenitor_client::QueryParam::new("device", &device))
+            .query(&progenitor_client::QueryParam::new("limit", &limit))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "e2ee_keys_controller_get_missing_keys",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/e2ee/keys/seals`
+
+    */
+    pub async fn e2ee_keys_controller_post_seals<'a>(
+        &'a self,
+        body: &'a types::PostEeKeySealsDto,
+    ) -> Result<ResponseValue<::std::vec::Vec<types::EeKeySealResultDto>>, Error<()>> {
+        let url = format!("{}/api/e2ee/keys/seals", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "e2ee_keys_controller_post_seals",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `DELETE` request to `/api/e2ee/keys/seals/{keyRef}`
+
+    Arguments:
+    - `key_ref`
+    - `device`: The device whose seal is deleted. Must be the current session device.
+    */
+    pub async fn e2ee_keys_controller_delete_seal<'a>(
+        &'a self,
+        key_ref: &'a str,
+        device: Option<&'a str>,
+    ) -> Result<ResponseValue<()>, Error<()>> {
+        let url = format!(
+            "{}/api/e2ee/keys/seals/{}",
+            self.baseurl,
+            encode_path(&key_ref.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .delete(url)
+            .query(&progenitor_client::QueryParam::new("device", &device))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "e2ee_keys_controller_delete_seal",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            204u16 => Ok(ResponseValue::empty(response)),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/e2ee/handover/{deviceId}`
+
+    */
+    pub async fn e2ee_keys_controller_get_handover<'a>(
+        &'a self,
+        device_id: &'a str,
+    ) -> Result<ResponseValue<types::EeHandoverDto>, Error<()>> {
+        let url = format!(
+            "{}/api/e2ee/handover/{}",
+            self.baseurl,
+            encode_path(&device_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "e2ee_keys_controller_get_handover",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `PUT` request to `/api/e2ee/handover/{deviceId}`
+
+    */
+    pub async fn e2ee_keys_controller_put_handover<'a>(
+        &'a self,
+        device_id: &'a str,
+        body: &'a types::PutEeHandoverDto,
+    ) -> Result<ResponseValue<types::EeHandoverDto>, Error<()>> {
+        let url = format!(
+            "{}/api/e2ee/handover/{}",
+            self.baseurl,
+            encode_path(&device_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .put(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "e2ee_keys_controller_put_handover",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**What the current user can do in every channel they can see
 
     Sends a `GET` request to `/api/channels/community/{communityId}/permissions/me`

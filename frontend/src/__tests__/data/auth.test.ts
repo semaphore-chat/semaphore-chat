@@ -101,6 +101,7 @@ describe('safeReturnTo', () => {
     ['/reset-password#t', null],
     ['/onboarding', null],
     ['/desktop-login?code=x', null],
+    ['/link', null],
     // Whitespace and control characters: the URL parser strips some, so none at all.
     ['/ settings', null],
     ['/set\ttings', null],

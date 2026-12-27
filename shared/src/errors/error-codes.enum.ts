@@ -119,6 +119,10 @@ export enum ErrorCode {
   CUSTOM_LINK_TAKEN = 'CUSTOM_LINK_TAKEN',
   /** A custom link doesn't let anyone make an account on this server. */
   CUSTOM_LINK_NO_SIGN_UP = 'CUSTOM_LINK_NO_SIGN_UP',
+
+  // Encrypted direct messages
+  /** A sending key names older heads or another record than the DM has now. */
+  E2EE_KEY_STALE = 'E2EE_KEY_STALE',
 }
 
 /**

@@ -75,7 +75,7 @@ If notifications don't arrive, check the server's [`VAPID_SUBJECT`](push-notific
 
 On first launch of a native app, enter your server's address (e.g. `https://semaphore-chat.example.com`).
 
-To sign in with your browser's password manager instead of typing your password, use **Sign in with browser**: see [Sign in with browser](desktop-browser-sign-in.md). The app is signed in to one server at a time.
+To sign in with your browser's password manager instead of typing your password, use **Sign in with browser**: see [Sign in with browser](desktop-browser-sign-in.md). To sign in on a phone with a QR code or eight-letter code shown by a device where you are already signed in, see [Sign in with a code](sign-in-with-a-code.md). The app is signed in to one server at a time.
 
 ## Uninstall
 

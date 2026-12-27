@@ -12,7 +12,9 @@ use crate::dms::stories::failed;
 use crate::kit::{AppFrame, Island, Severity, Variant, text};
 use crate::messages::fixture::NOW_MS;
 use crate::panel::PanelClock;
+use crate::settings::{SettingsServer, SettingsServers};
 use crate::stories::Story;
+use crate::stories::story_servers;
 use crate::theme::{self, DEFAULT_BASE, ThemeInput};
 use crate::voice::{VideoFrames, test_card};
 use gpui_kit::prelude::*;
@@ -23,6 +25,7 @@ use semaphore_core::model::{
     NotificationSettings, NotificationSettingsView, PrivacyView, ReplayVoiceSetting, Rgb,
     SessionRow, SessionsView, SignInMethodsView, ThemeIntensity, ThemeMode, ThemeSettings,
 };
+use semaphore_core::servers::merge::{ServerState, appearance_source};
 use semaphore_design::{Intensity, Mode};
 
 /// A story at a phone-narrow width.
@@ -618,8 +621,87 @@ fn notice_story(notice: SettingsNotice, cx: &mut App) -> AnyView {
     cx.new(|_| NoticeStory(notice)).into()
 }
 
+/// The settings list grouped by server, on `tab`; `None` is a phone's list.
+fn servers_story(
+    states: &[ServerState],
+    long: bool,
+    tab: Option<SettingsTab>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let known = story_servers(states, long);
+    let current = known[0].0.id.clone();
+    let servers = SettingsServers {
+        current,
+        servers: known
+            .into_iter()
+            .map(|(status, mark)| {
+                let signed_in =
+                    !matches!(status.state, ServerState::SignedOut | ServerState::TooOld);
+                SettingsServer {
+                    id: status.id,
+                    mark,
+                    username: signed_in.then(|| "alexk".to_owned()),
+                    state: status.state.label().map(str::to_owned),
+                    signed_in,
+                }
+            })
+            .collect(),
+    };
+    let note = appearance_source(&servers.servers[0].mark.name);
+    let view = shell_story(tab, window, cx);
+    let screen = view
+        .clone()
+        .downcast::<SettingsScreen>()
+        .expect("the settings screen");
+    screen.update(cx, |screen, cx| {
+        screen
+            .appearance()
+            .update(cx, |page, cx| page.set_note(Some(note.into()), cx));
+        screen.set_servers(Some(servers), cx);
+    });
+    view
+}
+
 pub fn stories() -> Vec<Story> {
+    const ON: ServerState = ServerState::Online;
     vec![
+        Story::new("settings-servers-two", |_, window, cx| {
+            servers_story(
+                &[ON, ON],
+                false,
+                Some(SettingsTab::Notifications),
+                window,
+                cx,
+            )
+        }),
+        Story::new("settings-servers-five", |_, window, cx| {
+            servers_story(&[ON; 5], false, Some(SettingsTab::Privacy), window, cx)
+        }),
+        Story::new("settings-servers-states-long", |_, window, cx| {
+            servers_story(
+                &[ON, ServerState::Offline, ServerState::SignedOut],
+                true,
+                Some(SettingsTab::Sessions),
+                window,
+                cx,
+            )
+        }),
+        Story::new("settings-servers-appearance", |_, window, cx| {
+            servers_story(&[ON, ON], false, Some(SettingsTab::Appearance), window, cx)
+        }),
+        Story::new("settings-servers-too-old", |_, window, cx| {
+            servers_story(
+                &[ON, ServerState::TooOld],
+                false,
+                Some(SettingsTab::Notifications),
+                window,
+                cx,
+            )
+        }),
+        Story::new("settings-servers-phone-list", |_, window, cx| {
+            servers_story(&[ON, ServerState::SignedOut], false, None, window, cx)
+        }),
         Story::new("settings-notice-newer-version", |_, _, cx| {
             notice_story(SettingsNotice::NewerVersion, cx)
         }),

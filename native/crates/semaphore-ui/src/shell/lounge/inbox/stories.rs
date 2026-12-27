@@ -10,7 +10,9 @@ use semaphore_core::model::{Conversation, NotificationRow};
 use semaphore_core::model::{
     DmList, ErrorView, LoadState, NotificationKind, NotificationList, Profile, ProfileView,
 };
+use semaphore_core::servers::merge::{ServerInbox, ServerState, merge_inbox};
 use semaphore_design::{Intensity, Mode, person_colour};
+use std::rc::Rc;
 
 const NOW: i64 = 1_793_895_120_000; // 2026-11-05 16:12 UTC
 const MINUTE: i64 = 60_000;
@@ -283,6 +285,122 @@ struct Scene {
     around: Around,
     /// The conversation whose call this device is in.
     in_call: Option<&'static str>,
+    /// Several servers, merged as the app merges them; none for one.
+    servers: Option<Several>,
+}
+
+/// The servers of a story: each holds the scene's rows, but for one signed out (cleared) or
+/// still loading.
+#[derive(Clone, Copy)]
+struct Several {
+    states: &'static [ServerState],
+    long: bool,
+    /// The last server's lists are on their way.
+    loading_last: bool,
+    /// The last server is reached, but its lists didn't load.
+    failed_last: bool,
+}
+
+const ON: ServerState = ServerState::Online;
+const TWO: Several = Several {
+    states: &[ON, ON],
+    long: false,
+    loading_last: false,
+    failed_last: false,
+};
+const FIVE: Several = Several {
+    states: &[ON; 5],
+    ..TWO
+};
+
+fn several(servers: Several) -> Scene {
+    Scene {
+        servers: Some(servers),
+        ..base()
+    }
+}
+
+fn inbox_servers(scene: &Scene, servers: Several) -> InboxServers {
+    let known = crate::stories::story_servers(servers.states, servers.long);
+    let last = known.len() - 1;
+    let sources: Vec<ServerInbox> = known
+        .iter()
+        .enumerate()
+        .map(|(index, (status, _))| {
+            let loading = servers.loading_last && index == last;
+            let none = loading
+                || servers.failed_last && index == last
+                || matches!(status.state, ServerState::SignedOut | ServerState::TooOld);
+            let failed = servers.failed_last && index == last;
+            let load = |of: &LoadState| {
+                if failed {
+                    failing()
+                } else if loading {
+                    LoadState::Loading
+                } else {
+                    of.clone()
+                }
+            };
+            // A little apart in time, so that the servers' rows interleave.
+            let later = index as i64 * 7 * MINUTE;
+            let mut dms = if none { Vec::new() } else { scene.dms.clone() };
+            for dm in &mut dms {
+                if let Some(last) = &mut dm.last_message {
+                    last.sent_at_ms -= later;
+                }
+            }
+            let mut mentions = if none {
+                Vec::new()
+            } else {
+                scene.mentions.clone()
+            };
+            for mention in &mut mentions {
+                mention.created_at_ms -= later;
+            }
+            ServerInbox {
+                server: status.clone(),
+                dms: DmList {
+                    state: load(&scene.dm_state),
+                    rows: dms,
+                },
+                notifications: NotificationList {
+                    state: load(&scene.mention_state),
+                    rows: mentions,
+                    unread_count: scene.mentions_count,
+                    has_more: scene.has_more,
+                },
+                page_failed: false,
+            }
+        })
+        .collect();
+    let direct_messages = sources
+        .iter()
+        .flat_map(|source| &source.dms.rows)
+        .map(|row| row.unread)
+        .sum();
+    let mentions = sources
+        .iter()
+        .filter(|source| !source.notifications.rows.is_empty())
+        .map(|_| scene.mentions_count)
+        .sum();
+    InboxServers {
+        current: known[0].0.id.clone(),
+        merged: merge_inbox(scene.tab, &sources, None),
+        servers: known
+            .into_iter()
+            .map(|(status, mark)| InboxServer {
+                reached: status.state == ServerState::Online,
+                id: status.id,
+                mark,
+                me: Some("u-me".into()),
+            })
+            .collect(),
+        direct_messages,
+        mentions,
+        friend_requests: scene.friend_requests,
+        friends_online: scene.friends_online,
+        in_call: None,
+    }
 }
 
 /// How a group's presence reads in a story.
@@ -397,6 +515,7 @@ fn base() -> Scene {
         friends_open: false,
         has_more: false,
         in_call: None,
+        servers: None,
         around: Around::Mixed,
     }
 }
@@ -568,6 +687,9 @@ fn demo(scene: fn() -> Scene, window: &mut Window, cx: &mut App) -> AnyView {
         inbox.set_tab(scene.tab, cx);
         inbox.set_selected(scene.selected.map(str::to_owned), cx);
         inbox.set_in_call(scene.in_call.map(str::to_owned), cx);
+        if let Some(servers) = scene.servers {
+            inbox.set_servers(Some(Rc::new(inbox_servers(&scene, servers))), cx);
+        }
     });
     let aside = cx.new(DmAside::new);
     let presence = selected
@@ -695,6 +817,45 @@ pub(crate) fn stories() -> Vec<Story> {
             selected: Some("dm-ava"),
             ..base()
         })),
+        story!("shell-inbox-servers-two", || several(TWO)),
+        story!("shell-inbox-servers-two-light", || light(several(TWO))),
+        story!("shell-inbox-servers-five", || several(FIVE)),
+        story!("shell-inbox-servers-offline", || several(Several {
+            states: &[ON, ServerState::Offline],
+            ..TWO
+        })),
+        story!("shell-inbox-servers-signed-out", || several(Several {
+            states: &[ON, ServerState::SignedOut],
+            ..TWO
+        })),
+        story!("shell-inbox-servers-loading", || several(Several {
+            loading_last: true,
+            ..TWO
+        })),
+        story!("shell-inbox-servers-failed", || several(Several {
+            failed_last: true,
+            ..TWO
+        })),
+        story!("shell-inbox-servers-too-old", || several(Several {
+            states: &[ON, ServerState::TooOld],
+            ..TWO
+        })),
+        story!("shell-inbox-servers-long-names", || Scene {
+            dms: long_names(),
+            ..several(Several { long: true, ..TWO })
+        }),
+        story!("shell-inbox-servers-empty", || Scene {
+            servers: Some(Several {
+                states: &[ON, ServerState::Offline],
+                ..TWO
+            }),
+            ..empty()
+        }),
+        story!("shell-inbox-servers-mentions-more", || Scene {
+            tab: InboxTab::Mentions,
+            has_more: true,
+            ..several(TWO)
+        }),
         story!("shell-inbox-long-names", || Scene {
             dms: long_names(),
             ..base()

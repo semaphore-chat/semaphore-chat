@@ -31,6 +31,8 @@ services:
       - /app/frontend/node_modules
       - /app/shared/node_modules
       - ./backend:/spec:ro
+      # The e2ee golden vectors, read by the format-vector story.
+      - ./native/crates/semaphore-e2ee/tests:/app/native/crates/semaphore-e2ee/tests:ro
 
   # Ladle on the temporary merge-base worktree (.ui-review/base), on :61001.
   ladle-base:
@@ -44,6 +46,8 @@ services:
       - /app/frontend/node_modules
       - /app/shared/node_modules
       - ${UI_REVIEW_BASE_DIR:-./.ui-review/base}/backend:/spec:ro
+      # A base from before the folder existed gets an empty one from Docker.
+      - ${UI_REVIEW_BASE_DIR:-./.ui-review/base}/native/crates/semaphore-e2ee/tests:/app/native/crates/semaphore-e2ee/tests:ro
 
   # Chromium (Playwright image): render probe, screenshots (scripts/ux-shots.mjs)
   # and composites. Stays up so playwright-core is installed once per review.

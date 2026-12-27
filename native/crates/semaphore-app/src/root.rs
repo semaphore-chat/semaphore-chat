@@ -76,6 +76,8 @@ mod server_calls;
 mod server_inbox;
 pub mod server_root;
 mod several;
+mod several_friends;
+mod several_inbox;
 pub mod spelling;
 pub mod startup;
 pub mod u9;
@@ -1529,7 +1531,11 @@ impl AppRoot {
                 self.close_change_server(cx);
                 // This session's notices go with it: none waits on the sign-in screen.
                 let toasts = self.toasts();
-                for id in [replay::REPLAY_TOAST, server_account::INVITE_NOTICE] {
+                for id in [
+                    replay::REPLAY_TOAST,
+                    server_account::INVITE_NOTICE,
+                    community::LINK_TOAST,
+                ] {
                     toasts.dismiss(id, cx);
                 }
                 // Why the last session ended, in core's words for it: no notice for a sign-out
@@ -1920,6 +1926,8 @@ impl AppRoot {
                 channel_id,
             } => self.remember_last_channel(community_id, channel_id.as_deref(), cx),
             ShellEvent::Navigated(route) => {
+                // What the page shows of every server was not kept up while it was away.
+                self.mark_stale(several::Stale::ALL, cx);
                 self.inbox_navigated(route, cx);
                 self.account_navigated(route, window, cx);
                 let max_file_bytes = self.max_file_bytes();
@@ -2501,8 +2509,12 @@ fn content(
                 .on_new_message(move |window, cx| {
                     open_root
                         .update(cx, |root, cx| {
-                            root.server_root
-                                .update(cx, |server, cx| server.open_create_dm(window, cx))
+                            if root.has_several() {
+                                root.open_new_message(window, cx);
+                            } else {
+                                root.server_root
+                                    .update(cx, |server, cx| server.open_create_dm(window, cx));
+                            }
                         })
                         .ok();
                 })
@@ -2939,6 +2951,8 @@ mod share_tests {
 mod code_sign_in_tests;
 #[cfg(test)]
 mod crash_notice_tests;
+#[cfg(test)]
+mod custom_link_tests;
 #[cfg(test)]
 mod downloads_tests;
 #[cfg(test)]

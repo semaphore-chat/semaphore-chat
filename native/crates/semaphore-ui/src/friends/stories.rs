@@ -2,19 +2,21 @@
 //! every tab with its rows and its empty state, the search, the More menu and the Block confirm,
 //! and Add friend with each match's state.
 
-use super::{AddOutcome, FriendsPanel, FriendsTab};
+use super::{AddOutcome, FriendsPanel, FriendsServer, FriendsTab};
 use crate::dms::picker::Found;
 use crate::dms::stories::{DAY, HOUR, failed, long_user, person};
+use crate::kit::ServerMark;
 use crate::messages::fixture::NOW_MS;
 use crate::nav::Route;
 use crate::panel::PanelClock;
 use crate::shell::stories_impl::{Options, shell_view};
 use crate::shell::{ContentProps, RouteSidebarProps};
-use crate::stories::{Story, StoryEnv};
+use crate::stories::{Story, StoryEnv, story_servers};
 use gpui_kit::*;
 use semaphore_core::model::{
     BlockedRow, ErrorView, FriendRequestRow, FriendRow, FriendsView, LoadState, UserView,
 };
+use semaphore_core::servers::merge::{ServerFriends, ServerState, ServerStatus};
 use std::rc::Rc;
 
 const INSTANCE: &str = "moss.social";
@@ -248,8 +250,192 @@ fn tom_view() -> FriendsView {
     view
 }
 
+/// How the last server of a story differs from what its state says.
+#[derive(Clone, Copy, PartialEq)]
+enum Last {
+    Same,
+    /// Its friends are still on their way.
+    Loading,
+    /// Its friends didn't load.
+    Failed,
+}
+
+/// The page over several servers: each with the same friends, but one signed out or too old
+/// (cleared), and the last as `last` says. Without `people`, nobody has any.
+#[allow(clippy::too_many_arguments)]
+fn servers_page(
+    states: &[ServerState],
+    long: bool,
+    last_server: Last,
+    people: bool,
+    tab: FriendsTab,
+    env: &StoryEnv,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let known = story_servers(states, long);
+    let last = known.len() - 1;
+    let current = known[0].0.id.clone();
+    let servers = story_friends(known, last, last_server, people);
+    page(
+        ready(),
+        tab,
+        Some(Box::new(move |panel, _, cx| {
+            panel.set_servers(servers, current, LoadState::Ready, cx)
+        })),
+        env,
+        window,
+        cx,
+    )
+}
+
+fn story_friends(
+    known: Vec<(ServerStatus, ServerMark)>,
+    last: usize,
+    last_server: Last,
+    people: bool,
+) -> Vec<FriendsServer> {
+    known
+        .into_iter()
+        .enumerate()
+        .map(|(index, (status, mark))| {
+            let signed_out = matches!(status.state, ServerState::SignedOut | ServerState::TooOld);
+            let view = if last_server == Last::Failed && index == last {
+                FriendsView {
+                    state: failed(),
+                    ..FriendsView::default()
+                }
+            } else if last_server == Last::Loading && index == last || signed_out {
+                FriendsView::default()
+            } else if people {
+                page_view()
+            } else {
+                ready()
+            };
+            FriendsServer {
+                instance: format!("{}.example", index + 1),
+                username: (!signed_out).then(|| "alexk".to_owned()),
+                me: (!signed_out).then(|| "u-me".to_owned()),
+                friends: ServerFriends {
+                    server: status,
+                    view,
+                },
+                mark,
+            }
+        })
+        .collect()
+}
+
+const ON: ServerState = ServerState::Online;
+
+macro_rules! servers_story {
+    ($name:literal, $states:expr, $long:expr, $loading:expr, $people:expr, $tab:expr) => {
+        Story::new($name, |env, window, cx| {
+            servers_page($states, $long, $loading, $people, $tab, env, window, cx)
+        })
+    };
+}
+
 pub fn stories() -> Vec<Story> {
     vec![
+        servers_story!(
+            "friends-page-servers-two",
+            &[ON, ON],
+            false,
+            Last::Same,
+            true,
+            FriendsTab::Online
+        ),
+        servers_story!(
+            "friends-page-servers-five",
+            &[ON; 5],
+            false,
+            Last::Same,
+            true,
+            FriendsTab::All
+        ),
+        servers_story!(
+            "friends-page-servers-offline",
+            &[ON, ServerState::Offline],
+            false,
+            Last::Same,
+            true,
+            FriendsTab::Online
+        ),
+        servers_story!(
+            "friends-page-servers-offline-all",
+            &[ON, ServerState::Offline],
+            false,
+            Last::Same,
+            true,
+            FriendsTab::All
+        ),
+        servers_story!(
+            "friends-page-servers-signed-out",
+            &[ON, ServerState::SignedOut],
+            false,
+            Last::Same,
+            true,
+            FriendsTab::Online
+        ),
+        servers_story!(
+            "friends-page-servers-loading",
+            &[ON, ON],
+            false,
+            Last::Loading,
+            true,
+            FriendsTab::Online
+        ),
+        servers_story!(
+            "friends-page-servers-long-names",
+            &[ON, ON],
+            true,
+            Last::Same,
+            true,
+            FriendsTab::All
+        ),
+        servers_story!(
+            "friends-page-servers-empty",
+            &[ON, ON],
+            false,
+            Last::Same,
+            false,
+            FriendsTab::Online
+        ),
+        servers_story!(
+            "friends-page-servers-failed",
+            &[ON, ON],
+            false,
+            Last::Failed,
+            true,
+            FriendsTab::All
+        ),
+        servers_story!(
+            "friends-page-servers-too-old",
+            &[ON, ServerState::TooOld],
+            false,
+            Last::Same,
+            true,
+            FriendsTab::All
+        ),
+        Story::new("friends-page-servers-add", |env, window, cx| {
+            let known = story_servers(&[ON, ON], false);
+            let current = known[0].0.id.clone();
+            let servers = story_friends(known, 1, Last::Same, true);
+            page(
+                ready(),
+                FriendsTab::Online,
+                Some(Box::new(move |panel, window, cx| {
+                    panel.set_servers(servers, current, LoadState::Ready, cx);
+                    panel.open_add(window, cx);
+                    let form = panel.add_form(window, cx);
+                    form.update(cx, |form, cx| form.preset("tom", tom_matches(), window, cx));
+                })),
+                env,
+                window,
+                cx,
+            )
+        }),
         Story::new("friends-page-loading", |env, window, cx| {
             page(
                 FriendsView::default(),

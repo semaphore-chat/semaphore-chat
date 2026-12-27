@@ -24,11 +24,16 @@ pub use add::{AddOutcome, MatchState, friendly_error, match_state};
 pub use panel::{last_seen, request_date};
 
 use crate::dms::picker::PickerModel;
+use crate::kit::ServerMark;
 use crate::messages::TimeFormat;
 use crate::panel::PanelClock;
+use crate::shell::ServerChooser;
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 use semaphore_core::model::FriendsView;
+use semaphore_core::model::LoadState;
+use semaphore_core::servers::ServerId;
+use semaphore_core::servers::merge::ServerFriends;
 use std::collections::HashSet;
 
 pub use semaphore_core::friends::FriendsTab;
@@ -71,6 +76,38 @@ pub enum FriendsEvent {
     Add(AddFriendEvent),
     /// The view failed and the user asked again: `Core::retry_failed`.
     Retry,
+    /// With several servers, what a row or the add search asks of its server.
+    On {
+        server: ServerId,
+        event: Box<FriendsEvent>,
+    },
+    /// The add search's server was chosen. The page handles it itself.
+    AddServer(ServerId),
+}
+
+impl FriendsEvent {
+    /// This event, for `server`'s own core; as it is with one server.
+    fn on(self, server: Option<ServerId>) -> Self {
+        match server {
+            Some(server) => Self::On {
+                server,
+                event: Box::new(self),
+            },
+            None => self,
+        }
+    }
+}
+
+/// One server's part of the page.
+#[derive(Debug, Clone)]
+pub struct FriendsServer {
+    pub friends: ServerFriends,
+    pub mark: ServerMark,
+    pub username: Option<String>,
+    /// The server's host, as the add search names it.
+    pub instance: String,
+    /// The user signed in there, whom the add search never offers; `None` when signed out.
+    pub me: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +145,15 @@ pub struct FriendsPanel {
     excluded: Vec<String>,
     clock: PanelClock,
     time: TimeFormat,
+    /// Every server's friends, while there are two or more: the page groups them.
+    servers: Vec<FriendsServer>,
+    /// The server on screen, which the add search starts with.
+    current: Option<ServerId>,
+    add_server: Option<ServerId>,
+    /// The group being drawn: its rows' ids and events are its server's.
+    drawing: Option<ServerId>,
+    /// The server the confirm dialog asks about.
+    confirming_on: Option<ServerId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -129,6 +175,9 @@ pub struct AddFriendForm {
     error: Option<String>,
     clock: PanelClock,
     time: TimeFormat,
+    /// With several servers: the choice of them, and the one this form asks.
+    servers: Option<ServerChooser>,
+    server: Option<ServerId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -149,8 +198,82 @@ impl FriendsPanel {
             excluded: Vec::new(),
             clock: PanelClock::default(),
             time: TimeFormat::default(),
+            servers: Vec::new(),
+            current: None,
+            add_server: None,
+            drawing: None,
+            confirming_on: None,
             _subscriptions: Vec::new(),
         }
+    }
+
+    /// Several servers' friends on one page, `current` being the server on screen. `state` and
+    /// `any_friends` come from `merge_friends`.
+    pub fn set_servers(
+        &mut self,
+        mut servers: Vec<FriendsServer>,
+        current: ServerId,
+        state: LoadState,
+        cx: &mut Context<Self>,
+    ) {
+        for server in &mut servers {
+            if let std::borrow::Cow::Owned(view) = server.friends.shown() {
+                server.friends.view = view;
+            }
+        }
+        let mut all = FriendsView {
+            state,
+            ..FriendsView::default()
+        };
+        for server in &servers {
+            let view = &server.friends.view;
+            all.friends.extend(view.friends.iter().cloned());
+            all.incoming.extend(view.incoming.iter().cloned());
+            all.outgoing.extend(view.outgoing.iter().cloned());
+            all.blocked.extend(view.blocked.iter().cloned());
+        }
+        self.servers = servers;
+        self.current = Some(current);
+        // The add search's server signed out: it goes, with what was typed for it.
+        if self
+            .add_server
+            .as_ref()
+            .is_some_and(|chosen| self.signed_in(chosen).is_none())
+        {
+            self.add_server = None;
+            self.add = None;
+        }
+        if let (Some(form), Some(chosen)) = (&self.add, &self.add_server)
+            && let Some(view) = self.signed_in(chosen).map(|s| s.friends.view.clone())
+        {
+            form.update(cx, |form, cx| form.set_view(view, cx));
+        }
+        self.view = all;
+        cx.notify();
+    }
+
+    fn signed_in(&self, id: &ServerId) -> Option<&FriendsServer> {
+        self.servers
+            .iter()
+            .find(|server| server.friends.server.id == *id && server.me.is_some())
+    }
+
+    /// One server's part of the page, while there are several.
+    /// The page draws several servers' friends, so every row's event names its server.
+    pub fn is_combined(&self) -> bool {
+        !self.servers.is_empty()
+    }
+
+    pub fn server(&self, id: &ServerId) -> Option<&FriendsServer> {
+        self.servers
+            .iter()
+            .find(|server| server.friends.server.id == *id)
+    }
+
+    /// The server the add search asks, while there are several.
+    pub fn add_server(&self) -> Option<ServerId> {
+        self.add.as_ref()?;
+        self.add_server.clone()
     }
 
     /// `Core::friends`, read again on `ViewChanged { Friends }`.
@@ -267,13 +390,38 @@ impl FriendsPanel {
         if let Some(add) = &self.add {
             return add.clone();
         }
-        let (view, instance, excluded, clock, time) = (
+        let (mut view, mut instance, mut excluded, clock, time) = (
             self.view.clone(),
             self.instance.clone(),
             self.excluded.clone(),
             self.clock,
             self.time,
         );
+        // With several servers, the one chosen, else the one on screen, else the first that is
+        // signed in.
+        let chosen = [self.add_server.clone(), self.current.clone()]
+            .into_iter()
+            .flatten()
+            .find_map(|id| self.signed_in(&id))
+            .or_else(|| self.servers.iter().find(|server| server.me.is_some()));
+        let mut server = None;
+        let mut choices = Vec::new();
+        if let Some(chosen) = chosen {
+            view = chosen.friends.view.clone();
+            instance = chosen.instance.clone().into();
+            excluded = chosen.me.clone().into_iter().collect();
+            server = Some(chosen.friends.server.id.clone());
+            choices = self
+                .servers
+                .iter()
+                .filter(|server| server.me.is_some())
+                .map(|server| {
+                    let status = &server.friends.server;
+                    (status.id.clone(), status.name.clone())
+                })
+                .collect();
+        }
+        self.add_server = server.clone();
         let form = cx.new(|cx| {
             let mut form = AddFriendForm::new(window, cx);
             form.view = view;
@@ -281,12 +429,28 @@ impl FriendsPanel {
             form.clock = clock;
             form.time = time;
             form.model.set_excluded(excluded);
+            if let Some(server) = server {
+                let chooser = ServerChooser::new(&choices, &server, window, cx);
+                form._subscriptions
+                    .push(chooser.subscribe(cx, |_, id, cx| cx.emit(FriendsEvent::AddServer(id))));
+                form.servers = Some(chooser);
+                form.server = Some(server);
+            }
             form
         });
-        self._subscriptions
-            .push(cx.subscribe(&form, |_, _, event: &FriendsEvent, cx| {
-                cx.emit(event.clone());
-            }));
+        self._subscriptions.push(cx.subscribe_in(
+            &form,
+            window,
+            |panel, _, event: &FriendsEvent, window, cx| match event {
+                // A new form: nothing typed for the other server goes to this one.
+                FriendsEvent::AddServer(id) => {
+                    panel.add_server = Some(id.clone());
+                    panel.add = None;
+                    panel.open_add(window, cx);
+                }
+                event => cx.emit(event.clone()),
+            },
+        ));
         self.add = Some(form.clone());
         form
     }

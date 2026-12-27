@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import { useFileAttachments } from '../../data/chat/useFileAttachments';
 import { createTestQueryClient, createTestWrapper } from '../test-utils';
 // Mock the generated query options to return a controlled maxFileSizeBytes
@@ -34,6 +34,15 @@ beforeEach(() => {
   delete mockPublicSettings.attachmentTypeCaps;
 });
 
+/** The hook has the server's limits, not its fallback. */
+async function settingsLoaded() {
+  await waitFor(() =>
+    expect(queryClient.getQueryData(['instanceControllerGetPublicSettings'])).toBeDefined(),
+  );
+  // The render that follows the answer.
+  await act(async () => {});
+}
+
 function renderFileAttachments() {
   return renderHook(() => useFileAttachments(), {
     wrapper: createTestWrapper({ queryClient }),
@@ -52,10 +61,7 @@ describe('useFileAttachments', () => {
     it('accepts files under the server-configured limit', async () => {
       const { result } = renderFileAttachments();
 
-      // Wait for query to settle
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const file = createMockFile('doc.pdf', 100 * 1024 * 1024); // 100MB - under 500MB limit
       act(() => {
@@ -69,9 +75,7 @@ describe('useFileAttachments', () => {
     it('rejects files over the server-configured limit', async () => {
       const { result } = renderFileAttachments();
 
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const file = createMockFile('huge.zip', 600 * 1024 * 1024); // 600MB - over 500MB limit
       act(() => {
@@ -87,9 +91,7 @@ describe('useFileAttachments', () => {
     it('uses dynamic limit in error message, not hardcoded 10MB', async () => {
       const { result } = renderFileAttachments();
 
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const file = createMockFile('big.mp4', 600 * 1024 * 1024);
       act(() => {
@@ -120,9 +122,7 @@ describe('useFileAttachments', () => {
       ['doc.pdf', 'application/pdf'],
     ])('takes %s at the limit and refuses one byte more', async (name, type) => {
       const { result } = renderFileAttachments();
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       act(() => {
         result.current.handleFileDrop([createMockFile(name, limit, type)]);
@@ -149,9 +149,7 @@ describe('useFileAttachments', () => {
 
     it('rejects a 40 MB image over the image cap', async () => {
       const { result } = renderFileAttachments();
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const file = createMockFile('photo.png', 40 * 1024 * 1024, 'image/png');
       act(() => {
@@ -166,9 +164,7 @@ describe('useFileAttachments', () => {
 
     it('accepts a 40 MB video under the 500 MB video cap', async () => {
       const { result } = renderFileAttachments();
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const file = createMockFile('clip.mp4', 40 * 1024 * 1024, 'video/mp4');
       act(() => {
@@ -182,9 +178,7 @@ describe('useFileAttachments', () => {
     it('uses the instance limit when it is smaller than the type cap', async () => {
       mockPublicSettings.maxFileSizeBytes = 10 * 1024 * 1024;
       const { result } = renderFileAttachments();
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const file = createMockFile('clip.mp4', 40 * 1024 * 1024, 'video/mp4');
       act(() => {
@@ -199,9 +193,7 @@ describe('useFileAttachments', () => {
 
     it('keeps the good files of a mixed pick', async () => {
       const { result } = renderFileAttachments();
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const bigImage = createMockFile('photo.png', 40 * 1024 * 1024, 'image/png');
       const video = createMockFile('clip.mp4', 40 * 1024 * 1024, 'video/mp4');
@@ -218,9 +210,7 @@ describe('useFileAttachments', () => {
 
     it('names every refused file of a pick', async () => {
       const { result } = renderFileAttachments();
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const doc = createMockFile('notes.txt', 1024, 'text/plain');
       act(() => {
@@ -239,9 +229,7 @@ describe('useFileAttachments', () => {
 
     it('says both when a pick has a file that is too big and too many others', async () => {
       const { result } = renderFileAttachments();
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const many = Array.from({ length: 11 }, (_, i) => createMockFile(`${i}.txt`, 10, 'text/plain'));
       act(() => {
@@ -258,9 +246,7 @@ describe('useFileAttachments', () => {
   describe('without attachmentTypeCaps', () => {
     it('checks only the overall limit', async () => {
       const { result } = renderFileAttachments();
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const image = createMockFile('photo.png', 40 * 1024 * 1024, 'image/png');
       act(() => {
@@ -284,9 +270,7 @@ describe('useFileAttachments', () => {
     it('rejects oversized files via file input', async () => {
       const { result } = renderFileAttachments();
 
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const file = createMockFile('too-big.zip', 600 * 1024 * 1024);
       const event = {
@@ -306,9 +290,7 @@ describe('useFileAttachments', () => {
     it('clears the validation error', async () => {
       const { result } = renderFileAttachments();
 
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const file = createMockFile('big.zip', 600 * 1024 * 1024);
       act(() => {
@@ -329,9 +311,7 @@ describe('useFileAttachments', () => {
     it('adds and removes files', async () => {
       const { result } = renderFileAttachments();
 
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       const file1 = createMockFile('a.txt', 100);
       const file2 = createMockFile('b.txt', 200);
@@ -352,9 +332,7 @@ describe('useFileAttachments', () => {
     it('clears all files', async () => {
       const { result } = renderFileAttachments();
 
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await settingsLoaded();
 
       act(() => {
         result.current.handleFileDrop([createMockFile('a.txt', 100)]);
@@ -379,9 +357,7 @@ describe('useFileAttachments', () => {
       URL.revokeObjectURL = revoked;
       try {
         const { result, unmount } = renderFileAttachments();
-        await act(async () => {
-          await new Promise((r) => setTimeout(r, 10));
-        });
+      await settingsLoaded();
         const files = ['a.png', 'b.png', 'c.png'].map((name) => new File([name], name, { type: 'image/png' }));
         act(() => {
           result.current.handleFileDrop(files);

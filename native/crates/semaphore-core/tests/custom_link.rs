@@ -122,6 +122,30 @@ fn the_words_match_the_section_five_copy() {
     );
 }
 
+#[test]
+fn the_card_note_believes_the_link_over_the_mode() {
+    use RegistrationMode::{Closed, InviteOnly, Open};
+    use semaphore_core::custom_links::custom_link_card_note;
+    for mode in [Open, InviteOnly, Closed] {
+        assert_eq!(
+            custom_link_card_note(true, mode, false),
+            custom_link_note(Open, false)
+        );
+    }
+    assert_eq!(
+        custom_link_card_note(false, Open, false),
+        custom_link_note(InviteOnly, false)
+    );
+    assert_eq!(
+        custom_link_card_note(false, Closed, false),
+        custom_link_note(Closed, false)
+    );
+    assert_eq!(
+        custom_link_card_note(false, Closed, true),
+        custom_link_note(Closed, true)
+    );
+}
+
 #[tokio::test]
 async fn a_plain_404_means_no_card_and_a_proxy_page_or_502_is_a_failed_read() {
     // A current server without the link answers 200 with name null; an older server answers 404

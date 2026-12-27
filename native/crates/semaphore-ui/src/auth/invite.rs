@@ -12,8 +12,11 @@ use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::custom_links::{
+    custom_link_mode_without_sign_up, custom_link_no_account_text, custom_link_sign_in_text,
+};
 use semaphore_core::model::{
-    InviteJoin, InvitePreview, InvitePreviewView, InviteSkipReason, LoadState,
+    InviteJoin, InvitePreview, InvitePreviewView, InviteSkipReason, LoadState, RegistrationMode,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +26,9 @@ pub enum InviteEvent {
     Accept { code: String },
     /// "Login here", or "Back to sign in" from an invite that can't be used.
     SignIn,
+    /// The sign-in provider's button, on a link that doesn't take new accounts: sign in with the
+    /// browser.
+    ProviderSignIn,
     /// The preview got no answer and the user asked again: `Core::retry_failed`.
     Retry,
     /// "Close" on the signed-in page.
@@ -40,7 +46,18 @@ pub enum InviteJoinState {
     Failed(String),
 }
 
+/// What the server says about signing in, for a link that doesn't take new accounts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteServer {
+    pub mode: RegistrationMode,
+    /// A username and password can sign in.
+    pub passwords: bool,
+    /// The text on the sign-in provider's button, on a server that has one.
+    pub provider: Option<String>,
+}
+
 pub struct InviteScreen {
+    server: Option<InviteServer>,
     view: InvitePreviewView,
     signed_in: bool,
     join: InviteJoinState,
@@ -87,6 +104,7 @@ impl InviteScreen {
 
     pub fn new(_: &mut Context<Self>) -> Self {
         Self {
+            server: None,
             view: InvitePreviewView::default(),
             signed_in: false,
             join: InviteJoinState::default(),
@@ -247,9 +265,81 @@ impl InviteScreen {
         Some(joined_block(block))
     }
 
+    /// `Core::server_info`; `None` before the server has been asked.
+    pub fn set_server(&mut self, server: Option<InviteServer>, cx: &mut Context<Self>) {
+        self.server = server;
+        cx.notify();
+    }
+
+    /// The code to come back to after signing in: a usable invite's.
+    pub fn code_to_keep(&self) -> Option<String> {
+        self.view.invite.as_ref().map(|invite| invite.code.clone())
+    }
+
+    /// A signed-out reader of a link that can't make an account (a community's custom link on a
+    /// server that isn't open): sign in, with no form.
+    fn sign_in_only(&self, cx: &mut Context<Self>) -> AnyElement {
+        let sem = cx.sem().clone();
+        let passwords = self.server.as_ref().is_none_or(|server| server.passwords);
+        let provider = self
+            .server
+            .as_ref()
+            .and_then(|server| server.provider.clone());
+        let line = |id: &'static str, content: String| {
+            div()
+                .id(id)
+                .test_support()
+                .role(Role::Note)
+                .aria_label(content.clone())
+                .w_full()
+                .child(
+                    text(Variant::Body2, content)
+                        .text_color(sem.role.text_secondary)
+                        .text_center(),
+                )
+        };
+        let no_account = self.server.as_ref().map(|server| {
+            custom_link_no_account_text(
+                custom_link_mode_without_sign_up(server.mode),
+                server.provider.as_deref(),
+            )
+        });
+        Self::heading(&sem, "Join the community")
+            .child(
+                line(
+                    "invite-sign-in-lead",
+                    custom_link_sign_in_text(provider.is_some()),
+                )
+                .mb(spacing(3.)),
+            )
+            .children(provider.map(|label| {
+                let button = Button::new("invite-provider", label)
+                    .full_width()
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(InviteEvent::ProviderSignIn)));
+                div().w_full().mb(spacing(1.)).child(if passwords {
+                    button.soft()
+                } else {
+                    button.primary()
+                })
+            }))
+            .children(passwords.then(|| {
+                div().w_full().child(
+                    Button::new("invite-sign-in", "Sign in")
+                        .primary()
+                        .full_width()
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(InviteEvent::SignIn))),
+                )
+            }))
+            .children(no_account.map(|content| line("invite-no-account", content).mt(spacing(2.))))
+            .into_any_element()
+    }
+
     /// The invite itself, for a signed-out reader who can make an account with it, or for a
     /// signed-in one who can join its communities with their account.
     fn invitation(&self, invite: &InvitePreview, cx: &mut Context<Self>) -> AnyElement {
+        if !self.signed_in && !invite.allows_sign_up {
+            return self.sign_in_only(cx);
+        }
         let sem = cx.sem().clone();
         let code = invite.code.clone();
         let subtitle = if self.signed_in {
@@ -523,6 +613,35 @@ pub(super) fn stories() -> Vec<crate::stories::Story> {
         name.chars().take(100).collect()
     }
 
+    /// A community's custom link on a server that isn't open: it can't make an account.
+    fn sign_in_link(
+        mode: RegistrationMode,
+        passwords: bool,
+        provider: Option<&str>,
+        cx: &mut App,
+    ) -> AnyView {
+        let mut view = invite();
+        if let Some(invite) = view.invite.as_mut() {
+            invite.code = "our-name".into();
+            invite.created_by = None;
+            invite.max_uses = None;
+            invite.valid_until_ms = None;
+            invite.allows_sign_up = false;
+        }
+        let server = InviteServer {
+            mode,
+            passwords,
+            provider: provider.map(str::to_owned),
+        };
+        cx.new(|cx| {
+            let mut screen = InviteScreen::new(cx);
+            screen.set_server(Some(server), cx);
+            screen.set_view(view, cx);
+            screen
+        })
+        .into()
+    }
+
     fn join(joined: Vec<String>, skipped: Vec<(String, InviteSkipReason)>) -> InviteJoin {
         InviteJoin {
             joined: joined
@@ -596,6 +715,20 @@ pub(super) fn stories() -> Vec<crate::stories::Story> {
         }),
         // US1: joining with the account that's already signed in.
         Story::new("invite-signed-in", |_, _, cx| screen(invite(), true, cx)),
+        Story::new("invite-sign-in-only", |_, _, cx| {
+            sign_in_link(RegistrationMode::InviteOnly, true, None, cx)
+        }),
+        Story::new("invite-sign-in-only-closed", |_, _, cx| {
+            sign_in_link(RegistrationMode::Closed, true, None, cx)
+        }),
+        Story::new("invite-sign-in-only-provider", |_, _, cx| {
+            let provider = Some("Sign in with Acme");
+            sign_in_link(RegistrationMode::InviteOnly, true, provider, cx)
+        }),
+        Story::new("invite-sign-in-only-provider-only", |_, _, cx| {
+            let provider = Some("Sign in with Acme");
+            sign_in_link(RegistrationMode::InviteOnly, false, provider, cx)
+        }),
         Story::new("invite-joining", |_, _, cx| {
             with_join(invite(), true, InviteJoinState::Joining, cx)
         }),

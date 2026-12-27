@@ -10,7 +10,7 @@ import {
 import { whenServerSignOutSettled } from './utils/serverSignOut';
 import { DEVICE_ID_HEADER, getDeviceId } from './utils/deviceId';
 
-const PUBLIC_ROUTE_PREFIXES = ['/login', '/register', '/join', '/onboarding', '/oidc'];
+const PUBLIC_ROUTE_PREFIXES = ['/login', '/register', '/join', '/onboarding', '/oidc', '/link'];
 
 /**
  * The calls under /api/auth/ made by someone signed in: a 401 from these means the access token expired, like

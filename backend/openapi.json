@@ -9578,6 +9578,331 @@
         ]
       }
     },
+    "/api/e2ee/keys": {
+      "post": {
+        "operationId": "E2eeKeysController_postKeys",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostEeKeyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EeKeyStoredDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2eeKeys"
+        ]
+      },
+      "get": {
+        "operationId": "E2eeKeysController_getKeys",
+        "parameters": [
+          {
+            "name": "refs",
+            "required": true,
+            "in": "query",
+            "description": "Comma-separated (or repeated) key refs, base64url without padding. One to 100.",
+            "schema": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EeKeyDto"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2eeKeys"
+        ]
+      }
+    },
+    "/api/e2ee/keys/missing": {
+      "get": {
+        "operationId": "E2eeKeysController_getMissingKeys",
+        "parameters": [
+          {
+            "name": "device",
+            "required": true,
+            "in": "query",
+            "description": "The device id that has no seal yet.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "required": false,
+            "in": "query",
+            "description": "The last ref of the previous page, to continue after it. Base64url without padding.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "How many refs at most. Defaults to 300.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 300,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EeKeyHeaderDto"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2eeKeys"
+        ]
+      }
+    },
+    "/api/e2ee/keys/seals": {
+      "post": {
+        "operationId": "E2eeKeysController_postSeals",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostEeKeySealsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EeKeySealResultDto"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2eeKeys"
+        ]
+      }
+    },
+    "/api/e2ee/keys/seals/{keyRef}": {
+      "delete": {
+        "operationId": "E2eeKeysController_deleteSeal",
+        "parameters": [
+          {
+            "name": "keyRef",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device",
+            "required": false,
+            "in": "query",
+            "description": "The device whose seal is deleted. Must be the current session device.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2eeKeys"
+        ]
+      }
+    },
+    "/api/e2ee/handover/{deviceId}": {
+      "put": {
+        "operationId": "E2eeKeysController_putHandover",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutEeHandoverDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EeHandoverDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2eeKeys"
+        ]
+      },
+      "get": {
+        "operationId": "E2eeKeysController_getHandover",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EeHandoverDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2eeKeys"
+        ]
+      }
+    },
     "/api/channels/community/{communityId}/permissions/me": {
       "get": {
         "operationId": "ChannelPermissionsController_getMyCommunityChannelPermissions",
@@ -18524,6 +18849,240 @@
           "entries"
         ]
       },
+      "EeKeySealDto": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The user whose active device this seal is for."
+          },
+          "device": {
+            "type": "string",
+            "description": "The device id this seal is for."
+          },
+          "sealed": {
+            "type": "string",
+            "description": "The sealed sending key, base64url without padding (81 bytes, 108 characters)."
+          }
+        },
+        "required": [
+          "user",
+          "device",
+          "sealed"
+        ]
+      },
+      "PostEeKeyDto": {
+        "type": "object",
+        "properties": {
+          "dm": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The direct message group id."
+          },
+          "device": {
+            "type": "string",
+            "description": "The calling device id."
+          },
+          "header": {
+            "type": "string",
+            "maxLength": 3128,
+            "description": "The sending key header, base64url without padding."
+          },
+          "seals": {
+            "maxItems": 22,
+            "description": "One seal for every active entry of both device lists, base64url without padding.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EeKeySealDto"
+            }
+          }
+        },
+        "required": [
+          "dm",
+          "device",
+          "header",
+          "seals"
+        ]
+      },
+      "EeKeyStoredDto": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "The key ref, base64url without padding."
+          },
+          "header": {
+            "type": "string",
+            "description": "The header, base64url without padding."
+          }
+        },
+        "required": [
+          "ref",
+          "header"
+        ]
+      },
+      "EeKeyHeaderDto": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "The key ref, base64url without padding."
+          },
+          "header": {
+            "type": "string",
+            "description": "The header, base64url without padding."
+          }
+        },
+        "required": [
+          "ref",
+          "header"
+        ]
+      },
+      "EeSealedKeyDto": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "sealed": {
+            "type": "string",
+            "description": "The sealed sending key, base64url without padding."
+          }
+        },
+        "required": [
+          "device",
+          "sealed"
+        ]
+      },
+      "EeKeyDto": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "The key ref, base64url without padding."
+          },
+          "header": {
+            "type": "string",
+            "description": "The header, base64url without padding."
+          },
+          "seals": {
+            "description": "The seals for the caller’s own devices.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EeSealedKeyDto"
+            }
+          }
+        },
+        "required": [
+          "ref",
+          "header",
+          "seals"
+        ]
+      },
+      "EeKeyRefSealDto": {
+        "type": "object",
+        "properties": {
+          "keyRef": {
+            "type": "string",
+            "description": "The key ref, base64url without padding."
+          },
+          "sealed": {
+            "type": "string",
+            "description": "The sealed sending key, base64url without padding (81 bytes, 108 characters)."
+          }
+        },
+        "required": [
+          "keyRef",
+          "sealed"
+        ]
+      },
+      "PostEeKeySealsDto": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "The own device the seals are for."
+          },
+          "seals": {
+            "minItems": 1,
+            "maxItems": 300,
+            "description": "One to 300 seals for the target device.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EeKeyRefSealDto"
+            }
+          }
+        },
+        "required": [
+          "device",
+          "seals"
+        ]
+      },
+      "EeKeySealStatus": {
+        "type": "string",
+        "enum": [
+          "stored",
+          "present",
+          "unknown"
+        ],
+        "description": "Whether the seal was stored now, was already there, or the key is unknown."
+      },
+      "EeKeySealResultDto": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "The key ref, base64url without padding."
+          },
+          "status": {
+            "description": "Whether the seal was stored now, was already there, or the key is unknown.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EeKeySealStatus"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ref",
+          "status"
+        ]
+      },
+      "PutEeHandoverDto": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 80259,
+            "description": "The handover note, base64url without padding."
+          }
+        },
+        "required": [
+          "note"
+        ]
+      },
+      "EeHandoverDto": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "description": "The handover note, base64url without padding."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "deviceId",
+          "note",
+          "createdAt"
+        ]
+      },
       "ChannelCapabilitiesDto": {
         "type": "object",
         "properties": {
@@ -21915,7 +22474,8 @@
           "DEVICE_LINK_EXPIRED",
           "E2EE_OFF",
           "CUSTOM_LINK_TAKEN",
-          "CUSTOM_LINK_NO_SIGN_UP"
+          "CUSTOM_LINK_NO_SIGN_UP",
+          "E2EE_KEY_STALE"
         ]
       },
       "SendAckErrorDto": {

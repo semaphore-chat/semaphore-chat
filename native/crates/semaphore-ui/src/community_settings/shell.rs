@@ -46,8 +46,9 @@ impl CommunitySettingsScreen {
     }
 
     fn content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let kept = self.tab == CommunityTab::Invites && self.had_permissions;
         match &self.permissions.state {
-            LoadState::Loading => {
+            LoadState::Loading if !kept => {
                 return div()
                     .id("community-settings-loading")
                     .test_support()
@@ -62,7 +63,7 @@ impl CommunitySettingsScreen {
                     )
                     .into_any_element();
             }
-            LoadState::Failed { .. } => {
+            LoadState::Failed { .. } if !kept => {
                 return div()
                     .size_full()
                     .flex()
@@ -77,7 +78,7 @@ impl CommunitySettingsScreen {
                     ))
                     .into_any_element();
             }
-            LoadState::Ready => {}
+            _ => {}
         }
         if let Some(reason) = self.locked(self.tab) {
             return settings_page(

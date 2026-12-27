@@ -21,6 +21,8 @@
 //! - **Sessions**: everything here is the session's. Results that land after a sign-out find their
 //!   session's token gone ([`Replay::session`]) and are dropped.
 
+#[cfg(feature = "player")]
+mod film;
 mod jobs;
 mod local;
 pub(super) use local::CLIP_ROW;
@@ -89,6 +91,9 @@ pub(super) struct Replay {
     unsupported: bool,
     /// Local replays: the recording whose failure has been said.
     said_local_failure: Option<u64>,
+    /// One film strip is made at a time: a new worker waits here for the last to end.
+    #[cfg(feature = "player")]
+    film_lane: crate::replay_overview::Lane,
     /// Local replays: the clips on their way.
     sending: Vec<local::Sending>,
     /// Their rows in the transfer stack, and the last one there when it was hidden.
@@ -252,10 +257,10 @@ impl AppRoot {
     pub fn capture_status(&self, cx: &App) -> Option<CaptureSeen> {
         let capture = self.server_root.read(cx).replay.capture.as_ref()?;
         let dialog = capture.dialog.read(cx);
-        let range = dialog.trim().read(cx).range();
+        let range = dialog.trim().read(cx).clip();
         Some(CaptureSeen {
             status: dialog.status(cx),
-            trim: range.map(|range| (range.start, range.end, range.max)),
+            trim: range.map(|clip| (clip.start as u32, clip.end as u32, clip.max as u32)),
         })
     }
 
@@ -413,7 +418,14 @@ impl ServerRoot {
             self.toasts().dismiss(&local::notice_id(sent.id), cx);
         }
         let had_rows = !self.replay.rows.is_empty();
-        self.replay = Replay::default();
+        // A film strip still ending keeps its turn across sessions.
+        #[cfg(feature = "player")]
+        let film_lane = std::mem::take(&mut self.replay.film_lane);
+        self.replay = Replay {
+            #[cfg(feature = "player")]
+            film_lane,
+            ..Replay::default()
+        };
         // The stack also holds other servers' rows, so nothing else may redraw it.
         if had_rows {
             cx.emit(ServerEvent::ClipRows);

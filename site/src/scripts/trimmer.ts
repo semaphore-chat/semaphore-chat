@@ -11,7 +11,7 @@ for(const box of $$('.rep')){const R=box.shadowRoot;if(!R)continue;
 const $=q=>R.querySelector(q),dlg=$('#dlg'),V=$('#v'),pic=$('#pic'),tl=$('#tl'),cv=$('#cv'),find=$('#find'),HS=$('#hs'),HE=$('#he');
 const MIN=1,LOOP=20,HW=22,G=28,EDGE=56,PIC=.12,calm=matchMedia('(prefers-reduced-motion:reduce)'); // G: room at both sides where the ends stand at 0:00 and at the newest moment. EDGE: room the clip keeps from the sides when zoomed in
 const BLEED=16; // the timeline element is this much wider than what is drawn, on each side, so an end at the very edge keeps 44 px
-const max=600,MID=[248,308];let a=MID[0],b=MID[1],h=a,W=300,held=null,playing=false,stopAt=0,raf=0,note='';
+const max=600,DEF=30;let a=max-DEF,b=max,h=a,W=300,held=null,playing=false,stopAt=0,raf=0,note='';
 const clamp=(v,l,u)=>Math.min(u,Math.max(l,v)),r1=v=>Math.round(v*10)/10,now=()=>performance.now();
 const mm=t=>{const d=Math.round(t*10),m=Math.floor(d/600);return m+':'+String(Math.floor(d%600/10)).padStart(2,'0')+'.'+d%10},m0=t=>mm(t).slice(0,-2);
 const span=d=>{d=r1(d);if(d<60)return(d%1?d.toFixed(1):d)+' s';const m=Math.floor(d/60),s=Math.round(d%60);return m+' min'+(s?' '+s+' s':'')};
@@ -150,14 +150,24 @@ const keep=t=>{if(!close)return draw();if(short())return zoomTo(fit(),1);const x
 dlg.addEventListener('keydown',e=>{const t=e.target,sl=t.getAttribute('role')=='slider';if(e.ctrlKey||e.metaKey||e.altKey||t.id=='name')return;const k=e.key.toLowerCase();
  if(k=='i'||k=='o'){e.preventDefault();return here(k=='i'?'a':'b')}if(k==' '&&(sl||t==dlg)){e.preventDefault();return play()}
  if(!sl)return;let d=step(e),to=null;const cur=t==HS?a:t==HE?b:h;if(k=='home')to=0;else if(k=='end')to=max;else if(d)to=cur+d;if(to===null)return;e.preventDefault();stop();tell('');if(t==find)head(to),settle(1);else{setEnd(t==HS?'a':'b',to);keep(t==HS?a:b)}flash(900);draw()});
-for(const e of[HS,HE]){e.addEventListener('focus',()=>{if(!held&&!playing&&e.matches(':focus-visible')){head(e==HS?a:b);if(e==HE)show(b-.04);short()?zoomTo(fit()):settle()}});e.addEventListener('blur',()=>draw())}
-$('#sh').onclick=()=>here('a');$('#eh').onclick=()=>here('b');$('#play').onclick=play;
-$('#quick').addEventListener('click',e=>{if(e.target.name=='q')last(+e.target.value)});
-$('#zoom').onclick=()=>{close?zoomOut():zoomIn();say('The timeline shows '+m0(Math.max(0,goal.from))+' to '+m0(Math.min(max,goal.from+goal.w)))};
+for(const e of[HS,HE]){e.addEventListener('focus',()=>{if(!held&&!playing&&e.matches(':focus-visible'))short()?zoomTo(fit()):draw()});e.addEventListener('blur',()=>draw())}
+const clicked=e=>{if(e.detail)find.focus({preventScroll:true})};
+$('#sh').onclick=e=>{clicked(e);here('a')};$('#eh').onclick=e=>{clicked(e);here('b')};$('#play').onclick=e=>{clicked(e);play()};
+$('#quick').addEventListener('click',e=>{if(e.target.name=='q'){clicked(e);last(+e.target.value)}});
+$('#zoom').onclick=e=>{clicked(e);close?zoomOut():zoomIn();say('The timeline shows '+m0(Math.max(0,goal.from))+' to '+m0(Math.min(max,goal.from+goal.w)))};
 // ---- the dialog around it, and the switches outside it
-$('#go').onclick=()=>{if(dlg.classList.contains('done')){dlg.classList.remove('done');return draw()}stop();$('#sv').textContent='Clip saved';$('#sv2').textContent=($('#name').value.trim()||$('#name').placeholder)+' · '+span(b-a)+' · from '+mm(a)+' to '+mm(b);dlg.classList.add('done');draw()};
+const dest=()=>$('[name=d]:checked').value,picks={ch:$('#pc'),dm:$('#pm')};
+const fail=t=>{$('#err').textContent=t;$('#errw').hidden=!t};
+const picked=()=>{for(const k in picks)picks[k].hidden=dest()!=k;fail('')};
+for(const i of R.querySelectorAll('[name=d]'))i.addEventListener('change',picked);
+for(const k in picks)picks[k].addEventListener('change',()=>fail(''));
+let toastT=0;const toast=t=>{$('#toast').textContent=t;clearTimeout(toastT);if(t)toastT=setTimeout(()=>toast(''),4000)};
+$('#go').onclick=()=>{if(dlg.classList.contains('done')){dlg.classList.remove('done');return open()}stop();const d=dest();toast('');
+ if(picks[d]&&!picks[d].querySelector('select').value)return fail(d=='ch'?'Please select a channel':'Please select a DM conversation');fail('');
+ if(d=='dl'){open();return toast('Replay clip downloaded successfully!')}
+ $('#sv2').textContent=$('#name').value.trim()||$('#name').placeholder;$('#pub').checked=false;dlg.classList.add('done');draw()};
 $('#cancel').onclick=()=>open();
-const open=()=>{stop();cancelAnimationFrame(tween);tell('');a=MID[0];b=MID[1];head(a);W=tl.getBoundingClientRect().width-2*BLEED;close=false;win=goal=whole();draw()};
+const open=()=>{dlg.classList.remove('done');$('[value=lib]').checked=true;picked();$('#name').value='';for(const k in picks)picks[k].querySelector('select').value='';stop();cancelAnimationFrame(tween);tell('');a=max-DEF;b=max;head(a);W=tl.getBoundingClientRect().width-2*BLEED;close=false;win=goal=whole();draw()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
 let wasW=0;new ResizeObserver(()=>{W=tl.getBoundingClientRect().width-2*BLEED;if(W!=wasW&&!held){wasW=W;if(!close)win=goal=whole()}draw()}).observe(tl);
 new IntersectionObserver(l=>{if(!l[l.length-1].isIntersecting)stop()}).observe(box);

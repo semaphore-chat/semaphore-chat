@@ -17,8 +17,8 @@ use crate::dms::names::{dm_name, user_name};
 use crate::kit::tipped_mark;
 use crate::kit::{
     Avatar, AvatarSize, AvatarStack, Badge, Button, ButtonSize, ChatPane, ControlSize, IconButton,
-    IconButtonVariant, ListRow, RowSize, Skeleton, StackPerson, TabItem, Tabs, Variant, spacing,
-    text,
+    IconButtonVariant, ListRow, RowSize, ServerDot, ServerMark, Skeleton, StackPerson, TabItem,
+    Tabs, Variant, spacing, text,
 };
 use crate::messages::TimeFormat;
 use crate::panel::common::design_icon;
@@ -32,6 +32,8 @@ use semaphore_core::model::{
     DmList, DmPresence, DmRow, LoadState, MessageLink, NotificationList, ProfileView, UserView,
     VoiceRoom, VoiceStatus, VoiceView,
 };
+use semaphore_core::servers::ServerId;
+use semaphore_core::servers::merge::MergedInbox;
 use semaphore_design::lounge::ICON_SM;
 use semaphore_design::{LoungeIcon, person_colour};
 use std::rc::Rc;
@@ -231,6 +233,112 @@ pub enum InboxLeftEvent {
     MarkAllRead,
     /// A failed load's Try again.
     Retry,
+    /// With several servers, what a row asks of the server it is from.
+    On {
+        server: ServerId,
+        event: Box<InboxLeftEvent>,
+    },
+}
+
+/// One server, as its rows are drawn (#1575).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxServer {
+    pub id: ServerId,
+    pub mark: ServerMark,
+    /// The user signed in there.
+    pub me: Option<String>,
+    /// Whether it can be reached: if not, nobody on it shows as online.
+    pub reached: bool,
+}
+
+/// The one inbox of several servers, as the owner put it together
+/// (`semaphore_core::servers::merge::merge_inbox`). With one server there is none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InboxServers {
+    /// The server on screen: only its conversation is the current row.
+    pub current: ServerId,
+    pub merged: MergedInbox,
+    pub servers: Vec<InboxServer>,
+    /// Unread messages and mentions on every server, for the tabs' counts.
+    pub direct_messages: u32,
+    pub mentions: u32,
+    pub friend_requests: u32,
+    pub friends_online: u32,
+    /// The DM whose call this device is in, and its server.
+    pub in_call: Option<(ServerId, String)>,
+}
+
+/// The longest server name a row's second line starts with.
+const ROW_SERVER_CHARS: usize = 16;
+
+fn short_name(name: &str) -> String {
+    if name.chars().count() <= ROW_SERVER_CHARS {
+        return name.to_owned();
+    }
+    let cut: String = name.chars().take(ROW_SERVER_CHARS - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// Where a row is drawn from, and what it is called there.
+struct At {
+    /// Its key in the keyboard list.
+    key: String,
+    /// What tells its element ids from another server's: empty with one server.
+    scope: String,
+    server: Option<InboxServer>,
+    selected: bool,
+    in_call: bool,
+    me: Option<String>,
+}
+
+impl At {
+    fn server_id(&self) -> Option<ServerId> {
+        self.server.as_ref().map(|server| server.id.clone())
+    }
+
+    /// `event`, for the row's own server.
+    fn event(server: Option<ServerId>, event: InboxLeftEvent) -> InboxLeftEvent {
+        match server {
+            Some(server) => InboxLeftEvent::On {
+                server,
+                event: Box::new(event),
+            },
+            None => event,
+        }
+    }
+
+    /// The row's avatar, with its server's dot when there are several.
+    fn marked(&self, face: AnyElement) -> AnyElement {
+        match &self.server {
+            Some(server) => div()
+                .relative()
+                .child(face)
+                .child(
+                    div()
+                        .absolute()
+                        .top(-spacing(0.5))
+                        .left(-spacing(0.5))
+                        .child(ServerDot::new(server.mark.clone())),
+                )
+                .into_any_element(),
+            None => face,
+        }
+    }
+
+    /// The row's second line, led by its server's name.
+    fn line(&self, preview: &str) -> String {
+        match &self.server {
+            Some(server) => format!("{} · {preview}", short_name(&server.mark.name)),
+            None => preview.to_owned(),
+        }
+    }
+
+    fn label(&self, label: String) -> String {
+        match &self.server {
+            Some(server) => format!("{label}, on {}", server.mark.name),
+            None => label,
+        }
+    }
 }
 
 /// The inbox's left island: tabs with their counts, and one keyboard list (design "Left island,
@@ -255,6 +363,8 @@ pub struct InboxLeft {
     me: Option<String>,
     clock: TimeFormat,
     scroll: ScrollHandle,
+    /// Every server's rows, while there are two or more.
+    servers: Option<Rc<InboxServers>>,
 }
 
 impl EventEmitter<InboxLeftEvent> for InboxLeft {}
@@ -275,7 +385,27 @@ impl InboxLeft {
             me: None,
             clock: TimeFormat::default(),
             scroll: ScrollHandle::new(),
+            servers: None,
         }
+    }
+
+    /// The one inbox of several servers, drawn in place of this server's own rows.
+    pub fn set_servers(&mut self, servers: Option<Rc<InboxServers>>, cx: &mut Context<Self>) {
+        if self.servers != servers {
+            self.servers = servers;
+            cx.notify();
+        }
+    }
+
+    /// What the list draws from several servers.
+    pub fn servers(&self) -> Option<&InboxServers> {
+        self.servers.as_deref()
+    }
+
+    /// The list's scroll, shared by the servers' copies of this list: opening another server's
+    /// row leaves it where it was.
+    pub fn set_scroll(&mut self, scroll: ScrollHandle) {
+        self.scroll = scroll;
     }
 
     pub fn tab(&self) -> InboxTab {
@@ -371,7 +501,78 @@ impl InboxLeft {
     }
 
     fn counts(&self) -> InboxCounts {
-        inbox_counts(&self.dms.rows, self.mention_count)
+        match &self.servers {
+            Some(servers) => InboxCounts {
+                direct_messages: servers.direct_messages,
+                mentions: servers.mentions,
+                total: unread_total(servers.direct_messages, servers.mentions),
+            },
+            None => inbox_counts(&self.dms.rows, self.mention_count),
+        }
+    }
+
+    /// The tab's rows, each with where it is from.
+    fn placed_rows(&self) -> Vec<(At, InboxRow)> {
+        let (rows, servers): (Vec<(String, Option<ServerId>, InboxRow)>, _) = match &self.servers {
+            Some(servers) => (
+                servers
+                    .merged
+                    .rows
+                    .iter()
+                    .map(|row| (row.key.clone(), Some(row.server.clone()), row.row.clone()))
+                    .collect(),
+                Some(servers),
+            ),
+            None => (
+                inbox_rows(self.tab, &self.dms.rows, &self.notifications.rows)
+                    .into_iter()
+                    .map(|row| (row.key().to_owned(), None, row))
+                    .collect(),
+                None,
+            ),
+        };
+        rows.into_iter()
+            .map(|(key, server, row)| {
+                let dm = match &row {
+                    InboxRow::Dm { dm, .. } => Some(dm.id.as_str()),
+                    InboxRow::Mention { .. } => None,
+                };
+                let server = server.and_then(|id| {
+                    servers?
+                        .servers
+                        .iter()
+                        .find(|server| server.id == id)
+                        .cloned()
+                });
+                // The conversation and the call are one server's: the same id elsewhere is not.
+                let here = match (&server, servers) {
+                    (Some(server), Some(all)) => server.id == all.current,
+                    _ => true,
+                };
+                let in_call = match (&server, servers) {
+                    (Some(server), Some(all)) => all
+                        .in_call
+                        .as_ref()
+                        .is_some_and(|(on, call)| *on == server.id && dm == Some(call)),
+                    _ => dm.is_some() && self.in_call.as_deref() == dm,
+                };
+                let at = At {
+                    scope: server
+                        .as_ref()
+                        .map(|server| format!("{}-", server.id))
+                        .unwrap_or_default(),
+                    selected: here && dm.is_some() && self.selected.as_deref() == dm,
+                    in_call,
+                    me: match &server {
+                        Some(server) => server.me.clone(),
+                        None => self.me.clone(),
+                    },
+                    server,
+                    key,
+                };
+                (at, row)
+            })
+            .collect()
     }
 
     fn avatar(&self, user: &UserView, presence: Option<crate::kit::Presence>) -> Avatar {
@@ -383,9 +584,9 @@ impl InboxLeft {
             .decorative(true)
     }
 
-    fn group_avatar(&self, row: &DmRow) -> AvatarStack {
+    fn group_avatar(&self, row: &DmRow, at: &At) -> AvatarStack {
         AvatarStack::new(
-            ElementId::Name(format!("inbox-stack-{}", row.id).into()),
+            ElementId::Name(format!("inbox-stack-{}{}", at.scope, row.id).into()),
             row.members
                 .iter()
                 .map(|member| {
@@ -398,28 +599,32 @@ impl InboxLeft {
         )
         .max(2)
         .size(AvatarSize::Sm)
+        .of_server(at.server_id())
     }
 
-    fn dm_row(&self, row: &DmRow, rows: &Rows, cx: &mut Context<Self>) -> AnyElement {
+    fn dm_row(&self, row: &DmRow, at: &At, rows: &Rows, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
-        let selected = self.selected.as_deref() == Some(row.id.as_str());
+        let selected = at.selected;
         let name = dm_name(row);
-        let in_call = self.in_call.as_deref() == Some(row.id.as_str());
-        let preview = dm_preview_line(row, self.me.as_deref());
+        let in_call = at.in_call;
+        let preview = at.line(&dm_preview_line(row, at.me.as_deref()));
         let time = row
             .last_message
             .as_ref()
             .map(|last| inbox_time(&self.clock, last.sent_at_ms))
             .unwrap_or_default();
         let leading: AnyElement = if row.is_group || row.members.is_empty() {
-            self.group_avatar(row).into_any_element()
+            self.group_avatar(row, at).into_any_element()
         } else {
             self.avatar(
                 &row.members[0],
-                (!row.is_group).then(|| presence_of(row.online, row.idle)),
+                (!row.is_group && at.server.as_ref().is_none_or(|server| server.reached))
+                    .then(|| presence_of(row.online, row.idle)),
             )
+            .of_server(at.server_id())
             .into_any_element()
         };
+        let leading = at.marked(leading);
         // The time over the badge, as Discord's dense list: side by side, the two leave too
         // little of the island for a group's name.
         let trailing: AnyElement = {
@@ -440,7 +645,7 @@ impl InboxLeft {
                 if in_call {
                     // A selected row is the accent pill: green would not read on it.
                     marks = marks.child(tipped_mark(
-                        SharedString::from(format!("dm-call-mark-{}", row.id)),
+                        SharedString::from(format!("dm-call-mark-{}{}", at.scope, row.id)),
                         design_icon(
                             LoungeIcon::Phone,
                             ICON_SM,
@@ -466,11 +671,12 @@ impl InboxLeft {
             line.into_any_element()
         };
         let id = row.id.clone();
-        let mut label = dm_row_label(row, self.me.as_deref());
+        let mut label = at.label(dm_row_label(row, at.me.as_deref()));
         if in_call {
             label.push_str(", you are in its call");
         }
-        let id_name = SharedString::from(format!("dm-row-{}", row.id));
+        let id_name = SharedString::from(format!("dm-row-{}{}", at.scope, row.id));
+        let server = at.server_id();
         let mut row_element = ListRow::new(id_name, name.names);
         if name.extra > 0 {
             row_element = row_element.primary_keep(format!("+ {}", name.extra));
@@ -487,54 +693,59 @@ impl InboxLeft {
                 let view = cx.weak_entity();
                 move |_, cx| {
                     view.update(cx, |inbox, cx| {
-                        inbox.emit_soon(InboxLeftEvent::OpenDm { dm_id: id.clone() }, cx)
+                        let event = InboxLeftEvent::OpenDm { dm_id: id.clone() };
+                        inbox.emit_soon(At::event(server.clone(), event), cx)
                     })
                     .ok();
                 }
             });
-        focused(row_element, rows, &format!("dm:{}", row.id), cx)
+        focused(row_element, rows, &at.key, cx)
     }
 
     fn mention_row(
         &self,
         mention: &MentionItem,
+        at: &At,
         rows: &Rows,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let sem = cx.sem().clone();
         let time = inbox_time(&self.clock, mention.at_ms);
         let leading: AnyElement = match &mention.author {
-            Some(author) => self.avatar(author, None).into_any_element(),
+            Some(author) => self
+                .avatar(author, None)
+                .of_server(at.server_id())
+                .into_any_element(),
             None => Avatar::new("Someone").decorative(true).into_any_element(),
         };
+        let leading = at.marked(leading);
         // The time over the mark and Dismiss, as a DM row's time is over its badge: side by side,
         // the three leave too little room for the channel's name.
         let trailing: AnyElement = {
             let mut line = div().flex().items_center().gap(spacing(0.5));
             if !mention.read && mention.is_mention {
                 line = line.child(tipped_mark(
-                    SharedString::from(format!("mention-mark-{}", mention.id)),
+                    SharedString::from(format!("mention-mark-{}{}", at.scope, mention.id)),
                     design_icon(LoungeIcon::AtSign, 16., sem.role.accent),
                     "Mentioned you",
                 ));
             }
             let id = mention.id.clone();
             let view = cx.weak_entity();
+            let server = at.server_id();
             line = line.child(
                 IconButton::new(
-                    SharedString::from(format!("mention-dismiss-{}", mention.id)),
+                    SharedString::from(format!("mention-dismiss-{}{}", at.scope, mention.id)),
                     LoungeIcon::X,
                     "Dismiss",
                 )
                 .size(ControlSize::Sm)
                 .on_click(move |_, _, cx| {
                     view.update(cx, |inbox, cx| {
-                        inbox.emit_soon(
-                            InboxLeftEvent::DismissMention {
-                                notification_id: id.clone(),
-                            },
-                            cx,
-                        )
+                        let event = InboxLeftEvent::DismissMention {
+                            notification_id: id.clone(),
+                        };
+                        inbox.emit_soon(At::event(server.clone(), event), cx)
                     })
                     .ok();
                 }),
@@ -554,12 +765,13 @@ impl InboxLeft {
         let id = mention.id.clone();
         let link = mention.link.clone();
         let parent = mention.parent_message_id.clone();
-        let row = ListRow::new(
-            SharedString::from(format!("mention-row-{}", mention.id)),
+        let server = at.server_id();
+        let mut row = ListRow::new(
+            SharedString::from(format!("mention-row-{}{}", at.scope, mention.id)),
             mention.title.clone(),
         )
         .size(RowSize::Lg)
-        .secondary(mention.preview.clone())
+        .secondary(at.line(&mention.preview))
         .leading(leading)
         .trailing(trailing)
         .unread(!mention.read)
@@ -567,22 +779,38 @@ impl InboxLeft {
             let view = cx.weak_entity();
             move |_, cx| {
                 view.update(cx, |inbox, cx| {
-                    inbox.emit_soon(
-                        InboxLeftEvent::OpenMention {
-                            notification_id: id.clone(),
-                            link: link.clone(),
-                            parent_message_id: parent.clone(),
-                        },
-                        cx,
-                    )
+                    let event = InboxLeftEvent::OpenMention {
+                        notification_id: id.clone(),
+                        link: link.clone(),
+                        parent_message_id: parent.clone(),
+                    };
+                    inbox.emit_soon(At::event(server.clone(), event), cx)
                 })
                 .ok();
             }
         });
-        focused(row, rows, &format!("mention:{}", mention.id), cx)
+        if at.server.is_some() {
+            row = row.label(at.label(mention.title.clone()));
+        }
+        focused(row, rows, &at.key, cx)
     }
 
-    fn body(&mut self, rows: &Rows, load: &InboxLoad, cx: &mut Context<Self>) -> AnyElement {
+    /// Whether there are older mentions to ask for.
+    fn has_more(&self) -> bool {
+        self.tab != InboxTab::Messages
+            && match &self.servers {
+                Some(servers) => !servers.merged.load_more.is_empty(),
+                None => self.notifications.has_more,
+            }
+    }
+
+    fn body(
+        &mut self,
+        placed: &[(At, InboxRow)],
+        rows: &Rows,
+        load: &InboxLoad,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (title, body) = self.tab.empty();
         match load {
             InboxLoad::Loading => div()
@@ -620,10 +848,9 @@ impl InboxLeft {
                         )
                 }))
                 .into_any_element(),
-            InboxLoad::Empty if self.tab != InboxTab::Messages && self.notifications.has_more => {
-                rows.keys(column().gap(spacing(1.)).child(self.load_more_row(cx)))
-                    .into_any_element()
-            }
+            InboxLoad::Empty if self.has_more() => rows
+                .keys(column().gap(spacing(1.)).child(self.load_more_row(cx)))
+                .into_any_element(),
             InboxLoad::Empty => column()
                 .id("inbox-empty")
                 .test_support()
@@ -658,16 +885,16 @@ impl InboxLeft {
                     .into_any_element()
             }
             InboxLoad::Ready => {
-                let items: Vec<AnyElement> = self
-                    .visible_rows()
+                let mut items: Vec<AnyElement> = placed
                     .iter()
-                    .map(|row| match row {
-                        InboxRow::Dm { dm, .. } => self.dm_row(dm, rows, cx),
-                        InboxRow::Mention { mention, .. } => self.mention_row(mention, rows, cx),
+                    .map(|(at, row)| match row {
+                        InboxRow::Dm { dm, .. } => self.dm_row(dm, at, rows, cx),
+                        InboxRow::Mention { mention, .. } => {
+                            self.mention_row(mention, at, rows, cx)
+                        }
                     })
                     .collect();
-                let mut items = items;
-                if self.tab != InboxTab::Messages && self.notifications.has_more {
+                if self.has_more() {
                     items.push(self.load_more_row(cx));
                 }
                 rows.keys(column().gap(spacing(1.)).children(items))
@@ -702,8 +929,10 @@ impl InboxLeft {
     /// The Friends row above the tabs, as Discord's: the people, and their pending requests.
     fn friends_row(&self, cx: &mut Context<Self>) -> ListRow {
         let sem = cx.sem().clone();
-        let requests = self.friend_requests;
-        let online = self.friends_online;
+        let (requests, online) = match &self.servers {
+            Some(servers) => (servers.friend_requests, servers.friends_online),
+            None => (self.friend_requests, self.friends_online),
+        };
         let open = self.friends_open;
         let ink = if open {
             sem.role.on_accent
@@ -747,9 +976,39 @@ impl InboxLeft {
         row
     }
 
-    fn visible_rows(&self) -> Vec<InboxRow> {
-        let mentions = &self.notifications.rows;
-        inbox_rows(self.tab, &self.dms.rows, mentions)
+    /// The line naming the servers whose rows can't be read, with a retry for a failed load.
+    fn notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let merged = &self.servers.as_ref()?.merged;
+        let notice = merged.notice.clone()?;
+        let retry = (!merged.failed.is_empty()).then(|| {
+            let view = cx.weak_entity();
+            Button::new("inbox-servers-retry", "Try again")
+                .text()
+                .size(ButtonSize::Sm)
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |inbox, cx| inbox.emit_soon(InboxLeftEvent::Retry, cx))
+                        .ok();
+                })
+        });
+        Some(
+            div()
+                .id("inbox-servers-notice")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(notice.clone())
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(spacing(1.))
+                .px(spacing(1.))
+                .child(
+                    text(Variant::Body2, notice)
+                        .whitespace_normal()
+                        .text_color(cx.sem().role.text_secondary),
+                )
+                .children(retry)
+                .into_any_element(),
+        )
     }
 }
 
@@ -757,7 +1016,7 @@ impl Render for InboxLeft {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sem = cx.sem().clone();
         let counts = self.counts();
-        let rows = self.visible_rows();
+        let placed = self.placed_rows();
         let selected_index = INBOX_TABS
             .iter()
             .position(|tab| *tab == self.tab)
@@ -778,36 +1037,52 @@ impl Render for InboxLeft {
                 if count > 0 { item.count(count) } else { item }
             })
             .collect();
-        let load = tab_load(
-            self.tab,
-            &self.dms.state,
-            &self.notifications.state,
-            !rows.is_empty(),
-        );
-        let list_rows = rows
+        let (dm_load, mention_load) = match &self.servers {
+            Some(servers) => (&servers.merged.dms, &servers.merged.mentions),
+            None => (&self.dms.state, &self.notifications.state),
+        };
+        let load = tab_load(self.tab, dm_load, mention_load, !placed.is_empty());
+        let list_rows = placed
             .iter()
-            .map(|row| match row {
-                InboxRow::Dm { key, dm } => (key.clone(), dm_name(dm).full),
-                InboxRow::Mention { key, mention } => (key.clone(), mention.title.clone()),
+            .map(|(at, row)| match row {
+                InboxRow::Dm { dm, .. } => (at.key.clone(), dm_name(dm).full),
+                InboxRow::Mention { mention, .. } => (at.key.clone(), mention.title.clone()),
             })
             .collect::<Vec<_>>();
         let row_host = Rows::new(
             "inbox-list",
             list_rows,
-            row_host_selection(self.selected.as_deref(), &rows),
+            row_host_selection(&placed),
             Some(self.scroll.clone()),
             window,
             cx,
         );
-        let body = self.body(&row_host, &load, cx);
+        let body = self.body(&placed, &row_host, &load, cx);
         let friends_row = self.friends_row(cx);
-        let has_mention_rows = self.notifications.rows.iter().any(is_mention_notification);
+        let notice = self.notice(cx);
+        let mention_count = counts.mentions;
+        let (has_mention_rows, unread_row) = match &self.servers {
+            Some(_) => {
+                let mentions = || {
+                    placed.iter().filter_map(|(_, row)| match row {
+                        InboxRow::Mention { mention, .. } => Some(mention),
+                        InboxRow::Dm { .. } => None,
+                    })
+                };
+                (
+                    mentions().next().is_some(),
+                    mentions().any(|mention| !mention.read),
+                )
+            }
+            None => (
+                self.notifications.rows.iter().any(is_mention_notification),
+                (self.notifications.rows.iter())
+                    .any(|row| !row.read && is_mention_notification(row)),
+            ),
+        };
         // A DM thread reply that mentions this user is listed but not in the count.
-        let unread_mentions = self.mention_count > 0
-            || (self.notifications.rows.iter())
-                .any(|row| !row.read && is_mention_notification(row));
-        let mark_all = (self.tab == InboxTab::Mentions
-            && (has_mention_rows || self.mention_count > 0))
+        let unread_mentions = mention_count > 0 || unread_row;
+        let mark_all = (self.tab == InboxTab::Mentions && (has_mention_rows || mention_count > 0))
             .then(|| {
                 let view = cx.weak_entity();
                 Button::new("inbox-mark-all", "Mark all read")
@@ -872,6 +1147,7 @@ impl Render for InboxLeft {
                     }),
             )
             .children(mark_all)
+            .children(notice)
             .child(
                 div()
                     .id("inbox-body")
@@ -885,13 +1161,11 @@ impl Render for InboxLeft {
 }
 
 /// The list host's Tab stop: the open conversation's row, else the first row.
-fn row_host_selection(selected: Option<&str>, rows: &[InboxRow]) -> Option<String> {
-    if let Some(selected) = selected
-        && rows.iter().any(|row| row.key() == format!("dm:{selected}"))
-    {
-        return Some(format!("dm:{selected}"));
-    }
-    rows.first().map(|row| row.key().to_owned())
+fn row_host_selection(rows: &[(At, InboxRow)]) -> Option<String> {
+    rows.iter()
+        .find(|(at, _)| at.selected)
+        .or_else(|| rows.first())
+        .map(|(at, _)| at.key.clone())
 }
 
 // ---------------------------------------------------------------------------------------------

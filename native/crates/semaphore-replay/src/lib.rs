@@ -37,6 +37,7 @@ pub use format::{
     encode_person_file,
 };
 pub use limits::{Clock, DiskSpace, Limits, OsDiskSpace, SystemClock};
+pub use mix::SoundReader;
 pub use preview::Preview;
 pub use recorder::{Recorder, RecorderState, Stats, StopReason};
 pub use store::{FileSpan, RecordReader, Snapshot, Sounds, TrackFiles, sweep};

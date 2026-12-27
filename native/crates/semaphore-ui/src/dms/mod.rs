@@ -30,9 +30,11 @@ pub use picker::{SEARCH_LIMIT, UserPicker, UserPickerEvent};
 
 use crate::messages::TimeFormat;
 use crate::panel::PanelClock;
+use crate::shell::ServerChooser;
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 use semaphore_core::model::{DmList, DmRow};
+use semaphore_core::servers::ServerId;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,6 +232,9 @@ pub enum CreateDmEvent {
     },
     /// Cancel, Escape or the backdrop: the owner drops the dialog.
     Cancel,
+    /// With several servers, another was chosen: the owner opens a new dialog for it, so that
+    /// nothing typed for one server is sent to another.
+    Server(ServerId),
 }
 
 pub struct CreateDmDialog {
@@ -237,6 +242,7 @@ pub struct CreateDmDialog {
     name: Entity<InputState>,
     busy: bool,
     failed: Option<String>,
+    servers: Option<ServerChooser>,
     _subscriptions: Vec<Subscription>,
 }
 

@@ -1834,10 +1834,26 @@ async fn download_only_streams_the_last_minutes_as_an_mp4_and_keeps_nothing() {
     .await;
     assert_eq!(status, 400, "warming up: {body}");
     assert!(server.emit_segments_ready(3));
-    for bad in ["", "?durationMinutes=3", "?durationMinutes=x"] {
+    for bad in [
+        "",
+        "?durationMinutes=3",
+        "?durationMinutes=x",
+        "?startSeconds=1",
+        "?startSeconds=1&endSeconds=5&durationMinutes=3",
+    ] {
         let (status, _) = get(&client, &base, &format!("/api/livekit/replay/stream{bad}")).await;
         assert_eq!(status, 400, "{bad}");
     }
+    // A range needs no preset (the trimmer's download).
+    let ranged = client
+        .get(format!(
+            "{base}/api/livekit/replay/stream?startSeconds=1&endSeconds=5"
+        ))
+        .header("Authorization", TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ranged.status(), 200);
     let response = client
         .get(format!(
             "{base}/api/livekit/replay/stream?durationMinutes=2"

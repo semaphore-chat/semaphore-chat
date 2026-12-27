@@ -60,7 +60,8 @@ A signed-in device shows a code, as a QR code or eight letters, and a new
 device uses it to sign in. The public settings say `deviceLinkSignIn: true`
 when the server offers it; it is missing on older servers, which means `false`.
 An admin can switch it off with `PATCH /instance/settings`
-(`deviceLinkSignIn`).
+(`deviceLinkSignIn`). The steps for people using it are in
+[Sign in with a code](../installation/sign-in-with-a-code.md).
 
 The signed-in device, with its access token in the `Authorization` header
 (a cookie alone is refused):
@@ -69,13 +70,14 @@ The signed-in device, with its access token in the `Authorization` header
    `confirm` sign-in at the provider started with `confirmFor: "makeCode"` and
    `proofNonce` as its `codeChallenge`). Answers `id`, `secret`, `userCode`, `serverUrl` (the
    server's public address, or `null`) and `expiresInSeconds`. A new code
-   replaces the session's open one.
+   replaces the session's waiting or scanned one; an approved code is left
+   alone until it is redeemed or expires.
 2. `GET /auth/device-link/:id`, every 2 s while the code is on screen.
    `status` is `waiting`, `scanned`, `approved` or `done`; once scanned,
    `device { name, clientType }` and `digits` are set. A code that is gone, or
    another session's, is a 404.
-3. `POST /auth/device-link/:id/approve` (409 if there is nothing to approve,
-   or it was approved already).
+3. `POST /auth/device-link/:id/approve` (409 if the code has not been claimed
+   yet or was approved already; 404 if it is gone or another session's).
 4. `DELETE /auth/device-link/:id` refuses or closes the code. After an
    approval it takes it back, until the new device has redeemed it; after
    that it answers 409.
@@ -92,8 +94,8 @@ The new device, signed out, with the same headers as any sign-in:
 
 A code works for one claim. It lasts 5 minutes, then 2 minutes from the claim
 to approve it, then 60 seconds to redeem it. Errors carry `errorCode`:
-`DEVICE_LINK_OFF` (403, switched off), `DEVICE_LINK_USED` (409, another device
-claimed it) and `DEVICE_LINK_EXPIRED` (404). After 10 failed `userCode`
+`DEVICE_LINK_OFF` (403, switched off), `DEVICE_LINK_USED` (409, already
+claimed) and `DEVICE_LINK_EXPIRED` (404). After 10 failed `userCode`
 claims in 15 minutes, an address gets 429 for typed codes; claims by `secret`
 are limited per request only. While Redis is unreachable every step fails.
 
@@ -146,9 +148,11 @@ account has.
 provider sign-in made for that app's challenge within the last 5 minutes.
 
 A provider sign-in proves one thing, set when it starts: `start-linked` with
-`purpose: "confirm"` takes `confirmFor`, `approveApp` (the default) or
-`makeCode` (a [sign-in code](#signing-in-with-a-code)). `start` with a
-`codeChallenge` can only approve that app.
+`purpose: "confirm"` takes `confirmFor`: `approveApp` (the default), `makeCode`
+(a [sign-in code](#signing-in-with-a-code)) or `e2eeList`. It also takes
+`codeChallenge`: the app's PKCE challenge for `approveApp`, or a random
+`proofNonce` for `makeCode` and `e2eeList`. One flow can prove only the thing
+it started for. `start` with a `codeChallenge` can only approve that app.
 
 ## Refreshing
 

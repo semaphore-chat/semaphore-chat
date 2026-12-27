@@ -726,3 +726,48 @@ fn a_long_unnamed_groups_extra_count_stays_inside_the_row(cx: &mut TestAppContex
         assert!(keep.right() <= row.right(), "{keep:?} in {row:?}");
     });
 }
+
+#[test]
+fn a_row_of_several_servers_says_and_sends_whose_it_is() {
+    let id = ServerId::try_from("000000000000000b".to_owned()).expect("an id");
+    let server = InboxServer {
+        id: id.clone(),
+        mark: ServerMark {
+            name: "A very long name for a server".into(),
+            index: 1,
+        },
+        me: None,
+        reached: true,
+    };
+    let at = At {
+        key: String::new(),
+        scope: format!("{id}-"),
+        server: Some(server),
+        selected: false,
+        in_call: false,
+        me: None,
+    };
+    assert_eq!(at.line("lunch?"), "A very long nam… · lunch?");
+    assert_eq!(
+        at.label("Ava".into()),
+        "Ava, on A very long name for a server"
+    );
+    let open = InboxLeftEvent::OpenDm { dm_id: "d".into() };
+    assert_eq!(
+        At::event(at.server_id(), open.clone()),
+        InboxLeftEvent::On {
+            server: id,
+            event: Box::new(open.clone())
+        }
+    );
+    // One server: the row is as it was.
+    assert_eq!(At::event(None, open.clone()), open);
+}
+
+#[test]
+fn servers_with_the_same_name_are_told_apart_in_a_list() {
+    assert_eq!(
+        crate::shell::server_labels(["Harbor", "Attic", "Harbor", "Harbor"]),
+        ["Harbor", "Attic", "Harbor (2)", "Harbor (3)"]
+    );
+}

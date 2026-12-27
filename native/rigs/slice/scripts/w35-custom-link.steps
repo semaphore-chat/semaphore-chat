@@ -1,0 +1,107 @@
+# A community's custom invite link, in the real app against the showcase scenario on an
+# invite-only server: alexk sets one in Couch Co-op's settings (capitals turn into lower case) and
+# copies it; mateo, who isn't a member, opens it signed out, signs in from its page, is back on it
+# and joins; alexk then sees the count and turns the link off.
+
+app 1280 800
+window activate
+wait idle
+server public_settings "{\"registrationMode\": \"INVITE_ONLY\"}"
+server sign_in_as "{\"username\": \"mateo\", \"userId\": \"$ID(u-mateo)\"}"
+click auth-connect
+wait core session signed-out within 5
+wait idle
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core connection connected
+wait idle
+navigate /community/$ID(c-couch)/edit
+wait core element community-tab-invites
+click community-tab-invites
+wait core element custom-link-set
+wait idle
+shot 01-no-link
+
+click custom-link-set
+wait core element custom-link-name
+click custom-link-name
+type "Couch-Night"
+wait core label "http://127.0.0.1:3999/#/join/couch-night"
+wait idle
+shot 02-set-dialog
+click custom-link-save
+wait core requests InviteController_setCustomLink >= 1
+wait core no-element custom-link-save
+wait core element custom-link-url
+wait core label "0 joined with this link"
+click custom-link-copy
+expect clipboard "/#/join/couch-night"
+wait idle
+shot 03-link-set
+click user-card-menu
+wait core label "Sign out"
+click account-sign-out
+wait core element confirm-run
+click confirm-run
+wait core session signed-out
+wait core label "Username"
+
+# Signed out, the link offers sign-in and no account form; signing in comes back to it.
+link "semaphore://join/couch-night"
+wait core element invite-sign-in
+wait core no-element invite-accept
+wait core label "Sign in to join with your account on this server."
+wait idle
+shot 04-join-signed-out
+click invite-sign-in
+wait core element auth-login
+click auth-username
+type "mateo"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core route /join/couch-night
+wait core element invite-join
+wait idle
+shot 05-join-signed-in
+click invite-join
+wait core element invite-joined
+wait core label "Couch Co-op"
+wait idle
+shot 06-joined
+click invite-close
+wait core no-element invite-join
+click user-card-menu
+wait core label "Sign out"
+click account-sign-out
+wait core element confirm-run
+click confirm-run
+wait core session signed-out
+wait core label "Username"
+
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core connection connected
+wait idle
+navigate /community/$ID(c-couch)/edit
+wait core element community-tab-invites
+click community-tab-invites
+wait core label "1 joined with this link"
+wait idle
+shot 07-one-joined
+click custom-link-off
+wait core element custom-link-off-confirm
+wait idle
+shot 08-turn-off
+click custom-link-off-confirm
+wait core requests InviteController_removeCustomLink >= 1
+wait core element custom-link-set

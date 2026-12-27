@@ -3,4 +3,4 @@ import type { Links } from '../data/timeline';
 interface Props { links: Links }
 const { links } = Astro.props;
 ---
-<p class="src">Source: {links.map(([name, url], i) => <>{i > 0 && ', '}<a href={url}>{name}</a></>)}</p>
+<p class="src">Source: {links.map(([name, url], i) => <>{i > 0 && ' '}<span class="nw"><a href={url}>{name}</a>{i < links.length - 1 && ','}</span></>)}</p>
