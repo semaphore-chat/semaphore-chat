@@ -72,6 +72,7 @@ import type {
   UserTimedOutPayloadDto,
   UserTypingPayloadDto,
   UserUnbannedPayloadDto,
+  EntranceSoundDto,
   SoundboardSoundPlayedPayloadDto,
   SoundboardSoundStoppedPayloadDto,
   VoiceChannelUserJoinedPayloadDto,
@@ -165,6 +166,9 @@ export type VoiceChannelUserUpdatedPayload = VoiceChannelUserUpdatedPayloadDto;
 export type SoundboardSoundPlayedPayload = SoundboardSoundPlayedPayloadDto;
 
 export type SoundboardSoundStoppedPayload = SoundboardSoundStoppedPayloadDto;
+
+/** The user's own entrance sound choice. */
+export type EntranceSoundPayload = EntranceSoundDto;
 
 // =============================================================================
 // DM Voice Call Payloads
@@ -398,6 +402,7 @@ export type ServerEventPayloads = {
   // Soundboard
   [ServerEvents.SOUNDBOARD_SOUND_PLAYED]: SoundboardSoundPlayedPayload;
   [ServerEvents.SOUNDBOARD_SOUND_STOPPED]: SoundboardSoundStoppedPayload;
+  [ServerEvents.ENTRANCE_SOUND_UPDATED]: EntranceSoundPayload;
 
   // DM Voice Calls
   [ServerEvents.DM_VOICE_CALL_STARTED]: DmVoiceCallStartedPayload;

@@ -37,6 +37,7 @@ import {
   AliasGroupDeletedEvent,
   AliasGroupMembersUpdatedEvent,
   CustomEmojiChangedEvent,
+  EntranceSoundUpdatedEvent,
   SoundboardSoundChangedEvent,
   SoundboardSoundPlayedEvent,
   SoundboardSoundStoppedEvent,
@@ -1394,6 +1395,21 @@ export class RoomSubscriptionHandler implements OnModuleDestroy {
       RoomName.channel(event.channelId),
       ServerEvents.SOUNDBOARD_SOUND_STOPPED,
       event,
+    );
+  }
+
+  // Only the person who changed it: their other devices refresh the choice
+  @OnEvent(RoomEvents.ENTRANCE_SOUND_UPDATED)
+  onEntranceSoundUpdated({
+    userId,
+    communityId,
+    soundId,
+    soundDeleted,
+  }: EntranceSoundUpdatedEvent): void {
+    this.websocketService.sendToRoom(
+      RoomName.user(userId),
+      ServerEvents.ENTRANCE_SOUND_UPDATED,
+      { communityId, soundId, soundDeleted },
     );
   }
 

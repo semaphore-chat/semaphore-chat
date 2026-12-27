@@ -305,6 +305,22 @@ impl TrimTimeline {
         self.request_snapshot(cx);
     }
 
+    /// The same snapshot under another id, its sound changed: the preview opens it where it
+    /// is. A capture sends this id from here on.
+    pub fn reload_preview(&mut self, snapshot_id: String, cx: &mut Context<Self>) {
+        let Some(snapshot) = &mut self.snapshot else {
+            return;
+        };
+        snapshot.snapshot_id = snapshot_id.clone();
+        // One on its way brings its own.
+        if !self.fetching
+            && let Some((preview, _)) = &self.preview
+        {
+            preview.update(cx, |preview, cx| preview.reload(snapshot_id, cx));
+        }
+        cx.notify();
+    }
+
     /// `Core::replay_snapshot()`'s answer to [`TrimEvent::NeedSnapshot`] of `generation`, or why
     /// it failed. An answer to an older request is dropped.
     pub fn set_snapshot(

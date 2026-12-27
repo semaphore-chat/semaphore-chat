@@ -1018,6 +1018,11 @@ fn choice_text(
         )
 }
 
+/// The top margin that puts an icon of `height` beside a choice row on its label's first line.
+pub(crate) fn beside_label(height: f32) -> f32 {
+    ROW_PADDING + first_line_offset(height)
+}
+
 /// The clickable row around a choice: the whole row, text included, activates the control.
 fn choice_row<E: Styled + IntoElement>(row: E, disabled: bool) -> E {
     row.flex()
@@ -1135,6 +1140,10 @@ impl RenderOnce for Switch {
         element = choice_row(element, self.disabled);
         if let Some(handler) = self.on_change {
             element = element.on_change(move |checked, _, window, cx| handler(checked, window, cx));
+        }
+        // Why a switch can't be used is its description, also when spoken.
+        if let Some(why) = self.description.clone().filter(|_| self.disabled) {
+            element = element.aria_description(why);
         }
         let track = div()
             .relative()

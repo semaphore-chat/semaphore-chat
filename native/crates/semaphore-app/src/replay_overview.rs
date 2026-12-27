@@ -5,8 +5,9 @@
 //! stills at even intervals across the pictures and reports them as they are ready: first every
 //! 4th still, then the ones between. It then mixes the replay's sound ([`SoundReader`], which
 //! reads no pictures) and reports 400 root-mean-square levels from 0 to 1 over exactly the
-//! timeline's length, scaled so the loudest slice is 1 (all zeros for silence, empty when there
-//! is no sound).
+//! timeline's length, of the sound that goes in the clip, voices at the volumes given, scaled so
+//! the loudest slice is 1 (all zeros for silence, empty when there is no sound). With no stills
+//! asked for, only the loudness is made.
 //!
 //! Each still is the keyframe at or before its moment (they are at most a few seconds apart),
 //! and says that picture's own time. It is decoded by the player's FFmpeg decoder on one decode
@@ -19,8 +20,9 @@
 
 use image::imageops::FilterType;
 use semaphore_player::{Frame, Kind, Media};
-use semaphore_replay::{ClipOptions, Preview, Snapshot, SoundReader, Track};
+use semaphore_replay::{ClipOptions, ClipSound, Preview, Snapshot, SoundReader, Track};
 use semaphore_ui::replay::FilmStill;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -107,6 +109,7 @@ pub fn build(
     from_us: u64,
     length: Duration,
     stills: usize,
+    (sound, volumes): (ClipSound, HashMap<String, f32>),
     on_update: impl FnMut(ReplayOverviewUpdate) + Send + 'static,
 ) -> ReplayOverviewHandle {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -118,7 +121,8 @@ pub fn build(
         .spawn(move || {
             let _turn = lane.lock().unwrap_or_else(PoisonError::into_inner);
             if !worker.load(Ordering::Relaxed) {
-                run(snapshot, from_us, length, stills, worker, probe, on_update);
+                let heard = (length, sound, volumes);
+                run(snapshot, from_us, heard, stills, worker, probe, on_update);
             }
         });
     if let Err(error) = started {
@@ -130,24 +134,26 @@ pub fn build(
 fn run(
     snapshot: Arc<Snapshot>,
     from_us: u64,
-    length: Duration,
+    (length, sound, volumes): (Duration, ClipSound, HashMap<String, f32>),
     stills: usize,
     cancel: Arc<AtomicBool>,
     mut probe: Probe,
     mut on_update: impl FnMut(ReplayOverviewUpdate),
 ) {
     lower_priority();
-    send_stills(
-        &snapshot,
-        from_us,
-        length,
-        stills,
-        &cancel,
-        &mut probe,
-        &mut on_update,
-    );
+    if stills > 0 {
+        send_stills(
+            &snapshot,
+            from_us,
+            length,
+            stills,
+            &cancel,
+            &mut probe,
+            &mut on_update,
+        );
+    }
     // The snapshot goes with the reader, before the last update.
-    let loudness = read_loudness(snapshot, from_us, length, &cancel);
+    let loudness = read_loudness(snapshot, from_us, length, (sound, &volumes), &cancel);
     finish_loudness(&cancel, &mut on_update, loudness);
 }
 
@@ -362,13 +368,13 @@ fn read_loudness(
     snapshot: Arc<Snapshot>,
     from_us: u64,
     length: Duration,
+    (sound, volumes): (ClipSound, &HashMap<String, f32>),
     cancel: &AtomicBool,
 ) -> Vec<f32> {
     if cancel.load(Ordering::Relaxed) {
         return Vec::new();
     }
-    let options = ClipOptions::default();
-    let mut reader = SoundReader::new(snapshot, from_us, length, options.sound, &options.volumes);
+    let mut reader = SoundReader::new(snapshot, from_us, length, sound, volumes);
     if !reader.has_sound() {
         return Vec::new();
     }

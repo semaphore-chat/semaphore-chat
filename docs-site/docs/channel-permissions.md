@@ -35,6 +35,7 @@ Pick `@everyone` or a role, then set each action to **Deny**, **Inherit** or **A
   channel. If one of their roles allows what another denies, the allow wins.
 - `@everyone` has no **View channel** setting: make the channel private instead.
 - Voice channels also have the voice actions. Losing **Join** or **View channel** removes a person from the call.
+  **Speak** and **Use soundboard** also decide whether someone's entrance sound plays when they join a voice channel.
 
 ## What you can't change
 

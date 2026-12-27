@@ -973,6 +973,18 @@ describe('Socket event contract (e2e)', () => {
       ServerEvents.SOUNDBOARD_SOUND_CREATED,
       (p) => p.soundId === sound.id,
     );
+    const entrance = await http()
+      .put(`/api/soundboard/community/${communityId}/entrance`)
+      .set('Authorization', auth('member'))
+      .send({ soundId: sound.id })
+      .expect(200);
+    expectConforms('EntranceSoundDto', 'entrance answer', entrance.body);
+    expect(
+      await seen(
+        ServerEvents.ENTRANCE_SOUND_UPDATED,
+        (p) => p.communityId === communityId,
+      ),
+    ).toEqual(entrance.body);
     await app.get(SoundboardService).deleteSound(communityId, sound.id);
     await seen(
       ServerEvents.SOUNDBOARD_SOUND_DELETED,

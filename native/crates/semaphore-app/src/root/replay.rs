@@ -477,7 +477,11 @@ impl ServerRoot {
         let dialog = cx.new(|cx| CaptureReplayDialog::new(window, cx));
         let default_name = self.default_clip_name();
         let local = self.local_replays().map(|replays| {
-            dialog.update(cx, |dialog, cx| dialog.set_local(cx));
+            let sound = local::sound_choices(replays.clip_sound());
+            dialog.update(cx, |dialog, cx| {
+                dialog.set_local(cx);
+                dialog.set_sound(Some(sound), cx);
+            });
             self.watch_local(replays, window, cx)
         });
         dialog.update(cx, |dialog, cx| {
@@ -718,6 +722,8 @@ impl ServerRoot {
                 .detach();
             }
             CaptureEvent::Retry => core.retry_failed(),
+            CaptureEvent::RangeChanged => self.look_at_sounds(window, cx),
+            CaptureEvent::SoundChanged(choices) => self.choose_sounds(choices, cx),
             CaptureEvent::Close => {
                 // Closed while a queued clip is made: it still is, and its end comes as a toast.
                 if let Some(line) = jobs::closing_toast(dialog.read(cx).processing()) {

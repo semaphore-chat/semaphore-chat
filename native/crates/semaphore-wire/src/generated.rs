@@ -5022,6 +5022,21 @@ pub mod types {
         #[serde(rename = "sessionId")]
         pub session_id: ::std::string::String,
     }
+    ///`EntranceSoundDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EntranceSoundDto {
+        #[serde(rename = "communityId")]
+        pub community_id: ::std::string::String,
+        ///The row is still here, but the sound it picked was deleted.
+        #[serde(rename = "soundDeleted")]
+        pub sound_deleted: bool,
+        #[serde(
+            rename = "soundId",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub sound_id: ::std::option::Option<::std::string::String>,
+    }
     ///`ErrorResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ErrorResponseDto {
@@ -9220,6 +9235,17 @@ pub mod types {
                 })
         }
     }
+    ///`SetEntranceSoundDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SetEntranceSoundDto {
+        ///The sound to play on joining, or null for none.
+        #[serde(
+            rename = "soundId",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub sound_id: ::std::option::Option<::uuid::Uuid>,
+    }
     ///`SetUserBanStatusDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct SetUserBanStatusDto {
@@ -9673,6 +9699,9 @@ pub mod types {
         pub community_id: ::std::string::String,
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub emoji: ::std::option::Option<::std::string::String>,
+        ///Set when the server plays it on a join, not a press.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub entrance: ::std::option::Option<bool>,
         #[serde(rename = "fileId")]
         pub file_id: ::std::string::String,
         pub name: ::std::string::String,

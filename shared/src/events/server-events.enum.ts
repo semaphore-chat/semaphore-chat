@@ -57,6 +57,8 @@ export enum ServerEvents {
   SOUNDBOARD_SOUND_PLAYED = 'soundboardSoundPlayed',
   /** Stop it, if `userId` is who played that `playId`. */
   SOUNDBOARD_SOUND_STOPPED = 'soundboardSoundStopped',
+  /** The user's own entrance sound choice changed: refresh it (own sessions only). */
+  ENTRANCE_SOUND_UPDATED = 'entranceSoundUpdated',
 
   // DM Voice Calls
   DM_VOICE_CALL_STARTED = 'dmVoiceCallStarted',
