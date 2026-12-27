@@ -792,6 +792,9 @@ impl CaptureReplayDialog {
 
     fn refuse(&mut self, message: &str, cx: &mut Context<Self>) {
         self.failed = Some(message.to_owned());
+        // The line stands at the top of the body.
+        self.reveal_picker = false;
+        self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
 

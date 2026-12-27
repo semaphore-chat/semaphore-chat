@@ -1282,5 +1282,13 @@ fn a_chosen_destinations_picker_comes_into_view(cx: &mut TestAppContext) {
                 "{field}: {picker:?} under {body:?}"
             );
         });
+        // Capture with nothing picked: back at the top, where the line that says so is.
+        rig.with(cx, |dialog, _, cx| dialog.update(cx, |dialog, cx| dialog.capture(cx)));
+        rig.with(cx, |_, window, cx| window.render_frame(cx));
+        rig.with(cx, move |_, window, _| {
+            let body = window.find("capture-body").bounds();
+            let picker = window.find(field).bounds();
+            assert!(picker.bottom() > body.bottom(), "{field}: still scrolled");
+        });
     }
 }
