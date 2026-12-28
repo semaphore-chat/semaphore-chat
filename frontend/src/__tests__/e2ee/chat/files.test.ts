@@ -95,9 +95,10 @@ describe('opening a file', () => {
       new Response(
         new ReadableStream({
           pull: (controller) => {
-            // The whole file, and then more without end
+            // The whole file, and then much more
             controller.enqueue(pulled === 0 ? one.stored : new Uint8Array(1024));
             pulled += 1;
+            if (pulled === 1000) controller.close();
           },
           cancel,
         }),
