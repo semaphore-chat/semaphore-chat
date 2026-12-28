@@ -2583,7 +2583,7 @@ With `note` the tile says that in place of what it would show, for a file the
 screen has to fetch itself: it has to be asked for, it is loading, or it failed.
 `action` names what pressing does ("Tap to load", "Try again", "Save"). A picture
 or video keeps its box and a row keeps its height (the note takes at most two
-lines), so the list never moves. Without `onOpen` nothing can be pressed (a file
+lines), so the list never moves. A box too small for words shows an icon only. Without `onOpen` nothing can be pressed (a file
 that is gone).
 
 |Prop|Values|Default|What it does|
