@@ -655,6 +655,43 @@ export function Uploads({ message }: { message: Message }): JSX.Element | null {
   );
 }
 
+
+/** Another of my devices saved an edit first. `stored` is what it says now; null where that isn't open here. */
+export function EditConflict({
+  stored,
+  saving,
+  onKeep,
+  onSave,
+}: {
+  stored: string | null;
+  saving: boolean;
+  onKeep(): void;
+  onSave(): void;
+}): JSX.Element {
+  return (
+    <Stack gap="xs" align="start">
+      <Text variant="bodyStrong">{words.EDITED_ELSEWHERE}</Text>
+      {stored !== null && (
+        <>
+          <Text variant="meta" tone="secondary">
+            {words.IT_NOW_SAYS}
+          </Text>
+          <Text>{stripBidiOverrides(stored)}</Text>
+        </>
+      )}
+      <Stack direction="row" gap="sm" wrap>
+        <Button variant="soft" size="sm" onClick={onKeep}>
+          {stored === null ? words.CANCEL : words.KEEP_THAT}
+        </Button>
+        {stored !== null && (
+          <Button variant="primary" size="sm" loading={saving} onClick={onSave}>
+            {words.SAVE_MINE}
+          </Button>
+        )}
+      </Stack>
+    </Stack>
+  );
+}
 /**
  * The message's words, edited in place (the old chat's phone behaviour): the kit composer inline, in save mode,
  * on the shared edit state. Enter saves (also on touch, as the old chat's phone edit), Shift+Enter starts a line,
@@ -735,27 +772,7 @@ function InlineEdit({ message, row }: { message: Message; row: { current: HTMLDi
         </Text>
       )}
       {editConflict && (
-        <Stack gap="xs" align="start">
-          <Text variant="bodyStrong">{words.EDITED_ELSEWHERE}</Text>
-          {editConflict.stored !== null && (
-            <>
-              <Text variant="meta" tone="secondary">
-                {words.IT_NOW_SAYS}
-              </Text>
-              <Text>{stripBidiOverrides(editConflict.stored)}</Text>
-            </>
-          )}
-          <Stack direction="row" gap="sm" wrap>
-            <Button variant="soft" size="sm" onClick={handleEditCancel}>
-              {editConflict.stored === null ? words.CANCEL : words.KEEP_THAT}
-            </Button>
-            {editConflict.stored !== null && (
-              <Button variant="primary" size="sm" loading={saving} onClick={save}>
-                {words.SAVE_MINE}
-              </Button>
-            )}
-          </Stack>
-        </Stack>
+        <EditConflict stored={editConflict.stored} saving={saving} onKeep={handleEditCancel} onSave={save} />
       )}
     </Stack>
   );
