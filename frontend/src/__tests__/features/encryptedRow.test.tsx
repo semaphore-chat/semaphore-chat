@@ -6,9 +6,16 @@ import { KitProvider } from '../../kit';
 import { FileCacheProvider } from '../../contexts/AvatarCacheContext';
 import { ChatRow, ChatRowContext, type ChatRowProps, type ChatRowShared } from '../../shell/lounge/screens/chat/ChatRow';
 import { createEditingStore } from '../../data/chat/editingStore';
+import { acceptRestarts, editDm } from '../../data/chat/dmSend';
 import * as words from '../../data/chat/encryptionWords';
 import { e2eeChatView } from '../../stories/fixtures/e2ee';
 import type { Message } from '../../types/message.type';
+
+vi.mock('../../data/chat/dmSend', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  acceptRestarts: vi.fn(),
+  editDm: vi.fn(),
+}));
 
 const noop = () => undefined;
 const note = vi.fn();
@@ -51,7 +58,8 @@ function show(row: Message, props: Partial<ChatRowProps> = {}, shared: Partial<C
       useDevices: noop,
       startOver: noop,
       turnOn: noop,
-      cancelTurn: noop,
+      phase: 'listed',
+      why: null,
       note,
     },
     ...shared,
@@ -104,7 +112,7 @@ describe('a row of an encrypted chat', () => {
     authorId: 'me',
     sendStatus: 'failed',
     clientNonce: 'n',
-    sendBlocked: { why: 'started_over', user: 'them' } as Message['sendBlocked'],
+    sendBlocked: { why: 'started_over', user: 'them', count: 2 } as Message['sendBlocked'],
     spans: [{ type: 'PLAINTEXT', text: 'hi' }] as never,
   });
 
@@ -112,6 +120,7 @@ describe('a row of an encrypted chat', () => {
     const { user } = show(unsent);
     expect(screen.getByText(words.startedOverUnsent('Anna'))).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: words.SEND }));
+    expect(acceptRestarts).toHaveBeenCalledWith('n', 'them', 2);
     expect(retrySend).toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
   });
@@ -130,5 +139,70 @@ describe('a row of an encrypted chat', () => {
     const [theirs, mine] = screen.getAllByRole('button', { pressed: false }).concat(screen.queryAllByRole('button', { pressed: true }));
     expect(theirs).toHaveAttribute('aria-disabled', 'true');
     expect(mine).not.toHaveAttribute('aria-disabled', 'true');
+  });
+});
+
+describe('an unsent row that only waits', () => {
+  it('offers Delete and nothing else', () => {
+    const view = e2eeChatView({ turning: 'on' });
+    show(
+      message({ authorId: 'me', sendStatus: 'failed', clientNonce: 'w', sendBlocked: { why: 'turning_on' }, spans: [] }),
+      {},
+      { encryption: { name: 'Anna', view, removing: null, phase: 'listed', why: null, useDevices: noop, startOver: noop, turnOn: noop, note } },
+    );
+    expect(screen.getByText(words.WAITING_FOR_ON)).toBeInTheDocument();
+    const names = screen.getAllByRole('button').map((b) => b.textContent);
+    expect(names).toContain('Delete');
+    expect(names).not.toContain('Retry');
+    expect(names).not.toContain(words.TRY_AGAIN);
+    expect(names).not.toContain(words.CANCEL);
+    // No error icon beside a message that only waits
+    expect(screen.getByText(words.WAITING_FOR_ON).parentElement!.querySelector('svg')).toBeNull();
+  });
+});
+
+describe('editing a sealed message', () => {
+  const mine = () =>
+    message({
+      authorId: 'me',
+      revision: 1,
+      sealed: 'AA',
+      spans: [{ type: 'PLAINTEXT', text: 'old' }] as never,
+      sealedState: { state: 'open', keyRef: 'k', revision: 1, device: 'd' } as never,
+    });
+  const editing = () => {
+    const store = createEditingStore();
+    store.start('m1');
+    return store;
+  };
+
+  it('saves nothing over another device’s text that it could not show', async () => {
+    const row = mine();
+    vi.mocked(editDm).mockReset().mockResolvedValue({
+      type: 'conflict',
+      error: new Error('stale'),
+      stored: { ...row, revision: 2, spans: [], sealedState: { state: 'waiting' } as never },
+    });
+    const { user } = show(row, {}, { editing: editing() });
+    const field = await screen.findByRole('textbox', { name: 'Edit message' });
+    await user.clear(field);
+    await user.type(field, 'mine{Enter}');
+    expect(await screen.findByText(words.NEW_TEXT_NOT_OPEN)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: words.SAVE_MINE })).not.toBeInTheDocument();
+    // The same field, still focused: the line under it did not mount it anew
+    expect(field).toBeInTheDocument();
+    expect(field).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(editDm).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the field and its focus as the text crosses the limit', async () => {
+    const { user } = show(mine(), {}, { editing: editing() });
+    const field = await screen.findByRole('textbox', { name: 'Edit message' });
+    await user.click(field);
+    await user.paste('a'.repeat(200_000));
+    expect(await screen.findByText(words.TOO_LONG)).toBeInTheDocument();
+    expect(field).toBeInTheDocument();
+    expect(field).toHaveFocus();
   });
 });

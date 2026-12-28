@@ -1,6 +1,8 @@
 /** The box above or instead of the composer, through the hook, on a fake device. */
 import { describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
+import * as deviceWords from '../../../../../data/e2eeDeviceWords';
 import { renderWithProviders } from '../../../../test-utils';
 import { KitProvider } from '../../../../../kit';
 import { E2eeSourceContext } from '../../../../../data/e2eeDevices';
@@ -24,11 +26,16 @@ function Screen() {
   );
 }
 
+function Where() {
+  return <output data-testid="where">{useLocation().pathname}</output>;
+}
+
 const show = (source: FakeE2ee) =>
   renderWithProviders(
     <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
       <E2eeSourceContext.Provider value={source}>
         <Screen />
+        <Where />
       </E2eeSourceContext.Provider>
     </KitProvider>,
     { withTheme: false },
@@ -44,6 +51,12 @@ describe('the box of an encrypted chat', () => {
     expect(screen.getByText('Anna turned encryption off')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: words.WRITE_WITHOUT }));
     expect(source.taps).toContainEqual(['writeReadable', 'c', 'them', asked.record]);
+    expect(await screen.findByText('the composer')).toBeInTheDocument();
+  });
+
+  it('turns it back on', async () => {
+    const source = askedSource('none');
+    const { user } = show(source);
     await user.click(screen.getByRole('button', { name: words.TURN_BACK_ON }));
     expect(source.taps).toContainEqual(['turn', 'c', 'them', true]);
   });
@@ -54,7 +67,45 @@ describe('the box of an encrypted chat', () => {
     await user.click(screen.getByRole('button', { name: words.WRITE_WITHOUT }));
     expect(screen.queryByText('the composer')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: words.WRITE_WITHOUT })).toBeInTheDocument();
-    expect(onFailed).not.toHaveBeenCalled();
+    expect(onFailed).toHaveBeenCalledWith(words.CHANGED_MEANWHILE);
+  });
+
+  it('says that the chat moved on where the other person is not the one shown', async () => {
+    const source = createFakeE2ee(e2eeSnapshot({ chats: { c: e2eeChatView({ mode: 'asked', asked }) } }), {
+      answer: { type: 'other_person' },
+    });
+    onFailed.mockClear();
+    const { user } = show(source);
+    await user.click(screen.getByRole('button', { name: words.TURN_BACK_ON }));
+    expect(onFailed).toHaveBeenCalledWith(words.CHANGED_MEANWHILE);
+  });
+
+  it('shows the turning notice in the question’s place once it was answered with "on"', async () => {
+    const source = createFakeE2ee(
+      e2eeSnapshot({ chats: { c: e2eeChatView({ mode: 'asked', asked, turning: 'on' }) } }),
+    );
+    const { user } = show(source);
+    expect(screen.getByText(words.TURNING_ON)).toBeInTheDocument();
+    expect(screen.queryByText(words.STOPPED_SENDING)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: words.WRITE_WITHOUT })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: words.CANCEL }));
+    expect(source.taps).toContainEqual(['cancelTurn', 'c', 'them']);
+  });
+
+  it.each([
+    [words.SEE_DEVICES, '/settings/sessions'],
+    [deviceWords.START_OVER, '/'],
+  ])('"It wasn\'t me" says to look through the devices first: %s', async (press, path) => {
+    const source = createFakeE2ee(
+      e2eeSnapshot({ phase: 'stopped', why: 'started_over', chats: { c: e2eeChatView({ mode: 'encrypted' }) } }),
+    );
+    const { user } = show(source);
+    await user.click(screen.getByRole('button', { name: words.NOT_ME }));
+    expect(screen.getByText(words.NOT_ME_BODY)).toBeInTheDocument();
+    expect(source.taps.map(([name]) => name)).not.toContain('startOver');
+    await user.click(screen.getByRole('button', { name: press }));
+    expect(screen.getByTestId('where')).toHaveTextContent(path);
+    expect(source.taps.some(([name]) => name === 'startOver')).toBe(press === deviceWords.START_OVER);
   });
 
   it('finishing setup: writes with no record', async () => {

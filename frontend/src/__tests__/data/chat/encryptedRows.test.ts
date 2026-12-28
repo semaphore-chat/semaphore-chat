@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { placeLines, removedMarks, unsentFor } from '../../../data/chat/encryptionModel';
 import { toQuoteView } from '../../../data/chat/messageRowModel';
 import * as words from '../../../data/chat/encryptionWords';
+import * as deviceWords from '../../../data/e2eeDeviceWords';
 import { fitsEncrypted } from '../../../e2ee/chat/outbox';
 import { toDmConversation, toInboxMention } from '../../../data/inbox';
 import type { RecordLine } from '../../../e2ee/device';
@@ -37,7 +38,7 @@ describe('"Sent from a removed device"', () => {
 });
 
 describe('why a message is unsent', () => {
-  const at = { me: 'me', name: 'Anna', view: e2eeChatView(), removing: 'Firefox' };
+  const at = { me: 'me', name: 'Anna', view: e2eeChatView(), removing: 'Firefox', phase: 'listed', why: null } as const;
 
   it.each([
     [{ why: 'started_over', user: 'them' }, words.startedOverUnsent('Anna'), ['send']],
@@ -47,11 +48,41 @@ describe('why a message is unsent', () => {
     [{ why: 'no_record' }, words.NO_RECORD_UNSENT, ['retry', 'turn_on']],
     [{ why: 'no_list', user: 'them' }, words.noListUnsent('Anna'), ['retry']],
     [{ why: 'no_list', user: 'me' }, words.noListUnsent(null), ['retry']],
-    [{ why: 'waiting' }, words.WAITING_UNSENT, ['start_over', 'retry']],
+    [{ why: 'waiting' }, words.COULD_NOT_SEND, ['retry']],
+    [{ why: 'files' }, words.NO_FILES, []],
   ] as const)('%o', (blocked, text, actions) => {
     const said = unsentFor(blocked as never, at);
     expect(said!.actions).toEqual(actions);
     expect(said!.text).toBe(text);
+  });
+
+  it('says to say yes only where the device waits for one', () => {
+    const said = unsentFor({ why: 'waiting' } as never, { ...at, phase: 'waiting' })!;
+    expect(said).toMatchObject({ text: words.WAITING_UNSENT, actions: ['start_over', 'retry'] });
+  });
+
+  it.each([
+    [{ why: 'removed' }, 'stopped', 'removed', deviceWords.REMOVED],
+    [{ why: 'stopped' }, 'stopped', 'removed', deviceWords.REMOVED],
+    [{ why: 'stopped' }, 'stopped', 'forked', deviceWords.DISAGREE],
+    [{ why: 'stopped' }, 'stopped', 'started_over', words.STARTED_OVER_ELSEWHERE],
+    [{ why: 'stopped' }, 'listed', null, words.COULD_NOT_SEND],
+  ] as const)('names why the device stopped: %o %s %s', (blocked, phase, why, text) => {
+    expect(unsentFor(blocked as never, { ...at, phase, why })!.text).toBe(text);
+  });
+
+  it('keeps the count of restarts the row was drawn with for "Send"', () => {
+    const said = unsentFor({ why: 'started_over', user: 'them', count: 2 } as never, at)!;
+    expect(said).toMatchObject({ user: 'them', count: 2 });
+  });
+
+  it('is only waiting while encryption is being turned on, with nothing but Delete', () => {
+    const view = e2eeChatView({ turning: 'on' });
+    expect(unsentFor({ why: 'turning_on' }, { ...at, view })).toEqual({ text: words.WAITING_FOR_ON, actions: [], quiet: true });
+  });
+
+  it('names no device that has no name', () => {
+    expect(unsentFor({ why: 'removing' }, { ...at, removing: null })!.text).toBe('Not sent. A device is still being removed.');
   });
 
   it('offers the server’s devices only where there are some to take', () => {
@@ -106,7 +137,12 @@ describe('the inbox', () => {
   });
 
   it('gives a sealed message’s notification the app’s words', () => {
-    const notification = { id: 'n', type: 'USER_MENTION', message: { id: 'm', spans: stand } } as never;
+    const notification = { id: 'n', type: 'USER_MENTION', directMessageGroupId: 'g', message: { id: 'm', spans: stand } } as never;
     expect(toInboxMention(notification).preview).toBe('Encrypted message');
+  });
+
+  it('leaves those words alone in a channel, where somebody wrote them', () => {
+    const notification = { id: 'n', type: 'USER_MENTION', channelId: 'c', message: { id: 'm', spans: stand } } as never;
+    expect(toInboxMention(notification).preview).toBe(words.SEALED_NOTIFICATION_TEXT);
   });
 });
