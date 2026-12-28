@@ -77,6 +77,20 @@ const show = (source: FakeE2ee, extra?: React.ReactNode) =>
 
 const question = () => screen.findByRole('dialog', { name: 'New sign-in. Is this you?' });
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, PRESS_GUARD_MS + 50)));
+/** Holds the time in which presses are ignored until the test ends it: a slow machine can't outlast it. */
+const holdPressGuard = () => {
+  const real = globalThis.setTimeout;
+  const held: (() => void)[] = [];
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== PRESS_GUARD_MS) return real(run, ms, ...(rest as []));
+    held.push(run);
+    return real(() => {}, 0);
+  }) as typeof setTimeout);
+  return () => {
+    expect(held).not.toHaveLength(0);
+    act(() => held.splice(0).forEach((run) => run()));
+  };
+};
 const two = () => e2eeSnapshot({ waiting: [e2eeWaiting('d1', 's-phone'), e2eeWaiting('d2', 's-work')] });
 const one = (ask: 'ask' | 'doubt' | 'full' = 'ask') => e2eeSnapshot({ waiting: [e2eeWaiting('d1', 's-phone', { ask })] });
 
@@ -89,6 +103,7 @@ describe('the question', () => {
   });
 
   it('names the device, takes no press at first, and says it is ready only once it is on the list', async () => {
+    const endPressGuard = holdPressGuard();
     const source = createFakeE2ee(one());
     const { user } = show(source);
     const dialog = await question();
@@ -97,7 +112,7 @@ describe('the question', () => {
     expect(within(dialog).getByRole('switch', { name: /Show older messages too/ })).toBeChecked();
     await user.click(within(dialog).getByRole('button', { name: "Yes, that's me" }));
     expect(source.taps).toEqual([]);
-    await settle();
+    endPressGuard();
     await user.click(within(dialog).getByRole('button', { name: "Yes, that's me" }));
     expect(source.taps).toEqual([['yes', 'd1', 'consent-d1', true]]);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -247,23 +262,25 @@ const added = () => [e2eeDevice(THIS_DEVICE, 's-this', true), e2eeDevice('d1', '
 
 describe('a question that changes while it is open', () => {
   it('takes no press at first for a yes that has just appeared', async () => {
+    const endPressGuard = holdPressGuard();
     const source = createFakeE2ee(one('doubt'));
     const { user } = show(source);
     const dialog = await question();
-    await settle();
+    endPressGuard();
     act(() => source.set({ waiting: one('ask').waiting }));
     await user.click(yesButton(dialog));
     expect(source.taps).toEqual([]);
-    await settle();
+    endPressGuard();
     await user.click(yesButton(dialog));
     expect(source.taps).toEqual([['yes', 'd1', 'consent-d1', true]]);
   });
 
   it('starts over when what is asked about changes', async () => {
+    const endPressGuard = holdPressGuard();
     const source = createFakeE2ee(one());
     const { user } = show(source);
     const dialog = await question();
-    await settle();
+    endPressGuard();
     act(() => source.set({ waiting: [e2eeWaiting('d1', 's-phone', { consent: 'newer' })] }));
     await user.click(yesButton(dialog));
     expect(source.taps).toEqual([]);
@@ -284,11 +301,12 @@ describe('a question that changes while it is open', () => {
 
 describe('presses and focus', () => {
   it('a press that began too early answers nothing, however late it ends', async () => {
+    const endPressGuard = holdPressGuard();
     const source = createFakeE2ee(one());
     const { user } = show(source);
     const dialog = await question();
     await user.pointer({ keys: '[MouseLeft>]', target: yesButton(dialog) });
-    await settle();
+    endPressGuard();
     await user.pointer({ keys: '[/MouseLeft]', target: yesButton(dialog) });
     expect(source.taps).toEqual([]);
     await user.click(yesButton(dialog));
@@ -296,12 +314,13 @@ describe('presses and focus', () => {
   });
 
   it('a Space begun too early answers nothing', async () => {
+    const endPressGuard = holdPressGuard();
     const source = createFakeE2ee(one());
     const { user } = show(source);
     const dialog = await question();
     act(() => yesButton(dialog).focus());
     await user.keyboard('[Space>]');
-    await settle();
+    endPressGuard();
     await user.keyboard('[/Space]');
     expect(source.taps).toEqual([]);
   });
@@ -319,6 +338,7 @@ describe('presses and focus', () => {
   });
 
   it('the switch takes no press at first either', async () => {
+    holdPressGuard();
     const source = createFakeE2ee(one());
     const { user } = show(source);
     const dialog = await question();

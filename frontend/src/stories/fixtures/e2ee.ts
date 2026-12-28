@@ -35,6 +35,7 @@ export function e2eeSnapshot(more: Partial<E2eeSnapshot> = {}): E2eeSnapshot {
     lastingStorage: true,
     leader: null,
     chats: {},
+    finishingUnknown: false,
     saves: 1,
     unanswered: false,
     ...more,

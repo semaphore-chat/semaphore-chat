@@ -62,6 +62,16 @@ export function finishing(state: State, chatId: Id): boolean {
   return entry !== null && finishingData(found, entry);
 }
 
+/** The messages being sent. */
+export function drafts(state: State): Id[] {
+  return Object.keys(readState(state).outbox);
+}
+
+/** What `finishing` says of a chat nothing is known of yet. */
+export function finishingUnknown(state: State): boolean {
+  return finishingData(readState(state), { was_on: false, let_go: false } as Chat);
+}
+
 export function person(state: State, user: Id): Person | null {
   checkText(user, 'user');
   return data.personOf(readState(state), user);

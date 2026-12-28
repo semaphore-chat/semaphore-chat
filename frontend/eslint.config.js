@@ -102,6 +102,16 @@ const pushToTalkEngineSelector = {
 }
 const PUSH_TO_TALK_ENGINE_FILES = ['src/components/Voice/VoiceSessionEffects.tsx']
 
+// What writes a DM message is used by one file only: it takes the leave of the
+// gate (e2ee/chat/post.ts; __tests__/e2ee/chat/payloadSites.test.ts has the
+// full list of places that send chat content).
+const DM_SEND_MESSAGE = 'A DM is written to only in e2ee/chat/post.ts: send through data/chat/dmSend.'
+const dmSendSelectors = [
+  { selector: "ImportSpecifier[imported.name='messagesControllerCreateDirectMessage']", message: DM_SEND_MESSAGE },
+  { selector: "MemberExpression[object.name='ClientEvents'][property.name='SEND_DM']", message: DM_SEND_MESSAGE },
+]
+const DM_SEND_FILE = 'src/e2ee/chat/post.ts'
+
 // A query key names a server operation as a string. Written by hand, a renamed
 // controller method still compiles and the screen quietly stops refreshing.
 // byOperation() (utils/operationKey) only takes names the generated client has.
@@ -153,13 +163,20 @@ export default tseslint.config(
   {
     files: ['src/**/*.{ts,tsx}'],
     rules: {
+      'no-restricted-syntax': ['error', pushToTalkEngineSelector, operationKeySelector, ...dmSendSelectors],
+    },
+  },
+  // Stories play the server's side of a send
+  {
+    files: [DM_SEND_FILE, 'src/stories/**'],
+    rules: {
       'no-restricted-syntax': ['error', pushToTalkEngineSelector, operationKeySelector],
     },
   },
   {
     files: PUSH_TO_TALK_ENGINE_FILES,
     rules: {
-      'no-restricted-syntax': ['error', operationKeySelector],
+      'no-restricted-syntax': ['error', operationKeySelector, ...dmSendSelectors],
     },
   },
   {
@@ -171,7 +188,7 @@ export default tseslint.config(
   {
     files: [OPERATION_KEY_FILE],
     rules: {
-      'no-restricted-syntax': ['error', pushToTalkEngineSelector],
+      'no-restricted-syntax': ['error', pushToTalkEngineSelector, ...dmSendSelectors],
     },
   },
   // MUI is the kit's implementation detail: src/kit builds the Lounge design

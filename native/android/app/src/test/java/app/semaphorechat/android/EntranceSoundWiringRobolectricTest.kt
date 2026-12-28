@@ -21,6 +21,7 @@ import app.semaphorechat.android.kit.KitPalette
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.screens.CallSoundboardModel
+import app.semaphorechat.android.screens.EntranceSoundState
 import app.semaphorechat.android.screens.EntranceSoundTags
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SettingsSection
@@ -29,6 +30,7 @@ import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.screens.frameOf
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +54,7 @@ import uniffi.semaphore.EntranceState
 import uniffi.semaphore.RemovalCause
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SoundboardSound
+import uniffi.semaphore.ViewKey
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
 import uniffi.semaphore_mobile.MobileHost
@@ -108,6 +111,18 @@ class EntranceSoundWiringRobolectricTest {
         override suspend fun file(fileId: String): ByteArray = byteArrayOf(1)
     }
 
+    /** The sounds arrive, and core says so, while the sheet is still being made. */
+    private inner class ArrivesWhileOpening : EntranceSoundBackend by Chosen {
+        private val first = AtomicBoolean(true)
+        override fun view(communityId: String): EntranceSoundView {
+            if (!first.getAndSet(false)) return Chosen.view(communityId)
+            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.EntranceSound(communityId)))
+            // Time for the store's collector to take the event.
+            Thread.sleep(500)
+            return Chosen.view(communityId).copy(state = EntranceState.LOADING, sounds = emptyList(), selected = null)
+        }
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var host: MobileHost? = null
     private lateinit var pipe: EventPipe
@@ -135,7 +150,7 @@ class EntranceSoundWiringRobolectricTest {
 
     private val community: String get() = (model.navigator.top as Route.Community).id!!
 
-    private fun signIn() {
+    private fun signIn(entrance: EntranceSoundBackend = Chosen) {
         assumeTrue("android.sh passes the fake server", server != null)
         pipe = EventPipe()
         uniffi.semaphore.uniffiCallbackInterfaceCoreListener.register(uniffi.semaphore.UniffiLib)
@@ -165,7 +180,7 @@ class EntranceSoundWiringRobolectricTest {
             cameraAllowed = { true },
         )
         settings = VoiceSettingsStore(PrefsVoiceSettingsStorage(ApplicationProvider.getApplicationContext<Application>()), apply = {})
-        model = appModel(CoreStore(core, scope, pipe.events, assets = AssetPlatform(entrancePreviewer = { Holding }, entrance = { Chosen })), started.lastServer())
+        model = appModel(CoreStore(core, scope, pipe.events, assets = AssetPlatform(entrancePreviewer = { Holding }, entrance = { entrance })), started.lastServer())
         runBlocking { core.signIn(server!!, "me", "pw") }
         until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
     }
@@ -190,6 +205,14 @@ class EntranceSoundWiringRobolectricTest {
         assertTrue(store.model.value.playing)
         // Drawn: the host's effects are in place.
         until("the Stop button") { rule.onAllNodesWithText(ENTRANCE_WORDS.stop).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test(timeout = 90_000)
+    fun soundsThatArriveWhileTheSheetOpensAreShown() {
+        signIn(ArrivesWhileOpening())
+        val store = open()
+        until("the sounds") { store.model.value.state == EntranceSoundState.Ready }
+        assertEquals("s1", store.model.value.selected)
     }
 
     @Test(timeout = 90_000)

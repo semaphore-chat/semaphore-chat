@@ -1,4 +1,5 @@
 /** What the screens may read of this browser's device. Nothing secret is in it. */
+import type { SendAnswer } from '../chat/outbox';
 import type { Answer, Point, Seen, Tell } from '../rules';
 
 export type E2eePhase =
@@ -85,6 +86,7 @@ export interface ChatView {
 /** The answer to a tap: the rules', or how carrying it out went. */
 export type TapAnswer =
   | Answer
+  | SendAnswer
   | { readonly type: 'done' }
   /** Signing out: older messages are not all sent yet, so the person is asked first. */
   | { readonly type: 'sending_history' }
@@ -110,6 +112,8 @@ export interface E2eeSnapshot {
   readonly leader: E2eeSnapshot | null;
   /** Only the chats the state knows. */
   readonly chats: Readonly<Record<string, ChatView>>;
+  /** A chat this device knows nothing of may be encrypted all the same. */
+  readonly finishingUnknown: boolean;
   /** The number of the stored state: a follower reads the record again when it moves. */
   readonly saves: number;
   /** In a follower: the tab that does the work did not answer; asked again when it can. */
@@ -127,6 +131,7 @@ export const OFF_SNAPSHOT: E2eeSnapshot = Object.freeze({
   lastingStorage: null,
   leader: null,
   chats: {},
+  finishingUnknown: false,
   saves: 0,
   unanswered: false,
 });
