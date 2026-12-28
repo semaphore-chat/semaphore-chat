@@ -128,6 +128,7 @@ setting on or off. Use Switch.
 |`variant`|`primary`, `soft`, `ghost`, `positive`, `danger`, `quietDanger`, `text`|`soft`|How loud the button is. See the guide below.|
 |`size`|`sm`, `md`, `lg`|`md`|The size of the button.|
 |`startIcon`|an icon|none|An icon before the label.|
+|`flush`|true, false|false|A `text` button on its own line under some text: its words start where that text starts, and its hover fill reaches out to the side. Web kit only so far.|
 |`fullWidth`|true, false|false|Stretches the button to the width of its space.|
 |`loading`|true, false|false|The button is busy. See the rules above.|
 |`disabled`|true, false|false|The action is not available.|

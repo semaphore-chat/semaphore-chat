@@ -113,6 +113,10 @@ export interface MessageRowProps {
   retryLabel?: string;
   /** More ways out of a `failed` message, between Retry and Delete: `Button`s of size `sm`. */
   failedActions?: ReactNode;
+  /** Retry's look: `soft` where the other ways out are filled too. */
+  retryVariant?: 'text' | 'soft';
+  /** `muted`: the message is only waiting for something, so no danger colour and no icon. */
+  failedTone?: 'danger' | 'muted';
   onDelete?: () => void;
   focus?: MessageRowFocus;
   ref?: Ref<HTMLDivElement>;
@@ -298,7 +302,7 @@ const Failed = styled('div')({
 });
 
 /** Why it was not sent: a server's reason can be long, so it wraps (the icon stays on its first line). */
-const FailedReason = styled('span')(({ theme }) => {
+const FailedReason = styled('span', { shouldForwardProp: transientProps })<{ $muted: boolean }>(({ theme, $muted }) => {
   const { palette } = kitTheme(theme);
   const type = tokens.text.small;
   return {
@@ -310,7 +314,7 @@ const FailedReason = styled('span')(({ theme }) => {
     fontFamily: theme.typography.fontFamily,
     fontSize: `${type.size}px`,
     lineHeight: `${type.line}px`,
-    color: palette.danger,
+    color: $muted ? palette.textSecondary : palette.danger,
     '& > svg': { flexShrink: 0, marginTop: `${(type.line - tokens.icon.xs) / 2}px` },
   };
 });
@@ -380,6 +384,8 @@ export function MessageRow({
   onRetry,
   retryLabel = 'Retry',
   failedActions,
+  retryVariant = 'text',
+  failedTone = 'danger',
   onDelete,
   focus,
   ref,
@@ -642,12 +648,12 @@ export function MessageRow({
         {attachments !== undefined && <Slot>{attachments}</Slot>}
         {failed && (
           <Failed>
-            <FailedReason>
-              <Icon name="CircleAlert" size="xs" tone="danger" />
+            <FailedReason $muted={failedTone === 'muted'}>
+              {failedTone === 'danger' && <Icon name="CircleAlert" size="xs" tone="danger" />}
               <span>{failedReason ?? 'Not sent'}</span>
             </FailedReason>
             {onRetry !== undefined && (
-              <Button variant="text" size="sm" loading={retrying} onClick={onRetry}>
+              <Button variant={retryVariant} size="sm" loading={retrying} onClick={onRetry}>
                 {retryLabel}
               </Button>
             )}
