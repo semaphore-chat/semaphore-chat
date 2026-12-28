@@ -40,6 +40,9 @@ describe('what stands above or instead of the box', () => {
   it('follows the gate for a group', () => {
     const unsure = { finishingUnknown: true };
     expect(box(null, unsure, { isGroup: true, others: 1 })).toBe('finishing');
+    // A group this device knows as encrypted says so on an unconfirmed browser
+    const known = e2eeChatView({ mode: 'encrypted' });
+    expect(box(known, { phase: 'waiting' }, { isGroup: true, others: 3 })).toBe('waiting');
     // Two or more others: the send goes past the gate
     expect(box(null, unsure, { isGroup: true, others: 3 })).toBe('none');
   });
