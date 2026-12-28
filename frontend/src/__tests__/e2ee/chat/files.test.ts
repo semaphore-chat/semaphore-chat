@@ -86,16 +86,18 @@ describe('opening a file', () => {
     expect(created).not.toHaveBeenCalled();
   });
 
-  it('stops reading an answer that does not end', async () => {
-    const [id] = message('m', await storedFile(text('small')));
+  it('stops reading an answer that goes on past the file', async () => {
+    const one = await storedFile(text('small'));
+    const [id] = message('m', one);
     let pulled = 0;
     const cancel = vi.fn();
     served.fetch.mockResolvedValue(
       new Response(
         new ReadableStream({
           pull: (controller) => {
+            // The whole file, and then more without end
+            controller.enqueue(pulled === 0 ? one.stored : new Uint8Array(1024));
             pulled += 1;
-            controller.enqueue(new Uint8Array(1024));
           },
           cancel,
         }),
