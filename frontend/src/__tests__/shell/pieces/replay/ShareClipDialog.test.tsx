@@ -23,6 +23,7 @@ const members = (name: string) => [{ user: { id: name, username: name } }];
 describe('ShareClipDialog', () => {
   it('disables an encrypted conversation', async () => {
     server.use(
+      http.get(`${API}/community/mine`, () => HttpResponse.json([])),
       http.get(`${API}/direct-messages`, () =>
         HttpResponse.json([
           { id: 'dm-1', members: members('anna') },
