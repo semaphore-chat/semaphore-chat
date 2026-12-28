@@ -10,6 +10,7 @@ import type { NoEngineAnswer } from '../../e2ee/chat/withoutEngine';
 import type { ChatView, E2eeSnapshot, RecordLine } from '../../e2ee/device';
 import type { E2eeNeed } from '../../e2ee/device/need';
 import { MAX_RECORDS } from '../../e2ee/rules';
+import * as deviceWords from '../e2eeDeviceWords';
 import * as words from './encryptionWords';
 import type { Message } from '../../types/message.type';
 
@@ -26,6 +27,8 @@ export const encryptedChat = (view: ChatView | null | undefined): boolean =>
 export type Box =
   /** The message box as ever. */
   | { readonly kind: 'none' }
+  /** The question was answered with "on": the record isn't stored yet. */
+  | { readonly kind: 'turning' }
   | { readonly kind: 'asked'; readonly asked: NonNullable<ChatView['asked']> }
   | { readonly kind: 'finishing' }
   | { readonly kind: 'waiting' }
@@ -80,8 +83,41 @@ export function boxFor({
     const why = snapshot.why === 'started_over' || snapshot.why === 'forked' ? snapshot.why : 'removed';
     return { kind: 'stopped', why };
   }
-  if (view.asked) return { kind: 'asked', asked: view.asked };
+  if (view.asked) return view.turning === 'on' ? { kind: 'turning' } : { kind: 'asked', asked: view.asked };
   return view.tooNew ? { kind: 'too_new', write: false } : NONE;
+}
+
+/** What the box says first: announced when it appears or changes. */
+export function boxTitle(box: Box, { me, name, deviceId }: { me: string; name: string; deviceId: string | null }): string | null {
+  switch (box.kind) {
+    case 'none':
+      return null;
+    case 'turning':
+      return words.TURNING_ON;
+    case 'asked':
+      return askedTitle(box.asked, { me, name, deviceId });
+    case 'finishing':
+      return words.FINISHING;
+    case 'waiting':
+      return words.WAITING_TITLE;
+    case 'stopped':
+      return { removed: deviceWords.REMOVED, forked: deviceWords.DISAGREE, started_over: words.STARTED_OVER_ELSEWHERE }[box.why];
+    case 'no_keys':
+      return words.NO_KEYS;
+    case 'too_old':
+      return deviceWords.TOO_OLD_BROWSER;
+    case 'too_new':
+      return words.UPDATE_TO_WRITE;
+  }
+}
+
+/** Who turned encryption off, as the box and the details say it. */
+export function askedTitle(
+  { user, device }: { user: string; device: string },
+  { me, name, deviceId }: { me: string; name: string; deviceId: string | null },
+): string {
+  if (user !== me) return words.offLine(name);
+  return device === deviceId ? words.OFF_BY_ME : words.OFF_ELSEWHERE;
 }
 
 /** The row in the details of a 1:1; null: no row. */
@@ -236,13 +272,17 @@ export function removedMarks(rows: readonly Message[], removed: (row: Message) =
 }
 
 /** What an unsent row offers besides Delete. */
-export type UnsentAction = 'retry' | 'send' | 'use_devices' | 'turn_on' | 'cancel_turn' | 'start_over';
+export type UnsentAction = 'retry' | 'send' | 'use_devices' | 'turn_on' | 'start_over';
 
 export interface Unsent {
   readonly text: string;
   readonly actions: readonly UnsentAction[];
-  /** Whose devices `use_devices` is about. */
+  /** Whose devices `use_devices` is about, or whose restart `send` accepts. */
   readonly user?: string;
+  /** The restarts `send` accepts, as the row was drawn. */
+  readonly count?: number;
+  /** It is only waiting: nothing went wrong. */
+  readonly quiet?: boolean;
 }
 
 /** Why a message of an encrypted chat stays unsent, and the ways out. Null: the row's own words do. */
@@ -253,20 +293,34 @@ export function unsentFor(
     name,
     view,
     removing,
-  }: { me: string; name: string; view: ChatView | null; removing: string | null },
+    phase,
+    why,
+  }: {
+    me: string;
+    name: string;
+    view: ChatView | null;
+    removing: string | null;
+    phase: E2eeSnapshot['phase'];
+    why: E2eeSnapshot['why'];
+  },
 ): Unsent | null {
   const who = 'user' in blocked ? (blocked.user === me ? null : name) : null;
   const offered = (user: string) => !!view?.offers?.some((offer) => offer.user === user);
   switch (blocked.why) {
     case 'turning_on':
       return view?.turning === 'on'
-        ? { text: words.WAITING_FOR_ON, actions: ['cancel_turn'] }
+        ? { text: words.WAITING_FOR_ON, actions: [], quiet: true }
         : { text: words.COULD_NOT_SEND, actions: ['retry'] };
     case 'could_not_send':
     case 'no_draft':
       return { text: words.COULD_NOT_SEND, actions: ['retry'] };
     case 'started_over':
-      return { text: words.startedOverUnsent(who), actions: ['send'] };
+      return {
+        text: words.startedOverUnsent(who),
+        actions: ['send'],
+        user: blocked.user,
+        ...('count' in blocked ? { count: blocked.count } : {}),
+      };
     case 'checking':
     case 'server_lost': {
       const text = blocked.why === 'checking' ? words.checkingUnsent(who) : words.serverLostUnsent(who);
@@ -287,12 +341,22 @@ export function unsentFor(
     case 'no_keys':
       return { text: words.NO_KEYS, actions: ['retry'] };
     case 'waiting':
-      return { text: words.WAITING_UNSENT, actions: ['start_over', 'retry'] };
+      // Also the answer where the server doesn't know this listed device yet: nothing to say yes to then
+      return phase === 'waiting'
+        ? { text: words.WAITING_UNSENT, actions: ['start_over', 'retry'] }
+        : { text: words.COULD_NOT_SEND, actions: ['retry'] };
     case 'finishing_setup':
       return { text: words.FINISHING, actions: ['retry'] };
     case 'stopped':
-    case 'removed':
-      return { text: words.STARTED_OVER_ELSEWHERE, actions: ['retry'] };
+    case 'removed': {
+      if (blocked.why === 'removed' || why === 'removed') return { text: deviceWords.REMOVED, actions: ['retry'] };
+      if (phase !== 'stopped') return { text: words.COULD_NOT_SEND, actions: ['retry'] };
+      const text = why === 'forked' ? deviceWords.DISAGREE : words.STARTED_OVER_ELSEWHERE;
+      return { text, actions: ['retry'] };
+    }
+    // Nothing but Delete would help
+    case 'files':
+      return { text: words.NO_FILES, actions: [] };
     default:
       return null;
   }

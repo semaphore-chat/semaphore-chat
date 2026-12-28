@@ -58,7 +58,7 @@ import { stripBidiOverrides } from '../../../../utils/bidi';
 import { unsentFor, type Unsent, type UnsentAction } from '../../../../data/chat/encryptionModel';
 import { acceptRestarts } from '../../../../data/chat/dmSend';
 import { retryWaiting } from '../../../../e2ee/chat/live';
-import type { ChatView, DevicesOffer } from '../../../../e2ee/device';
+import type { ChatView, DevicesOffer, E2eeSnapshot } from '../../../../e2ee/device';
 import { userControllerGetUserByIdOptions } from '../../../../api-client/@tanstack/react-query.gen';
 import { useAuthenticatedFile, useAuthenticatedImage } from '../../../../hooks/useAuthenticatedFile';
 import { MAX_ORIGINAL_PREVIEW_BYTES } from '../../../../constants/messages';
@@ -100,10 +100,13 @@ export interface RowEncryption {
   view: ChatView | null;
   /** The device that is still being removed, by its name. */
   removing: string | null;
-  useDevices(offer: DevicesOffer): void;
+  /** `message`: the unsent one it was pressed under. */
+  useDevices(offer: DevicesOffer, message?: string): void;
   startOver(): void;
   turnOn(): void;
-  cancelTurn(): void;
+  /** The device's own state: it says what an unsent message waits for. */
+  phase: E2eeSnapshot['phase'];
+  why: E2eeSnapshot['why'];
   note(title: string, lines: readonly string[]): void;
 }
 
@@ -257,6 +260,7 @@ function Mark({ icon, label, detail }: { icon: 'LockOpen' | 'Info'; label: strin
     <Button
       variant="text"
       size="sm"
+      flush
       startIcon={<Icon name={icon} size="sm" />}
       onClick={() => shared.encryption?.note(label, [detail])}
     >
@@ -268,27 +272,25 @@ function Mark({ icon, label, detail }: { icon: 'LockOpen' | 'Info'; label: strin
 const ACTION_WORDS: Record<Exclude<UnsentAction, 'retry' | 'send'>, string> = {
   use_devices: words.USE_SERVER_DEVICES,
   turn_on: words.TURN_IT_ON,
-  cancel_turn: words.CANCEL,
   start_over: deviceWords.NO_DEVICES,
 };
 
 /** The ways out an unsent message of an encrypted chat has besides Retry and Delete. */
-function UnsentActions({ unsent }: { unsent: Unsent }): JSX.Element {
+function UnsentActions({ unsent, nonce }: { unsent: Unsent; nonce?: string }): JSX.Element {
   const { encryption } = useShared();
   const press = (action: Exclude<UnsentAction, 'retry' | 'send'>) => {
     if (action === 'turn_on') encryption?.turnOn();
-    else if (action === 'cancel_turn') encryption?.cancelTurn();
     else if (action === 'start_over') encryption?.startOver();
     else {
       const offer = encryption?.view?.offers?.find((one) => one.user === unsent.user);
-      if (offer) encryption?.useDevices(offer);
+      if (offer) encryption?.useDevices(offer, nonce);
     }
   };
   return (
     <>
       {unsent.actions.map((action) =>
         action === 'retry' || action === 'send' ? null : (
-          <Button key={action} variant="text" size="sm" onClick={() => press(action)}>
+          <Button key={action} variant="soft" size="sm" onClick={() => press(action)}>
             {ACTION_WORDS[action]}
           </Button>
         ),
@@ -671,7 +673,11 @@ export function EditConflict({
   return (
     <Stack gap="xs" align="start">
       <Text variant="bodyStrong">{words.EDITED_ELSEWHERE}</Text>
-      {stored !== null && (
+      {stored === null ? (
+        <Text variant="meta" tone="secondary">
+          {words.NEW_TEXT_NOT_OPEN}
+        </Text>
+      ) : (
         <>
           <Text variant="meta" tone="secondary">
             {words.IT_NOW_SAYS}
@@ -751,7 +757,12 @@ function InlineEdit({ message, row }: { message: Message; row: { current: HTMLDi
       }}
       sending={saving}
       onCancel={handleEditCancel}
-      canSend={(editText.trim() !== '' || message.attachments.length > 0) && !editLength.over && !editTooLong}
+      canSend={
+        (editText.trim() !== '' || message.attachments.length > 0) &&
+        !editLength.over &&
+        !editTooLong &&
+        editConflict?.stored !== null
+      }
       counter={editLength.counter}
       onSubmit={save}
       onKeyDown={(event) => {
@@ -762,7 +773,7 @@ function InlineEdit({ message, row }: { message: Message; row: { current: HTMLDi
       }}
     />
   );
-  if (!editTooLong && !editConflict) return editField;
+  // Always the field's parent: a line appearing under it must not mount it anew
   return (
     <Stack gap="xs">
       {editField}
@@ -885,9 +896,11 @@ function ChatRowBody({
   const mayRetry = !unsent || send || unsent.actions.includes('retry');
   const onRetry = failed?.onRetry;
   const onSendAnew = useCallback(() => {
-    if (send && message.clientNonce) acceptRestarts(message.clientNonce);
+    if (send && message.clientNonce && unsent?.user !== undefined && unsent.count !== undefined) {
+      acceptRestarts(message.clientNonce, unsent.user, unsent.count);
+    }
     onRetry?.();
-  }, [send, message.clientNonce, onRetry]);
+  }, [send, message.clientNonce, unsent?.user, unsent?.count, onRetry]);
   const authorId = message.authorId;
   const { openActions } = shared;
   const onOpenActions = useCallback(
@@ -911,6 +924,18 @@ function ChatRowBody({
     ),
   ].filter(Boolean);
   const replies = message.replyCount > 0 && shared.openThread !== undefined && !view.optimistic;
+
+  // Inside a thread the parent's count is the separator under it; a pending or failed row has no thread
+  const last = replies ? (
+    <RepliesButton message={message} open={shared.openThread!} />
+  ) : seen !== undefined ? (
+    <SeenLine
+      names={seen.names}
+      more={seen.more}
+      // One reader: the line already says all there is
+      {...(seen.total > 1 ? { tip: seenList(seen), onShow: () => shared.showSeenBy?.(rowRef.current) } : {})}
+    />
+  ) : undefined;
 
   return (
     <>
@@ -965,24 +990,15 @@ function ChatRowBody({
         }
         reactions={!view.optimistic && message.reactions.length > 0 ? <Reactions message={message} row={rowRef} /> : undefined}
         footer={
-          // Inside a thread the parent's count is the separator under it; a pending or failed row has no thread.
-          replies || seen !== undefined || marks.length > 0 ? (
+          // Only marks need a column: alone, the line stands in the slot itself and the row keeps its height
+          marks.length > 0 ? (
             <Stack gap="xs" align="start">
               {marks}
-              {replies ? (
-                <RepliesButton message={message} open={shared.openThread!} />
-              ) : seen !== undefined ? (
-                <SeenLine
-                  names={seen.names}
-                  more={seen.more}
-                  // One reader: the line already says all there is.
-                  {...(seen.total > 1
-                    ? { tip: seenList(seen), onShow: () => shared.showSeenBy?.(rowRef.current) }
-                    : {})}
-                />
-              ) : null}
+              {last}
             </Stack>
-          ) : undefined
+          ) : (
+            last
+          )
         }
         onOpenAuthor={view.hasProfile && openProfile && authorId ? () => openProfile(authorId) : undefined}
         actions={
@@ -993,7 +1009,10 @@ function ChatRowBody({
         onOpenActions={isEditing ? undefined : onOpenActions}
         onRetry={failed && mayRetry ? onSendAnew : undefined}
         retryLabel={unsent ? (send ? words.SEND : words.TRY_AGAIN) : undefined}
-        failedActions={unsent ? <UnsentActions unsent={unsent} /> : undefined}
+        // Under a message of an encrypted chat the ways out are all filled buttons
+        retryVariant={message.sendBlocked ? 'soft' : undefined}
+        failedTone={unsent?.quiet ? 'muted' : undefined}
+        failedActions={unsent ? <UnsentActions unsent={unsent} nonce={message.clientNonce ?? undefined} /> : undefined}
         onDelete={failed?.onDelete}
         retrying={failed?.retrying}
         focus={focus}

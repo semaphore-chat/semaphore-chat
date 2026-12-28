@@ -118,13 +118,14 @@ export function clearDmSends(): void {
 }
 
 /**
- * "Send" under an unsent message whose chat was started over: the message is tapped with what is on the screen
- * now. It stays one that never goes readable.
+ * "Send" under an unsent message whose chat was started over: the one person the row named is accepted, at the
+ * count of restarts the row was drawn with. A newer restart, or another person's, blocks it again. It stays a
+ * message that never goes readable.
  */
-export function acceptRestarts(nonce: string): void {
+export function acceptRestarts(nonce: string, user: string, count: number): void {
   const entry = unsent.get(nonce);
   if (!entry) return;
-  unsent.set(nonce, { ...entry, restarts: viewOf().chats[entry.chat]?.seen.restarts ?? {} });
+  unsent.set(nonce, { ...entry, restarts: { ...entry.restarts, [user]: count } });
 }
 
 /** An unsent message was deleted. */

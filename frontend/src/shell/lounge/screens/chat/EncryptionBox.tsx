@@ -3,14 +3,17 @@
  * says why, and offers the way out there is.
  */
 import { useState, type JSX, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Button, ChatLine, Composer } from '../../../../kit';
 import type { DevicesOffer } from '../../../../e2ee/rules';
 import type { ChatEncryption } from '../../../../data/chat/useChatEncryption';
+import { askedTitle } from '../../../../data/chat/encryptionModel';
 import * as words from '../../../../data/chat/encryptionWords';
 import * as deviceWords from '../../../../data/e2eeDeviceWords';
 import { useStartOver } from '../../../../data/startOver';
 import { StartOverDialog } from '../../pieces/devices/StartOverDialog';
-import { UseDevicesDialog } from './EncryptionDialogs';
+import { userSettingsPath } from '../settings/sections';
+import { NotMeDialog, UseDevicesDialog } from './EncryptionDialogs';
 
 const none = () => {};
 
@@ -45,6 +48,8 @@ export function EncryptionBox({ encryption, me, name }: { encryption: ChatEncryp
   const startOver = useStartOver();
   /** What the dialog asks about, as it was when it was opened. */
   const [asking, setAsking] = useState<DevicesOffer | null>(null);
+  const [notMe, setNotMe] = useState(false);
+  const navigate = useNavigate();
   const mine = encryption.view?.offers?.find((offer) => offer.user === me);
   const write = (
     <Button variant="soft" loading={busy} onClick={() => void encryption.writeReadable()}>
@@ -60,10 +65,10 @@ export function EncryptionBox({ encryption, me, name }: { encryption: ChatEncryp
     switch (box.kind) {
       case 'none':
         return null;
+      case 'turning':
+        return <TurningNotice encryption={encryption} />;
       case 'asked': {
-        const { user, device } = box.asked;
-        const title =
-          user !== me ? words.offLine(name) : device === snapshot.deviceId ? words.OFF_BY_ME : words.OFF_ELSEWHERE;
+        const title = askedTitle(box.asked, { me, name, deviceId: snapshot.deviceId });
         return (
           <Choice title={title} text={words.STOPPED_SENDING}>
             {write}
@@ -111,7 +116,7 @@ export function EncryptionBox({ encryption, me, name }: { encryption: ChatEncryp
             <Button variant="soft" loading={busy} onClick={() => void encryption.thatWasMe()}>
               {words.THAT_WAS_ME}
             </Button>
-            <Button variant="soft" onClick={startOver.open}>
+            <Button variant="soft" onClick={() => setNotMe(true)}>
               {words.NOT_ME}
             </Button>
           </Choice>
@@ -140,6 +145,12 @@ export function EncryptionBox({ encryption, me, name }: { encryption: ChatEncryp
   return (
     <>
       {content}
+      <NotMeDialog
+        open={notMe}
+        onClose={() => setNotMe(false)}
+        onDevices={() => void navigate(userSettingsPath('sessions'))}
+        onStartOver={startOver.open}
+      />
       <StartOverDialog startOver={startOver} />
       <UseDevicesDialog
         name={null}

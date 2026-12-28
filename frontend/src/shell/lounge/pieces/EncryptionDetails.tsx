@@ -2,17 +2,30 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { Button, Card, ChatLine, Icon, ListRow, Stack, Text, useToasts } from '../../../kit';
 import { useChatEncryption } from '../../../data/chat/useChatEncryption';
+import { askedTitle } from '../../../data/chat/encryptionModel';
 import * as words from '../../../data/chat/encryptionWords';
 import { TurnOffDialog, TurnOnDialog } from '../screens/chat/EncryptionDialogs';
 
-export function EncryptionDetails({ chat, other, me, name }: { chat: string; other: string; me: string; name: string }): JSX.Element | null {
+interface Props {
+  chat: string;
+  other: string;
+  me: string;
+  name: string;
+}
+
+/** Each chat its own: what one saw of a failure is never dismissed as another's. */
+export function EncryptionDetails(props: Props): JSX.Element {
+  return <ChatEncryptionDetails key={props.chat} {...props} />;
+}
+
+function ChatEncryptionDetails({ chat, other, me, name }: Props): JSX.Element | null {
   const toasts = useToasts();
   const encryption = useChatEncryption({
     chat,
     other,
     me,
     kind: { isGroup: false, others: 1 },
-    onFailed: () => void toasts.show({ tone: 'danger', message: words.COULD_NOT_DO }),
+    onFailed: (message) => void toasts.show({ tone: 'danger', message }),
   });
   const { details, busy, snapshot } = encryption;
   const [asking, setAsking] = useState<'on' | 'off' | null>(null);
@@ -67,8 +80,7 @@ export function EncryptionDetails({ chat, other, me, name }: { chat: string; oth
           </Card>
         );
       case 'asked': {
-        const { user, device } = details.asked;
-        const title = user !== me ? words.offLine(name) : device === snapshot.deviceId ? words.OFF_BY_ME : words.OFF_ELSEWHERE;
+        const title = askedTitle(details.asked, { me, name, deviceId: snapshot.deviceId });
         return (
           <ChatLine variant="card" title={title} text={words.STOPPED_SENDING}>
             {details.canChoose && (

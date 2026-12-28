@@ -2,6 +2,7 @@
 import type { JSX } from 'react';
 import { Alert, Button, Text, type ButtonVariant } from '../../../../kit';
 import * as words from '../../../../data/chat/encryptionWords';
+import * as deviceWords from '../../../../data/e2eeDeviceWords';
 import { AdaptiveDialog } from '../../pieces/channelAdmin/AdaptiveDialog';
 
 interface QuestionProps {
@@ -121,6 +122,38 @@ export function NoteDialog({ title, lines, open, onClose }: QuestionProps & { ti
 
 export function StartedOverDialog({ name, ...props }: QuestionProps & { name: string }): JSX.Element {
   return <NoteDialog {...props} title={words.startedOverTitle(name)} lines={[words.startedOverBody(name), words.STARTED_OVER_ASK]} />;
+}
+
+/** "It wasn't me": somebody else may be signed in, so their way in is closed before starting over. */
+export function NotMeDialog({
+  open,
+  onClose,
+  onDevices,
+  onStartOver,
+}: QuestionProps & { onDevices(): void; onStartOver(): void }) {
+  const then = (next: () => void) => () => {
+    onClose();
+    next();
+  };
+  return (
+    <AdaptiveDialog
+      open={open}
+      onClose={onClose}
+      title={words.NOT_ME_TITLE}
+      actions={
+        <>
+          <Button variant="soft" onClick={then(onStartOver)}>
+            {deviceWords.START_OVER}
+          </Button>
+          <Button variant="primary" onClick={then(onDevices)}>
+            {words.SEE_DEVICES}
+          </Button>
+        </>
+      }
+    >
+      <Text as="p">{words.NOT_ME_BODY}</Text>
+    </AdaptiveDialog>
+  );
 }
 
 /** `name` null: the devices are my own. */

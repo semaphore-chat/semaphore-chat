@@ -134,11 +134,19 @@ export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none'
     sendHistory: (device) => tap(['history', device]),
     turn: (chat, withUser, on) => tap(['turn', chat, withUser, on]),
     cancelTurn: (chat, withUser) => tap(['cancelTurn', chat, withUser]),
-    writeReadable: (chat, withUser, record) => tap(['writeReadable', chat, withUser, record]),
+    // A choice that is taken opens the chat, as the engine's would
+    writeReadable: async (chat, withUser, record) => {
+      const result = await tap(['writeReadable', chat, withUser, record]);
+      const view = current.chats[chat];
+      if (result?.type === 'none' && view) {
+        set({ chats: { ...current.chats, [chat]: { ...view, mode: 'readable', asked: null } } });
+      }
+      return result;
+    },
     openChat: (chat, withUser) => void taps.push(['openChat', chat, withUser]),
     thatWasMe: () => tap(['thatWasMe']),
     again: () => void taps.push(['again']),
-    useServerDevices: (offer) => tap(['useDevices', offer]),
+    useServerDevices: (offer, message) => tap(['useDevices', offer, ...(message ? [message] : [])]),
     removed: () => removed,
     subscribeRemoved: () => () => {},
     need: () => (current.phase === 'off' ? 'none' : 'engine'),

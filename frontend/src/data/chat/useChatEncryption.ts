@@ -11,6 +11,7 @@ import type { ChatView as DeviceChatView, E2eeSnapshot, TapAnswer } from '../../
 import { useE2eeSource, useE2eeView, type E2eeSource } from '../e2eeDevices';
 import { usePublicSettings } from '../auth';
 import { boxFor, detailsFor, encryptedChat, noEngineOf, type Box, type ChatKind, type Details } from './encryptionModel';
+import * as words from './encryptionWords';
 
 /**
  * "Write without encryption": the one place the choice is made. It is asked per
@@ -39,8 +40,11 @@ export interface ChatEncryption {
   readonly busy: boolean;
   turn(on: boolean): Promise<void>;
   cancelTurn(): Promise<void>;
-  /** For what was shown: a changed list answers `stale` and nothing is taken. */
-  useServerDevices(offer: DevicesOffer): Promise<void>;
+  /**
+   * For what was shown: a changed list answers `stale` and nothing is taken. `message`: the unsent one it was
+   * pressed under, which is not asked about these devices again.
+   */
+  useServerDevices(offer: DevicesOffer, message?: string): Promise<void>;
   /** For what is drawn: a changed chat answers `stale` and nothing is chosen. */
   writeReadable(): Promise<void>;
   thatWasMe(): Promise<void>;
@@ -52,7 +56,7 @@ export interface ChatEncryption {
 
 /**
  * `other` is the other member of two, `kind` null while the DM is not known.
- * `onFailed`: a tap that no tab or server took.
+ * `onFailed`: a tap that did nothing, with what to say of it.
  */
 export function useChatEncryption({
   chat,
@@ -65,7 +69,7 @@ export function useChatEncryption({
   other: string | null;
   me: string;
   kind: ChatKind | null;
-  onFailed?: () => void;
+  onFailed?: (message: string) => void;
 }): ChatEncryption {
   const source = useE2eeSource();
   const snapshot = useE2eeView();
@@ -107,10 +111,11 @@ export function useChatEncryption({
     setBusy(true);
     try {
       const result = await send();
-      // `stale`: the chat moved on and is drawn anew; the person decides again
-      if (result === null || result.type === 'refused') failed.current?.();
+      if (result === null || result.type === 'refused') failed.current?.(words.COULD_NOT_DO);
+      // The chat moved on and is drawn anew: the person decides again
+      else if (result.type === 'stale' || result.type === 'other_person') failed.current?.(words.CHANGED_MEANWHILE);
     } catch {
-      failed.current?.();
+      failed.current?.(words.COULD_NOT_DO);
     } finally {
       setBusy(false);
     }
@@ -133,7 +138,7 @@ export function useChatEncryption({
       if (noEngine) setAsked((n) => n + 1);
     },
     thatWasMe: () => tap(() => source.thatWasMe()),
-    useServerDevices: (offer) => tap(() => source.useServerDevices(offer)),
+    useServerDevices: (offer, message) => tap(() => source.useServerDevices(offer, message)),
     dismiss: (id) => void source.dismiss(id),
     again: () => {
       if (noEngine) {

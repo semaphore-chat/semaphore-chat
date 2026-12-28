@@ -21,10 +21,12 @@ import {
   outgoing,
   own,
   release,
+  seen as seenOf,
   stillGood,
   type Answer,
   type Blocked,
   type Event,
+  type Id,
   type Plan,
   type Seen,
   type State,
@@ -66,7 +68,9 @@ export interface SendRequest {
 }
 
 export type SendBlocked =
-  | Blocked
+  | Exclude<Blocked, { readonly why: 'started_over' }>
+  /** `count`: the person's restarts when it was blocked, which "Send" accepts. */
+  | { readonly why: 'started_over'; readonly user: Id; readonly count: number }
   /** Files can't go into an encrypted chat; the text is too long for one; a readable message can't be edited there. */
   | { readonly why: 'files' | 'too_long' | 'no_edit' };
 
@@ -202,8 +206,15 @@ export class Outbox {
       const state = host.state()!;
       const held = chatOf(state, chat)?.with;
       if (held && held !== request.with) return { type: 'other_person' };
-      if (draftOf(state, id) !== null) await host.change({ type: 'done', message: id });
-      const answer = await host.change({ type: 'write', message: id, chat, with: request.with, seen: request.seen });
+      // A retry keeps what "Use them" accepted for this message, which only the draft knows of
+      const restarts = new Map(Object.entries(request.seen.restarts));
+      const draft = draftOf(state, id);
+      if (request.retry) {
+        for (const [user, count] of Object.entries(draft?.seen ?? {})) restarts.set(user, Math.max(count, restarts.get(user) ?? 0));
+      }
+      if (draft !== null) await host.change({ type: 'done', message: id });
+      const seen = { ...request.seen, restarts: Object.fromEntries(restarts) };
+      const answer = await host.change({ type: 'write', message: id, chat, with: request.with, seen });
       if (answer?.type === 'other_person') return { type: 'other_person' };
       if (request.retry) await host.change({ type: 'tap_retry', message: id });
       return 'ok';
@@ -222,12 +233,18 @@ export class Outbox {
         const gate = await host.commit((state) => outgoing(state, id, Math.floor(Date.now() / 1000)));
         if (gate === null) return null;
         const encrypted = draftOf(host.state()!, id)?.encrypted === true;
-        return { gate, encrypted };
+        const restarts = seenOf(host.state()!, chat, request.with).restarts;
+        return { gate, encrypted, restarts };
       });
       if (asked === null) return null;
       const { gate } = asked;
       let { encrypted } = asked;
-      if (gate.kind === 'blocked') return { type: 'blocked', blocked: gate.blocked, encrypted: encrypted || bound };
+      if (gate.kind === 'blocked') {
+        const why = gate.blocked;
+        const blocked: SendBlocked =
+          why.why === 'started_over' ? { ...why, count: new Map(Object.entries(asked.restarts)).get(why.user) ?? 0 } : why;
+        return { type: 'blocked', blocked, encrypted: encrypted || bound };
+      }
       const { plan } = gate;
       const sealed = plan.sealed();
       bound ||= sealed;

@@ -55,7 +55,9 @@ import { useDmBlockedPartner } from '../../../data/chat/useDmBlockedPartner';
 import { useAttachmentOpener } from '../../../data/chat/useAttachmentOpener';
 import { findLastEditableMessage } from '../../../data/chat/lastEditable';
 import { isEncryptedChat } from '../../../data/chat/dmSend';
-import { placeLines } from '../../../data/chat/encryptionModel';
+import { boxTitle, placeLines } from '../../../data/chat/encryptionModel';
+import { useSendWhenOn } from '../../../data/chat/useSendWhenOn';
+import { ComposerArea } from './chat/ComposerArea';
 import * as words from '../../../data/chat/encryptionWords';
 import { useChatEncryption } from '../../../data/chat/useChatEncryption';
 import { useDmCall, type DmCall, type DmCallOutcome } from '../../../data/dmCall';
@@ -94,7 +96,6 @@ import { useSessions } from '../../../data/sessions';
 import { useE2eeSource } from '../../../data/e2eeDevices';
 import { removedMarks } from '../../../data/chat/encryptionModel';
 import type { DevicesOffer } from '../../../e2ee/rules';
-import * as deviceWords from '../../../data/e2eeDeviceWords';
 import { CallDialog, NoteDialog, StartedOverDialog, UseDevicesDialog } from './chat/EncryptionDialogs';
 import { EncryptionLine, type LineReader } from './chat/EncryptionLine';
 import { SeenBySheet } from './chat/SeenBySheet';
@@ -495,9 +496,10 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
     other: otherUser?.id ?? null,
     me: conversation.me,
     kind: group === undefined ? null : { isGroup: group.isGroup, others: others.length },
-    onFailed: () => void toasts.show({ tone: 'danger', message: words.COULD_NOT_DO }),
+    onFailed: (message) => void toasts.show({ tone: 'danger', message }),
   });
   const { box, view, snapshot, can } = encryption;
+  const boxed = box.kind !== 'none';
   const hasOlder = !!conversation.list.continuationToken;
   const reachesPresent = conversation.reachesPresent;
   const placed = useMemo(
@@ -545,15 +547,16 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
       ),
     [conversation.orderedMessages, removedNow],
   );
+  useSendWhenOn(conversation.orderedMessages, view, retrySend);
   const needsDeviceName = conversation.orderedMessages.some((row) => row.sendBlocked?.why === 'removing');
   const { sessions } = useSessions({ enabled: needsDeviceName });
   const removingSession = snapshot.devices.find((device) => device.removing)?.sessionId;
   const removing = needsDeviceName
-    ? (sessions.find((session) => session.id === removingSession)?.deviceName ?? deviceWords.NEW_DEVICE)
+    ? (sessions.find((session) => session.id === removingSession)?.deviceName ?? null)
     : null;
   const [note, setNote] = useState<{ title: string; lines: readonly string[] } | null>(null);
   /** As it was when the dialog was opened: that is what the tap says. */
-  const [useDevices, setUseDevices] = useState<DevicesOffer | null>(null);
+  const [useDevices, setUseDevices] = useState<{ offer: DevicesOffer; message?: string } | null>(null);
   const startOver = useStartOver();
   const encryptionRef = useRef(encryption);
   encryptionRef.current = encryption;
@@ -564,13 +567,14 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
       name: otherName,
       view,
       removing,
-      useDevices: setUseDevices,
+      useDevices: (offer, message) => setUseDevices({ offer, message }),
       startOver: () => startOverRef.current.open(),
       turnOn: () => void encryptionRef.current.turn(true),
-      cancelTurn: () => void encryptionRef.current.cancelTurn(),
       note: (title, lines) => setNote({ title, lines }),
+      phase: snapshot.phase,
+      why: snapshot.why,
     }),
-    [otherName, view, removing],
+    [otherName, view, removing, snapshot.phase, snapshot.why],
   );
   const shared = useMemo<ChatRowShared>(
     () => ({
@@ -791,46 +795,52 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
           ) : undefined
         }
         announcement={conversation.announcement}
-        dropZone={drop.dropZone}
+        dropZone={boxed ? undefined : drop.dropZone}
         composer={
-          !composerShown ? undefined : box.kind !== 'none' ? (
-            <EncryptionBox encryption={encryption} me={conversation.me} name={otherName} />
-          ) : (
-            <>
-              {encryption.marked && view?.nobodyCanRead && <ChatLine tone="neutral" title={words.nobodyCanRead(otherName)} />}
-              <TurningNotice encryption={encryption} />
-              {restarted && (
-                <Stack direction="row" gap="xs" justify="center">
-                  <Button variant="text" size="sm" startIcon={<Icon name="RotateCcw" size="sm" />} onClick={() => setRestartOpen(true)}>
-                    {words.startedOverLine(otherName)}
-                  </Button>
-                </Stack>
-              )}
-            <ChatComposer
-              target={{ kind: 'dm', dmGroupId }}
-              me={conversation.me}
+          !composerShown ? undefined : (
+            <ComposerArea
+              title={boxTitle(box, { me: conversation.me, name: otherName, deviceId: snapshot.deviceId })}
+              box={<EncryptionBox encryption={encryption} me={conversation.me} name={otherName} />}
               inputRef={inputRef}
-              replyTo={replyToMessage}
-              onCancelReply={handleCancelReply}
-              dropActive={drop.active}
-              dropInto={drop.into}
-              onEditLastMessage={editLastMessage}
-              onWrite={onWrite}
-              // Also while it is being turned on: no files and no GIFs from then
-              {...(encryption.marked || !can.files
-                ? { encrypted: encryption.marked ? { label: words.encryptedMessageTo(otherName) } : {} }
-                : {})}
-            />
-            </>
+            >
+              {!boxed && (
+                <>
+                  {encryption.marked && view?.nobodyCanRead && <ChatLine tone="neutral" title={words.nobodyCanRead(otherName)} />}
+                  <TurningNotice encryption={encryption} />
+                  {restarted && (
+                    <Stack direction="row" gap="xs" justify="center">
+                      <Button variant="text" size="sm" startIcon={<Icon name="RotateCcw" size="sm" />} onClick={() => setRestartOpen(true)}>
+                        {words.startedOverLine(otherName)}
+                      </Button>
+                    </Stack>
+                  )}
+                </>
+              )}
+              <ChatComposer
+                target={{ kind: 'dm', dmGroupId }}
+                me={conversation.me}
+                inputRef={inputRef}
+                replyTo={replyToMessage}
+                onCancelReply={handleCancelReply}
+                dropActive={!boxed && drop.active}
+                dropInto={boxed ? undefined : drop.into}
+                onEditLastMessage={editLastMessage}
+                onWrite={onWrite}
+                // Also while it is being turned on: no files and no GIFs from then
+                {...(encryption.marked || !can.files
+                  ? { encrypted: encryption.marked ? { label: words.encryptedMessageTo(otherName) } : {} }
+                  : {})}
+              />
+            </ComposerArea>
           )
         }
       />
       <NoteDialog title={note?.title ?? ''} lines={note?.lines ?? []} open={note !== null} onClose={() => setNote(null)} />
       <UseDevicesDialog
-        name={useDevices?.user === conversation.me ? null : otherName}
+        name={useDevices?.offer.user === conversation.me ? null : otherName}
         open={useDevices !== null}
         onClose={() => setUseDevices(null)}
-        onConfirm={() => useDevices && void encryption.useServerDevices(useDevices)}
+        onConfirm={() => useDevices && void encryption.useServerDevices(useDevices.offer, useDevices.message)}
       />
       <StartOverDialog startOver={startOver} />
       <StartedOverDialog name={otherName} open={restartOpen} onClose={() => setRestartOpen(false)} />

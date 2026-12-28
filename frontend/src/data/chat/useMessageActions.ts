@@ -294,6 +294,8 @@ export function useMessageActions(
     if (!message.channelId && !message.directMessageGroupId) return Promise.resolve();
     // A second Enter while saving joins the save under way.
     if (saveRef.current) return saveRef.current.done ?? Promise.resolve();
+    // The other device's text was never shown: nothing is saved over it
+    if (editConflict && editConflict.stored === null) return Promise.resolve();
     const save: { done?: Promise<void> } = {};
     saveRef.current = save;
     const wanted = () => saveRef.current === save;
@@ -344,8 +346,8 @@ export function useMessageActions(
           // Another device saved meanwhile: its text is in the row, mine stays in the field
           if (result.type === 'conflict') {
             if (!wanted()) return;
-            editBase.current = result.stored.revision ?? undefined;
             const open = !result.stored.sealedState || result.stored.sealedState.state === 'open';
+            if (open) editBase.current = result.stored.revision ?? undefined;
             setEditConflict({ stored: open ? spansToText(result.stored.spans) : null });
             return;
           }
@@ -367,7 +369,7 @@ export function useMessageActions(
       }
     })();
     return save.done;
-  }, [message, editText, editAttachments, updateMessageApi, limit, queryClient, editChannelName]);
+  }, [message, editText, editAttachments, updateMessageApi, limit, queryClient, editChannelName, editConflict]);
 
   const handleEditCancel = useCallback(() => {
     saveRef.current = null;

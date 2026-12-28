@@ -175,7 +175,7 @@ type Tap =
   | { what: 'cancel_turn'; chat: string; with: string }
   | { what: 'write_readable'; chat: string; with: string; record: Point | null }
   /** "Use the devices the server has now": exactly the heads that were shown. */
-  | { what: 'use_devices'; offer: DevicesOffer }
+  | { what: 'use_devices'; offer: DevicesOffer; message: string | null }
   /** The one tap that carries text, and only between this browser's tabs. Never logged. */
   | { what: 'send'; request: SendRequest }
   /** An unsent message was deleted. */
@@ -297,6 +297,22 @@ const WAITS_FOR: Readonly<Record<Action['type'], readonly Action['type'][]>> = {
 };
 
 const NO_ANSWER = { ok: false, status: null, code: null } as const;
+
+/** `next`, with every view that says what it said before kept as the object it was. */
+function keptChats(
+  before: E2eeSnapshot['chats'] | undefined,
+  next: E2eeSnapshot['chats'],
+): E2eeSnapshot['chats'] {
+  if (!before) return next;
+  let same = Object.keys(before).length === Object.keys(next).length;
+  const kept: Record<string, ChatView> = {};
+  for (const [id, view] of Object.entries(next)) {
+    const old = before[id];
+    kept[id] = old && JSON.stringify(old) === JSON.stringify(view) ? old : view;
+    same &&= kept[id] === old;
+  }
+  return same ? before : kept;
+}
 
 const refusedAnswer = (reply: { status: number | null; code: string | null }): TapAnswer => ({
   type: 'refused',
@@ -809,8 +825,8 @@ export class DeviceEngine {
     return this.tap({ what: 'send', request });
   }
 
-  useServerDevices(offer: DevicesOffer): Promise<TapAnswer | null> {
-    return this.tap({ what: 'use_devices', offer });
+  useServerDevices(offer: DevicesOffer, message: string | null = null): Promise<TapAnswer | null> {
+    return this.tap({ what: 'use_devices', offer, message });
   }
 
   drop(message: string): Promise<TapAnswer | null> {
@@ -872,7 +888,7 @@ export class DeviceEngine {
       }
       if (tap.what === 'use_devices') {
         // The rules refuse it as stale if anything shown has moved on
-        return change({ type: 'tap_use_server_devices', ...tap.offer, message: null });
+        return change({ type: 'tap_use_server_devices', ...tap.offer, message: tap.message });
       }
       if (tap.what === 'drop') return change({ type: 'done', message: tap.message });
       if (tap.what === 'dismiss') {
@@ -1274,8 +1290,14 @@ export class DeviceEngine {
     };
   }
 
-  private publishAs(snapshot: E2eeSnapshot): void {
-    if (JSON.stringify(snapshot) === JSON.stringify(this.snapshot)) return;
+  private publishAs(next: E2eeSnapshot): void {
+    if (JSON.stringify(next) === JSON.stringify(this.snapshot)) return;
+    // What did not change stays the same object, so that screens reading it are not drawn again
+    const leader = next.leader && {
+      ...next.leader,
+      chats: keptChats(this.snapshot.leader?.chats, next.leader.chats),
+    };
+    const snapshot = { ...next, chats: keptChats(this.snapshot.chats, next.chats), leader };
     this.snapshot = snapshot;
     if (snapshot.phase !== 'follower') {
       this.channel?.postMessage({ type: 'snapshot', snapshot, from: this.tab } satisfies Followed);

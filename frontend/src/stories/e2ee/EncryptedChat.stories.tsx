@@ -31,7 +31,8 @@ interface Rows {
   more?: readonly object[];
 }
 
-function handlers(name: string, rows: Rows = {}, sealedFrom = false): HttpHandler[] {
+/** `sealed`: the ages, in minutes, between which the chat was on. */
+function handlers(name: string, rows: Rows = {}, sealed?: readonly [number, number]): HttpHandler[] {
   const person = (id: string) => ({
     id,
     username: id === 'me' ? 'alexk' : 'gracie',
@@ -63,7 +64,7 @@ function handlers(name: string, rows: Rows = {}, sealedFrom = false): HttpHandle
     replyTo: null,
     webhook: null,
     // After the chat was turned on, what was written is sealed, and open here
-    ...(sealedFrom && minutes < 60 ? { sealedState: opened('open') } : {}),
+    ...(sealed && minutes > sealed[0] && minutes < sealed[1] ? { sealedState: opened('open') } : {}),
     ...rows.over?.[n],
   });
   const more = (rows.more ?? []).map((extra, i) => ({
@@ -246,11 +247,15 @@ function encryptedInbox(): HttpHandler[] {
   ];
 }
 
+/** On since an hour ago; or on from 100 minutes ago until 10 minutes ago, when it was turned off. */
+const sealedAges = (mode: ChatView['mode'] | undefined): readonly [number, number] | undefined =>
+  mode === 'encrypted' ? [0, 60] : mode === 'asked' ? [10, 100] : undefined;
+
 const story = (state: State = {}) =>
   defineComponent(bigCommunityScenario, () => <Screen state={state} />, {
     maxWidth: false,
     extraHandlers: [
-      ...handlers(state.name ?? 'gracie', state.rows, state.view?.mode === 'encrypted'),
+      ...handlers(state.name ?? 'gracie', state.rows, sealedAges(state.view?.mode)),
       ...(state.path ? encryptedInbox() : []),
       ...loungeInboxHandlers,
       ...loungeCommunityHandlers,
@@ -279,11 +284,14 @@ export const Asked = story({ view: asked(THEM) });
 export const AskedLight = story({ view: asked(THEM), mode: 'light' });
 export const AskedLongName = story({ view: asked(THEM), name: LONG });
 export const OffElsewhere = story({ view: asked('me') });
+/** "Turn it back on" was pressed: the record isn't stored yet. */
+export const AskedTurningOn = story({ view: { ...asked(THEM), turning: 'on' } });
 export const Finishing = story({ view: { finishing: true } });
 export const Waiting = story({ view: encrypted, snapshot: { phase: 'waiting' } });
 export const WaitingLight = story({ view: encrypted, snapshot: { phase: 'waiting' }, mode: 'light' });
 export const StoppedStartedOver = story({ view: encrypted, snapshot: { phase: 'stopped', why: 'started_over' } });
 export const StoppedForked = story({ view: encrypted, snapshot: { phase: 'stopped', why: 'forked' } });
+export const NotMeDialog = story({ view: encrypted, snapshot: { phase: 'stopped', why: 'started_over' }, press: ["It wasn't me"] });
 export const StoppedRemoved = story({ view: encrypted, snapshot: { phase: 'stopped', why: 'removed' } });
 export const NoKeys = story({ view: encrypted, snapshot: { phase: 'unreadable', why: 'unreadable' }, noEngine: 'no_keys' });
 export const TooOld = story({ view: encrypted, snapshot: { phase: 'stopped', why: 'no_web_locks' }, noEngine: 'too_old' });
@@ -333,6 +341,8 @@ const unsent = (...blocked: object[]) => ({
   view: encrypted,
   rows: { more: blocked.map((why, i) => failed(`message ${i + 1}`, why)) },
 });
+export const UnsentFiles = story(unsent({ why: 'files' }));
+export const UnsentWaiting = story({ ...unsent({ why: 'waiting' }, { why: 'stopped' }), snapshot: { phase: 'waiting' } });
 export const UnsentStartedOver = story(unsent({ why: 'started_over', user: THEM }, { why: 'started_over', user: THEM }));
 export const UnsentChecking = story(unsent({ why: 'checking', user: THEM }, { why: 'server_lost', user: THEM }));
 export const UnsentRemoving = story(unsent({ why: 'removing' }, { why: 'no_record' }));

@@ -123,7 +123,7 @@ export const noListUnsent = (name: string | null) =>
   name === null
     ? COULD_NOT_SEND
     : `Not sent. ${name} needs to open an updated Semaphore Chat first.`;
-export const WAITING_UNSENT = 'To read this, open Semaphore Chat on a device you already use and tap Yes.';
+export const WAITING_UNSENT = 'Not sent. Say yes on your other device first.';
 export const USE_SERVER_DEVICES = 'Use the devices the server has now';
 export const useDevicesWarning = (name: string | null) =>
   name === null
@@ -137,6 +137,14 @@ export const EDITED_ELSEWHERE = 'You changed this message on another device';
 export const IT_NOW_SAYS = 'It now says:';
 export const KEEP_THAT = 'Keep that one';
 export const SAVE_MINE = 'Save mine';
+export const NEW_TEXT_NOT_OPEN = "Its new text isn't open here yet.";
+export const CHANGED_MEANWHILE = 'This changed meanwhile. Look again.';
+
+// "It wasn't me"
+export const NOT_ME_TITLE = 'Check your devices';
+export const NOT_ME_BODY =
+  "Someone may be signed in as you. Look through your devices and sign out any you don't know. Then start over.";
+export const SEE_DEVICES = 'See my devices';
 
 /** What the server puts in a notification of an encrypted message (backend/src/messages/sealed.constants.ts). */
 export const SEALED_NOTIFICATION_TEXT = 'New encrypted message';

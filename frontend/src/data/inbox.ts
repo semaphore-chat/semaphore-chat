@@ -210,7 +210,7 @@ export function isMentionNotification(notification: NotificationDto): boolean {
 /** An encrypted message's notification carries only the server's fixed text. */
 function mentionWords(notification: NotificationDto): string {
   const words = plainText(notification.message?.spans);
-  return words === SEALED_NOTIFICATION_TEXT ? ENCRYPTED_MESSAGE : words;
+  return notification.directMessageGroupId && words === SEALED_NOTIFICATION_TEXT ? ENCRYPTED_MESSAGE : words;
 }
 
 /** A notification as a Mentions row. Pure. */

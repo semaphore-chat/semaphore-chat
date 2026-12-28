@@ -178,8 +178,8 @@ export function e2eeWriteReadable(
 }
 
 /** "Use the devices the server has now", for what was shown. `stale`: look again. */
-export function e2eeUseDevices(offer: DevicesOffer): Promise<TapAnswer | null> {
-  return engine?.useServerDevices(offer) ?? Promise.resolve(null);
+export function e2eeUseDevices(offer: DevicesOffer, message?: string): Promise<TapAnswer | null> {
+  return engine?.useServerDevices(offer, message) ?? Promise.resolve(null);
 }
 
 /** "Try again": the device and the chats' records are looked at anew. */
