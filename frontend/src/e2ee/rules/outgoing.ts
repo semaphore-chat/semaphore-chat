@@ -199,6 +199,7 @@ export type Opening = 'open' | 'waiting' | 'too_new' | 'damaged';
 /** What the readers found for a row. */
 export interface Seals {
   author_known: boolean;
+  /** There is a seal of the key for this device, and it opens. */
   sealed: boolean;
   too_new: boolean;
   damaged: boolean;
