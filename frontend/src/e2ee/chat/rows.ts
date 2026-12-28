@@ -191,3 +191,6 @@ export function applyOpened(row: Message, opened: Message): Message {
     editedAt: opened.editedAt,
   };
 }
+
+/** Whether a row's text is here to be edited, quoted or copied: not for an encrypted one that isn't open. */
+export const rowOpen = (row: Message): boolean => !row.sealedState || row.sealedState.state === 'open';

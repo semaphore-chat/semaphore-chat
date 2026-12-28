@@ -37,6 +37,7 @@ import {
 import { copyToClipboard } from '../../../../utils/clipboard';
 import { getMessageActionModel, type MessageActionId } from '../../../../data/chat/messageActionModel';
 import { useMessageActions } from '../../../../data/chat/useMessageActions';
+import { isEncryptedChat } from '../../../../data/chat/dmSend';
 import { findCachedChannel } from '../../../../hooks/useChannelMentionTarget';
 import { useMessagePermissions } from '../../../../hooks/useMessagePermissions';
 import type { Message } from '../../../../types/message.type';
@@ -187,7 +188,9 @@ function ActionsFor({
   const model = getMessageActionModel({
     message,
     channelName: (id) => findCachedChannel(queryClient, id)?.name,
-    canEdit: permissions.canEdit && !optimistic,
+    // In an encrypted chat only an encrypted message can be edited
+    canEdit:
+      permissions.canEdit && !optimistic && (!!message.sealedState || !isEncryptedChat(message.directMessageGroupId)),
     canDelete: permissions.canDelete && !optimistic,
     canPin: permissions.canPin && !optimistic,
     // The Menu's Add reaction is the emoji picker; the Sheet has More reactions beside its quick reactions instead.

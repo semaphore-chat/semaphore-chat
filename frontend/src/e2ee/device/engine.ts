@@ -38,7 +38,9 @@ import {
   note,
   noteOwed,
   chatIds,
+  drafts,
   finishing,
+  finishingUnknown,
   noteFactOf,
   own,
   person,
@@ -55,7 +57,9 @@ import {
   type Point,
   type State,
   type Task,
+  type Unsaved,
 } from '../rules';
+import { Outbox, type OutboxHost, type SendRequest } from '../chat/outbox';
 import type { DeviceApi, ListProof, Reply } from './api';
 import {
   boundedApi,
@@ -167,6 +171,10 @@ type Tap =
   | { what: 'turn'; chat: string; with: string; on: boolean }
   | { what: 'cancel_turn'; chat: string; with: string }
   | { what: 'write_readable'; chat: string; with: string; record: Point | null }
+  /** The one tap that carries text, and only between this browser's tabs. Never logged. */
+  | { what: 'send'; request: SendRequest }
+  /** An unsent message was deleted. */
+  | { what: 'drop'; message: string }
   | ChatNote;
 
 /** What a tab only tells the one that does the work; told again until it was heard. */
@@ -191,6 +199,8 @@ const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
   turn: true,
   cancel_turn: true,
   write_readable: true,
+  send: true,
+  drop: true,
   open_chat: true,
   headers: true,
   bad_seal: true,
@@ -368,6 +378,13 @@ export class DeviceEngine {
   private sending = new Set<string>();
   private unanswered = false;
 
+  private readonly outbox: Outbox;
+  /** Sends waiting for a chat's records, or for a new connection. */
+  private checkWaiters = new Map<string, Set<() => void>>();
+  private connectWaiters = new Set<() => void>();
+  /** Drafts an earlier leading tab left are dropped once: their text is in other tabs or gone. */
+  private droppedDrafts = false;
+
   private snapshot: E2eeSnapshot = { ...OFF_SNAPSHOT, phase: 'starting' };
   private listeners = new Set<() => void>();
   private channel: BroadcastChannel | null = null;
@@ -389,6 +406,67 @@ export class DeviceEngine {
     this.renewCut();
     this.api = boundedApi(cuttable(deps.api, () => this.cut), deps.callTimeout ?? CHAT_CALL_MS);
     this.host = this.chatHost();
+    this.outbox = new Outbox(this.outboxHost());
+  }
+
+  private outboxHost(): OutboxHost {
+    return {
+      userId: this.deps.userId,
+      api: this.api,
+      book: this.book,
+      step: (until, work) => this.command(until, false, work),
+      state: () => this.state,
+      keys: () => this.keys,
+      people: () => this.host.people(),
+      change: (event) => this.change(event),
+      commit: (make) => this.commit(make),
+      refresh: (chat, withUser) => this.refresh(chat, withUser),
+      registerAgain: () => {
+        this.host.registerAgain();
+        this.needSync = true;
+      },
+      whenChecked: (chat, withUser, ms) => this.whenChecked(chat, withUser, ms),
+      reconnected: (ms) => this.nextConnection(ms),
+    };
+  }
+
+  private whenChecked(chat: string, withUser: string, ms: number): Promise<void> {
+    this.openChat(chat, withUser);
+    if (this.checkedChats.has(chat)) return Promise.resolve();
+    return new Promise((resolve) => {
+      const waiters = this.checkWaiters.get(chat) ?? new Set();
+      this.checkWaiters.set(chat, waiters);
+      const done = () => {
+        clearTimeout(timer);
+        waiters.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      waiters.add(done);
+    });
+  }
+
+  private nextConnection(ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const done = (yes: boolean) => {
+        clearTimeout(timer);
+        this.connectWaiters.delete(connected);
+        resolve(yes);
+      };
+      const connected = () => done(true);
+      const timer = setTimeout(() => done(false), ms);
+      this.connectWaiters.add(connected);
+    });
+  }
+
+  /** What a refused send asks for, done at once: the send goes on only after it. */
+  private async refresh(chat: string, withUser: string): Promise<void> {
+    await this.sync();
+    await this.readOther(withUser);
+    await fetchRecords(this.host, chat);
+    for (const task of this.state ? todo(this.state) : []) {
+      if (task.do.type === 'hand_back_records' && task.do.chat === chat) await this.runTask(task);
+    }
   }
 
   private chatHost(): ChatHost {
@@ -408,7 +486,10 @@ export class DeviceEngine {
         return () => this.connection === connection && this.wanted.get(chat) === wish;
       },
       took: (chat, log, accepted, current) => {
-        if (current) this.checkedChats.add(chat);
+        if (current) {
+          this.checkedChats.add(chat);
+          for (const done of [...(this.checkWaiters.get(chat) ?? [])]) done();
+        }
         // Only a log longer than any before ends the pauses: any other answer can be had at will
         if (accepted > (this.longest.get(chat) ?? 0)) {
           this.longest.set(chat, accepted);
@@ -585,6 +666,7 @@ export class DeviceEngine {
     }
     this.connection += 1;
     this.checkedChats.clear();
+    for (const connected of [...this.connectWaiters]) connected();
     for (const chat of this.opened.keys()) {
       this.wanted.set(chat, {});
       this.retries.delete(`records:${chat}`);
@@ -688,6 +770,15 @@ export class DeviceEngine {
     return this.tap({ what: 'history', device });
   }
 
+  /** Send or edit a message of a DM. */
+  send(request: SendRequest): Promise<TapAnswer | null> {
+    return this.tap({ what: 'send', request });
+  }
+
+  drop(message: string): Promise<TapAnswer | null> {
+    return this.tap({ what: 'drop', message });
+  }
+
   startOver(proof: ListProof | null): Promise<TapAnswer | null> {
     return this.tap({ what: 'start_over', proof });
   }
@@ -718,6 +809,10 @@ export class DeviceEngine {
       this.takeNote(tap);
       return Promise.resolve({ type: 'none' });
     }
+    // Its steps go into the loop one by one: the loop is not held for the whole send
+    if (tap.what === 'send') {
+      return this.leading ? this.outbox.send(tap.request, until) : Promise.resolve(null);
+    }
     const change = (event: Event) => this.change(event, {}, true, until);
     const leaving = tap.what === 'sign_out';
     if (leaving) this.interrupt();
@@ -736,6 +831,7 @@ export class DeviceEngine {
         if (tap.what === 'cancel_turn') return change({ type: 'tap_cancel_turn', ...to });
         return change({ type: 'tap_write_readable', ...to, record: tap.record });
       }
+      if (tap.what === 'drop') return change({ type: 'done', message: tap.message });
       if (tap.what === 'dismiss') {
         const task = this.state && todo(this.state).find((item) => item.id === tap.id);
         if (!task || task.do.type !== 'tell') return { type: 'none' };
@@ -753,17 +849,25 @@ export class DeviceEngine {
     });
   }
 
+  /** By chat: the sends this tab handed on that have no answer yet. */
+  private handed = new Map<string, number>();
+
   private forward(tap: Tap, until: number, limit: number): Promise<TapAnswer | null> {
     const channel = this.channel;
     if (channel === null || this.stopping.signal.aborted) return Promise.resolve(null);
+    // A send waits its turn behind the chat's others, so its answer may take as long as theirs too
+    const chat = tap.what === 'send' ? tap.request.chat : null;
+    const ahead = chat === null ? 0 : (this.handed.get(chat) ?? 0);
+    if (chat !== null) this.handed.set(chat, ahead + 1);
     const request = crypto.randomUUID();
     return new Promise((resolve) => {
       const answer = (value: TapAnswer | null) => {
         clearTimeout(timer);
         this.sent.delete(request);
+        if (chat !== null) this.handed.set(chat, this.handed.get(chat)! - 1);
         resolve(value);
       };
-      const timer = setTimeout(() => answer(null), limit);
+      const timer = setTimeout(() => answer(null), limit * (ahead + 1));
       this.sent.set(request, answer);
       channel.postMessage({ type: 'tap', request, tap, until } satisfies Followed);
     });
@@ -784,11 +888,7 @@ export class DeviceEngine {
    * Run `work` in the loop. Null, with nothing done, if it can't start before `until`; with
    * `bounded`, null from then on even if it is still running.
    */
-  private command(
-    until: number,
-    bounded: boolean,
-    work: () => Promise<TapAnswer | null>,
-  ): Promise<TapAnswer | null> {
+  private command<T>(until: number, bounded: boolean, work: () => Promise<T>): Promise<T | null> {
     const { phase, why } = this.snapshot;
     // No loop here to take it
     if (this.stopping.signal.aborted || phase === 'follower' || why === 'no_web_locks') {
@@ -1324,6 +1424,10 @@ export class DeviceEngine {
     }
     await this.adopt(loaded);
     this.needSync = true;
+    if (!this.droppedDrafts) {
+      for (const message of drafts(this.state!)) await this.change({ type: 'done', message });
+      this.droppedDrafts = true;
+    }
     this.keepStorage();
   }
 
@@ -1381,9 +1485,19 @@ export class DeviceEngine {
     again = true,
     until = Infinity,
   ): Promise<Answer | null> {
+    return this.commit((state) => apply(state, event), patch, again, until);
+  }
+
+  /** `change` for anything of the rules that gives a state to be saved. */
+  private async commit<T>(
+    make: (state: State) => Unsaved<T>,
+    patch: RecordPatch = {},
+    again = true,
+    until = Infinity,
+  ): Promise<T | null> {
     for (let round = 0; round < 3; round++) {
       if (this.state === null || Date.now() >= until) return null;
-      let unsaved = apply(this.state, event);
+      let unsaved = make(this.state);
       this.state = null;
       for (let attempt = 0; ; attempt++) {
         const result = await unsaved.save(async (text, number, stored) => {
@@ -2277,6 +2391,7 @@ export class DeviceEngine {
       lastingStorage: this.lasting,
       leader: null,
       chats: this.chatViews(state),
+      finishingUnknown: finishingUnknown(state),
       saves: this.saves,
       unanswered: false,
     });

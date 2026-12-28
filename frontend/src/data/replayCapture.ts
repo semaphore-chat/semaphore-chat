@@ -30,6 +30,7 @@ import type { DirectMessageGroup } from '../types/direct-message.type';
 import { logger } from '../utils/logger';
 import { addClipJob, unwatchClipJob } from './replayClipJobs';
 import { defaultClipName } from './clips';
+import { CLIPS_NOT_ENCRYPTED, guardDm } from './chat/dmSend';
 
 export type ReplayMinutes = 1 | 2 | 5 | 10;
 export type ReplayDestination = 'library' | 'channel' | 'dm' | 'download';
@@ -227,6 +228,16 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
             ...(destination === 'channel' && { targetChannelId: channelId }),
             ...(destination === 'dm' && { targetDirectMessageGroupId: dmGroupId }),
           };
+
+      if (destination === 'dm') {
+        try {
+          const held = guardDm(dmGroupId, CLIPS_NOT_ENCRYPTED);
+          if (held) await held;
+        } catch (error) {
+          showNotice(replayErrorMessage(error, CLIPS_NOT_ENCRYPTED), 'error');
+          return;
+        }
+      }
 
       const clipName = name.trim() || defaultClipName(new Date());
       // The clips there were before this one, to know it by if its event is lost

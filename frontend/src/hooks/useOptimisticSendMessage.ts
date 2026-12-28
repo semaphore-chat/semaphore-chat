@@ -31,6 +31,7 @@ import {
 import { EMPTY_MESSAGE_FIELDS, type Message } from "../types/message.type";
 import { isDeletedWhileSending, newSendIdentity } from "../utils/sendAck";
 import { isUnansweredSend, slowmodeWaitNow } from "../data/slowmode";
+import { forgetDmSend } from "../data/chat/dmSend";
 
 // reconcileAfterSend and the in-flight guard live in utils/optimisticSend.ts,
 // shared with the attachment sender (utils/attachmentSend.ts).
@@ -216,6 +217,7 @@ export function removeOptimisticRow(queryClient: QueryClient, message: Message):
   const clientId = message.clientId;
   if (!clientId) return;
   discardAttachmentSend(clientId);
+  if (message.directMessageGroupId && message.clientNonce) forgetDmSend(message.clientNonce);
   queryClient.setQueryData<MessagesInfiniteData>(messagesQueryKeyFor(contextType, contextId), (old) =>
     removeOptimisticMessage(old, clientId),
   );

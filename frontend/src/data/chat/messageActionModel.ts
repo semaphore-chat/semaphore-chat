@@ -6,6 +6,7 @@
  * them).
  */
 
+import { rowOpen } from '../../e2ee/chat/rows';
 import { stripUnpairedBidi } from '../../utils/bidi';
 import type { Message } from '../../types/message.type';
 import { spansToText } from '../../utils/mentionParser';
@@ -89,9 +90,11 @@ export function getMessageActionModel(config: MessageActionConfig): MessageActio
   } = config;
 
   const actions: MessageActionModelItem[] = [];
+  // An encrypted row that isn't open has no text to edit, quote or copy
+  const open = rowOpen(message);
 
   // Reply actions
-  if (handlers.onQuoteReply) {
+  if (handlers.onQuoteReply && open) {
     const onQuoteReply = handlers.onQuoteReply;
     actions.push({
       key: 'reply',
@@ -100,7 +103,7 @@ export function getMessageActionModel(config: MessageActionConfig): MessageActio
       run: () => onQuoteReply(),
     });
   }
-  if (canThread) {
+  if (canThread && open) {
     actions.push({
       key: 'reply-in-thread',
       label: 'Reply in Thread',
@@ -119,7 +122,7 @@ export function getMessageActionModel(config: MessageActionConfig): MessageActio
     });
   }
 
-  if (canEdit) {
+  if (canEdit && open) {
     actions.push({
       key: 'edit',
       label: 'Edit Message',
@@ -135,8 +138,8 @@ export function getMessageActionModel(config: MessageActionConfig): MessageActio
       run: () => (isPinned ? handlers.onUnpin() : handlers.onPin()),
     });
   }
-  // Copy — always available
-  actions.push({
+  // Copy — whenever there is text to copy
+  if (open) actions.push({
     key: 'copy',
     label: 'Copy Message Content',
     group: 'copy',

@@ -5,14 +5,26 @@
  */
 import type { Socket } from "socket.io-client";
 import { ErrorCode, type SendAck } from "@semaphore-chat/shared";
+import type { Message } from "../types/message.type";
 import { randomUuid } from "./deviceId";
+import { logger } from "./logger";
 
 export const SEND_ACK_TIMEOUT_MS = 10000;
+
+/** No connection to send over. */
+export class SocketNotConnectedError extends Error {
+  constructor() {
+    super("Socket not connected. Please check your connection and try again.");
+    this.name = "SocketNotConnectedError";
+  }
+}
 
 export interface SendResult {
   success: boolean;
   messageId?: string;
   error?: Error;
+  /** The stored message, where the answer brought it (an encrypted chat's send). */
+  message?: Message;
 }
 
 /** No answer at all: the server may hold the message since that attempt. */
@@ -35,6 +47,23 @@ export function readSendAck(ack: SendAck): SendResult {
   if (ack.ok) return { success: true, messageId: ack.messageId };
   const { errorCode, message, retryAfterMs } = ack.error;
   return { success: false, error: new SendFailedError(errorCode, message, retryAfterMs) };
+}
+
+/** Null while connected (nothing to wait for); else whether it connects within `timeoutMs`. */
+export function waitForConnection(socket: Socket, timeoutMs: number): Promise<boolean> | null {
+  if (socket.connected) return null;
+  logger.warn("[send] Socket disconnected, waiting for reconnection...");
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      socket.off('connect', onConnect);
+      resolve(false);
+    }, timeoutMs);
+    const onConnect = () => {
+      clearTimeout(timeout);
+      resolve(true);
+    };
+    socket.once('connect', onConnect);
+  });
 }
 
 /** Emits a send and resolves with its outcome. Never rejects. */

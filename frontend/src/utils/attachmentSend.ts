@@ -71,6 +71,7 @@ import { UploadAbortedError, UploadHttpError, uploadFileWithProgress } from "./u
 import { setUpdateUploading } from "./swUpdate";
 import { getHttpStatus } from "./httpError";
 import { applyToMessage, replacedBy } from "../socket-hub/messageSync";
+import { guardDm } from "../data/chat/dmSend";
 import { VoiceSessionType } from "../contexts/VoiceContext";
 import { logger } from "./logger";
 import { recordSlowmodeSavedSend } from "../data/slowmode";
@@ -217,12 +218,20 @@ function writeMessage(clientId: string, message: Message): void {
   if (runtime) void applyToMessage(runtime.queryClient, message, replacedBy(message));
 }
 
+/** Throws, or resolves, before a file of a DM goes out; nothing to wait for elsewhere. */
+function guardUpload(clientId: string): Promise<void> | void {
+  const runtime = runtimes.get(clientId);
+  if (runtime?.contextType === VoiceSessionType.Dm) return guardDm(runtime.contextId);
+}
+
 async function attach(clientId: string, localId: string): Promise<void> {
   await enqueue(clientId, async () => {
     const entry = getPendingUpload(clientId);
     const file = findFile(clientId, localId);
     if (!entry?.messageId || !file?.fileId || file.status !== "attaching") return;
     try {
+      const held = guardUpload(clientId);
+      if (held) await held;
       const { data } = await messagesControllerAddAttachment({
         path: { id: entry.messageId },
         body: { fileId: file.fileId },
@@ -257,6 +266,9 @@ async function upload(clientId: string, localId: string): Promise<void> {
   updatePendingFile(clientId, localId, { status: "uploading", progress: 0, error: null });
   let fileId: string;
   try {
+    // Readable files go into no chat that is, or may be, encrypted
+    const held = guardUpload(clientId);
+    if (held) await held;
     const uploaded = await uploadFileWithProgress(file.file, {
       resourceType: "MESSAGE_ATTACHMENT",
       resourceId: entry.messageId,
