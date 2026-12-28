@@ -149,6 +149,10 @@ interface ComposerOptions {
   onEditLastMessage?: () => boolean;
   /** Files can't go into this conversation at all, and why (an encrypted chat). Queued ones stay; nothing is sent. */
   filesRefused?: string;
+  /** An encrypted chat's own limit: why this can't go, or null. Nothing is sent while it says something. */
+  tooLong?: (spans: Span[], replyToId: string | null) => string | null;
+  /** The message being replied to, which the limit counts in. */
+  replyToId?: string | null;
 }
 
 export function useChannelComposer({
@@ -160,6 +164,8 @@ export function useChannelComposer({
   onCancelReply,
   onEditLastMessage,
   filesRefused,
+  tooLong,
+  replyToId = null,
   ...targetArgs
 }: UseChannelComposerOptions) {
   const target = resolveChatTarget(targetArgs as ChatTargetArgs);
@@ -301,6 +307,10 @@ export function useChannelComposer({
   }, [text, userMentions, channelMentions, aliasMentions, emojiMentions]);
   const limit = useMessageLimit();
   const length = useMemo(() => draftLength(spans, limit), [spans, limit]);
+  const tooLongNow = useMemo(
+    () => (text.trim() === '' ? null : (tooLong?.(spans, replyToId) ?? null)),
+    [tooLong, spans, replyToId, text],
+  );
 
   // --- Send ---
   const sendingRef = useRef(false);
@@ -312,7 +322,7 @@ export function useChannelComposer({
     // Nothing is thrown away: the files stay until they are taken out
     if (filesRefused && selected.length > 0) return onError(filesRefused);
     // Over the limit the server refuses it: Send is off and Enter does nothing (the counter says why).
-    if (length.over) return;
+    if (length.over || tooLongNow) return;
     // One send at a time, until the server answers (the old composer's rule, which optimistic sends rely on).
     if (sendingRef.current) return;
     sendingRef.current = true;
@@ -352,7 +362,7 @@ export function useChannelComposer({
       sendingRef.current = false;
       setSending(false);
     }
-  }, [files, text, spans, length.over, isChannel, id, send, sendTypingStop, clearDraft, setText, closeMentions, onError, keepUntilSent, filesRefused]);
+  }, [files, text, spans, length.over, isChannel, id, send, sendTypingStop, clearDraft, setText, closeMentions, onError, keepUntilSent, filesRefused, tooLongNow]);
 
   const { handleKeyPress } = useComposerKeys({
     inputRef: inputRef as RefObject<HTMLInputElement | null>,
@@ -461,11 +471,12 @@ export function useChannelComposer({
     /** Whether the reader can write here (no notice): the pickers are offered only then. */
     canCompose,
     sending,
-    canSend: (text.trim() !== '' || files.selectedFiles.length > 0) && !length.over && slowmodeWait === null,
+    canSend: (text.trim() !== '' || files.selectedFiles.length > 0) && !length.over && !tooLongNow && slowmodeWait === null,
     /** Characters left, shown only in the last tenth of the limit (undefined hides it); negative is over. */
     counter: length.counter,
     /** Over the limit: nothing sends. */
     over: length.over,
+    tooLong: tooLongNow,
     remaining: length.remaining,
     notice: composerNotice(availability, blockedPartner),
     channelName: availability.channelName,

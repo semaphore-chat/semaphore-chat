@@ -82,3 +82,61 @@ export const NO_FILES = "Photos and files can't be sent in encrypted chats yet."
 export const NO_NEW_REACTIONS = "Reactions can't be added in encrypted chats yet.";
 export const FORKED_HINT = 'This can happen after the server was restored, or if someone has a device you removed.';
 export const STARTED_OVER_ELSEWHERE = 'Your encrypted chats were started over on another device.';
+
+// Marks on a row
+export const NOT_ENCRYPTED = 'Not encrypted';
+export const NOT_ENCRYPTED_DETAIL = "Not encrypted · we can't check who wrote this";
+export const REMOVED_DEVICE = 'Sent from a removed device';
+export const removedDeviceDetail = (name: string | null) =>
+  name === null
+    ? 'You removed this device from your list. If a message seems odd, check your devices in Settings.'
+    : `${name} removed this device from their list. If a message seems odd, ask ${name}.`;
+export const NOT_OPEN_YET = 'Not open yet';
+export const CANT_OPEN = "Can't open this message on this device";
+export const STILL_CANT_OPEN = "Still can't open this message";
+export const WHAT_HAPPENED = 'What happened?';
+export const WHY_TITLE = "Why it won't open";
+export const WHY_BODY =
+  "This message is damaged, or this device didn't get what it needs to open it. Your other devices may still show it.";
+export const whyAsk = (name: string) => `If not, ask ${name} to send it again.`;
+export const UPDATE_TO_READ = 'Update Semaphore Chat to read this';
+export const RELOAD = 'Reload';
+
+// An unsent message. `name`: the other person's; null stands for me.
+export const SEND = 'Send';
+export const WAITING_FOR_ON = 'Waiting until encryption is on.';
+export const COULD_NOT_SEND = "Couldn't send.";
+export const startedOverUnsent = (name: string | null) =>
+  name === null ? 'Not sent. Your encrypted chats were started over.' : `Not sent. ${name} started over on new devices.`;
+export const checkingUnsent = (name: string | null) =>
+  name === null
+    ? "Not sent. Your device list was changed, and the server doesn't show it yet."
+    : `Not sent. ${name} changed their devices, and the server doesn't show it yet.`;
+export const serverLostUnsent = (name: string | null) =>
+  name === null
+    ? 'Not sent. The server lost your device list.'
+    : `Not sent. The server lost some data. ${name} needs to open Semaphore Chat first.`;
+export const removingUnsent = (device: string | null) => `Not sent. ${device ?? 'A device'} is still being removed.`;
+export const NO_RECORD_UNSENT = "Not sent. Couldn't check this chat's encryption.";
+export const TURN_IT_ON = 'Turn it on';
+export const noListUnsent = (name: string | null) =>
+  name === null
+    ? COULD_NOT_SEND
+    : `Not sent. ${name} needs to open an updated Semaphore Chat first.`;
+export const WAITING_UNSENT = 'To read this, open Semaphore Chat on a device you already use and tap Yes.';
+export const USE_SERVER_DEVICES = 'Use the devices the server has now';
+export const useDevicesWarning = (name: string | null) =>
+  name === null
+    ? "Someone may be pretending to be you. If you aren't sure, check your other devices first."
+    : `Someone may be pretending to be ${name}. If you aren't sure, ask them another way first.`;
+export const USE_THEM = 'Use them';
+
+// Writing and editing
+export const TOO_LONG = 'This message is too long for an encrypted chat.';
+export const EDITED_ELSEWHERE = 'You changed this message on another device';
+export const IT_NOW_SAYS = 'It now says:';
+export const KEEP_THAT = 'Keep that one';
+export const SAVE_MINE = 'Save mine';
+
+/** What the server puts in a notification of an encrypted message (backend/src/messages/sealed.constants.ts). */
+export const SEALED_NOTIFICATION_TEXT = 'New encrypted message';

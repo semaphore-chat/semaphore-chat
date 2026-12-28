@@ -46,6 +46,7 @@ export function combineLoads(states: readonly LoadController[], hasRows: boolean
 /** "2 new messages, in call, online": what the row's trailing slot and avatar say, for its name. Pure. */
 export function dmTrailingLabel(dm: DmConversation): string | undefined {
   const parts = [
+    dm.encrypted ? 'encrypted' : null,
     dm.unread > 0 ? newMessages(dm.unread) : null,
     dm.inCall ? 'in call' : null,
     dm.presence === null ? null : presenceWord(dm.presence),

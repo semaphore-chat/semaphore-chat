@@ -11,6 +11,7 @@ import { formatClockTime, formatFullTimestamp, formatMessageTime } from '../../u
 import { formatFileSize } from '../../utils/format';
 import { isOptimisticMessageId } from '../../utils/messageCacheUpdaters';
 import { isUserMentioned } from './messageUtils';
+import { ENCRYPTED_MESSAGE } from './encryptionWords';
 
 /** The author as the row names them. */
 export interface RowAuthor {
@@ -145,8 +146,21 @@ export function replyBannerLine(spans: Message['spans']): string {
   return stripBidiOverrides(spansToText(spans).split('\n')[0]);
 }
 
-export function toQuoteView(replyTo: Message['replyTo']): QuoteView | null {
+export function toQuoteView(replyTo: Message['replyTo'], original?: Message): QuoteView | null {
   if (!replyTo) return null;
+  if (replyTo.sealed) {
+    // Of an encrypted message only the original this tab has opened says anything
+    const open = !!original && (!original.sealedState || original.sealedState.state === 'open');
+    const words = open ? original.spans.find((s) => s.type === SpanType.PLAINTEXT)?.text : ENCRYPTED_MESSAGE;
+    return {
+      id: replyTo.id,
+      authorId: original?.authorId ?? null,
+      webhookName: null,
+      app: false,
+      line: stripBidiOverrides(words ?? '') || 'Message',
+      deleted: !!original?.deletedAt,
+    };
+  }
   const deleted = !!replyTo.deletedAt;
   const line = stripBidiOverrides(replyTo.spans.find((s) => s.type === SpanType.PLAINTEXT)?.text ?? '') || 'Message';
   const webhookName = stripBidiOverrides(replyTo.webhook?.name ?? '') || null;

@@ -12,6 +12,8 @@ import {
   mayHandOver as mayHandOverData,
   mayRepair as mayRepairData,
   nobodyCanRead as nobodyCanReadData,
+  devicesOffer as devicesOfferData,
+  type DevicesOffer,
   opening as openingData,
   seen as seenData,
   type Opening,
@@ -42,6 +44,11 @@ export function newState(user: Id, device: Id, seal: Mark): State {
 
 export function own(state: State): Own {
   return data.own(readState(state));
+}
+
+export function devicesOffer(state: State, user: Id): DevicesOffer | null {
+  checkText(user, 'user');
+  return devicesOfferData(readState(state), user);
 }
 
 export function chat(state: State, chatId: Id): Chat | null {

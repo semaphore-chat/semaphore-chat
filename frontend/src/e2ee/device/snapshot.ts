@@ -1,6 +1,6 @@
 /** What the screens may read of this browser's device. Nothing secret is in it. */
 import type { SendAnswer } from '../chat/outbox';
-import type { Answer, Point, Seen, Tell } from '../rules';
+import type { Answer, DevicesOffer, Point, Seen, Tell } from '../rules';
 
 export type E2eePhase =
   /** The engine does not run: the server has encrypted chats off, or nobody is signed in. */
@@ -83,6 +83,8 @@ export interface ChatView {
   readonly checked: boolean;
   /** A list or a record of this chat is from a newer version: nothing is written here. */
   readonly tooNew?: boolean;
+  /** Whose devices can be taken as the server has them now, with what a tap has to say back. */
+  readonly offers?: readonly DevicesOffer[];
 }
 
 /** The answer to a tap: the rules', or how carrying it out went. */

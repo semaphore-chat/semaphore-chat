@@ -28,6 +28,12 @@ const Body = () => (
         <Button variant="soft">I don't have my other devices</Button>
       </ChatLine>
     </Row>
+    <Row label="A card with two ways out, stacked where they don't fit">
+      <ChatLine variant="card" title="pri turned encryption off" text="Your app has stopped sending until you choose.">
+        <Button variant="soft">Write without encryption</Button>
+        <Button variant="primary">Turn it back on</Button>
+      </ChatLine>
+    </Row>
   </ChatColumn>
 );
 

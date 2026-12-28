@@ -75,7 +75,7 @@ describe('the row in the details', () => {
 
   it('shows on and turning', () => {
     expect(details(e2eeChatView({ mode: 'encrypted' }))).toEqual({ state: 'on', canTurnOff: true, offFailed: false });
-    expect(details(e2eeChatView({ mode: 'asked', asked }))).toMatchObject({ canTurnOff: false });
+    expect(details(e2eeChatView({ mode: 'asked', asked }))).toEqual({ state: 'asked', asked, canChoose: true });
     expect(details(e2eeChatView({ turning: 'on' }))).toEqual({ state: 'turning', to: 'on' });
   });
 

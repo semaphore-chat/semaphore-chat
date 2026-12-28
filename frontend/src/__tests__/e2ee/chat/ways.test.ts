@@ -107,7 +107,7 @@ describe('pages', () => {
       presence: () => 'offline' as never,
       callDmGroupId: null,
     });
-    expect(shown.preview).toBe('Message');
+    expect(shown.preview).toBe('Encrypted message');
   });
 });
 

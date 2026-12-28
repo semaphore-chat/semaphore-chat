@@ -36,6 +36,7 @@ export function e2eeChatView(more: Partial<ChatView> = {}): ChatView {
     restarts: [],
     nobodyCanRead: false,
     checked: true,
+    offers: [],
     ...more,
   };
 }
@@ -84,9 +85,13 @@ export interface FakeAnswers {
   startOver?: TapAnswer | 'never';
   /** What a browser without an engine is told; by default it may write. */
   noEngine?: 'finishing_setup' | 'no_keys' | 'too_old';
+  /** As `user device`. */
+  removedDevices?: readonly string[];
+  /** That browser is told the server has records of the chat. */
+  encryptedRecords?: boolean;
 }
 
-export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none' }, settles = true, onNo, warn = true, startOver = { type: 'done' }, check, noEngine }: FakeAnswers = {}): FakeE2ee {
+export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none' }, settles = true, onNo, warn = true, startOver = { type: 'done' }, check, noEngine, encryptedRecords = false, removedDevices = [] }: FakeAnswers = {}): FakeE2ee {
   let current = snapshot;
   const listeners = new Set<() => void>();
   const set = (more: Partial<E2eeSnapshot>) => {
@@ -95,6 +100,7 @@ export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none'
   };
   const taps: unknown[][] = [];
   let allowed = false;
+  const removed: ReadonlySet<string> = new Set(removedDevices);
   const tap = (entry: unknown[], device?: string): Promise<TapAnswer | null> => {
     taps.push(entry);
     if (answer === 'never') return new Promise(() => {});
@@ -132,11 +138,14 @@ export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none'
     openChat: (chat, withUser) => void taps.push(['openChat', chat, withUser]),
     thatWasMe: () => tap(['thatWasMe']),
     again: () => void taps.push(['again']),
+    useServerDevices: (offer) => tap(['useDevices', offer]),
+    removed: () => removed,
+    subscribeRemoved: () => () => {},
     need: () => (current.phase === 'off' ? 'none' : 'engine'),
     withoutEngine: async (_why, _user, chat) => {
       if (!noEngine || allowed) return { leave: {} as never };
       taps.push(['withoutEngine', chat]);
-      return { blocked: noEngine };
+      return { blocked: noEngine, encrypted: encryptedRecords };
     },
     allowWithoutEngine: (user, chat) => {
       allowed = true;

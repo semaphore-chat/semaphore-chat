@@ -1,6 +1,6 @@
 /** Turning encryption on and off, in the details of a 1:1 (#1576). */
 import { useEffect, useRef, useState, type JSX } from 'react';
-import { Button, Card, Icon, ListRow, Stack, Text, useToasts } from '../../../kit';
+import { Button, Card, ChatLine, Icon, ListRow, Stack, Text, useToasts } from '../../../kit';
 import { useChatEncryption } from '../../../data/chat/useChatEncryption';
 import * as words from '../../../data/chat/encryptionWords';
 import { TurnOffDialog, TurnOnDialog } from '../screens/chat/EncryptionDialogs';
@@ -66,6 +66,24 @@ export function EncryptionDetails({ chat, other, me, name }: { chat: string; oth
             {details.reason === 'other' && <Stack direction="row" gap="sm">{retry(true)}</Stack>}
           </Card>
         );
+      case 'asked': {
+        const { user, device } = details.asked;
+        const title = user !== me ? words.offLine(name) : device === snapshot.deviceId ? words.OFF_BY_ME : words.OFF_ELSEWHERE;
+        return (
+          <ChatLine variant="card" title={title} text={words.STOPPED_SENDING}>
+            {details.canChoose && (
+              <>
+                <Button variant="soft" size="sm" loading={busy} onClick={() => void encryption.writeReadable()}>
+                  {words.WRITE_WITHOUT}
+                </Button>
+                <Button variant="primary" size="sm" disabled={busy} onClick={() => void encryption.turn(true)}>
+                  {words.TURN_BACK_ON}
+                </Button>
+              </>
+            )}
+          </ChatLine>
+        );
+      }
       case 'turning':
         return (
           <Card>

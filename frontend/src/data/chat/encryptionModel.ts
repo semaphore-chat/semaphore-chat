@@ -10,6 +10,7 @@ import type { NoEngineAnswer } from '../../e2ee/chat/withoutEngine';
 import type { ChatView, E2eeSnapshot, RecordLine } from '../../e2ee/device';
 import type { E2eeNeed } from '../../e2ee/device/need';
 import { MAX_RECORDS } from '../../e2ee/rules';
+import * as words from './encryptionWords';
 import type { Message } from '../../types/message.type';
 
 export interface ChatKind {
@@ -61,10 +62,12 @@ export function boxFor({
   if (noEngineOf(snapshot)) {
     if (!withoutEngine || !('blocked' in withoutEngine)) return NONE;
     const newer = snapshot.why === 'too_new';
+    // Where the chat is known to be encrypted the choice could only be refused
+    const write = !withoutEngine.encrypted && !(view && view.mode !== 'readable');
     if (withoutEngine.blocked === 'finishing_setup') return { kind: 'finishing' };
     if (withoutEngine.blocked === 'too_old') return { kind: 'too_old' };
     // The store can't be used: the choice to write readable is offered where the server has no records
-    return newer ? { kind: 'too_new', write: true } : { kind: 'no_keys', write: true };
+    return newer ? { kind: 'too_new', write } : { kind: 'no_keys', write };
   }
   const readable = !view || view.mode === 'readable';
   if (readable) {
@@ -87,6 +90,8 @@ export type Details =
   | { readonly state: 'not_ready'; readonly who: 'me' | 'them' }
   | { readonly state: 'failed_on'; readonly reason: 'other' | 'often' | 'full' }
   | { readonly state: 'turning'; readonly to: 'on' | 'off' }
+  /** The other side turned it off: the box's words and its two choices. */
+  | { readonly state: 'asked'; readonly asked: NonNullable<ChatView['asked']>; readonly canChoose: boolean }
   | {
       readonly state: 'on';
       /** False while the other side's "off" waits for a choice, or this device can't sign one. */
@@ -114,6 +119,9 @@ export function detailsFor({
   if (!settingOn && !encrypted) return null;
   if (view?.turning) return { state: 'turning', to: view.turning };
   const tells = snapshot.tells.map((tell) => tell.what);
+  if (view?.mode === 'asked' && view.asked) {
+    return { state: 'asked', asked: view.asked, canChoose: snapshot.phase === 'listed' };
+  }
   if (view && view.mode !== 'readable') {
     return {
       state: 'on',
@@ -137,9 +145,11 @@ export interface PlacedLines {
   readonly after: readonly RecordLine[];
   /** The rows above the first "on": their day headings say they aren't encrypted. */
   readonly readableDays: ReadonlySet<string>;
+  /** Readable rows between an "on" and the next "off" that counts. */
+  readonly unencrypted: ReadonlySet<string>;
 }
 
-const NO_LINES: PlacedLines = { before: new Map(), after: [], readableDays: new Set() };
+const NO_LINES: PlacedLines = { before: new Map(), after: [], readableDays: new Set(), unencrypted: new Set() };
 
 /**
  * Where each line goes among the rows, oldest first. Lines stand in record
@@ -159,6 +169,14 @@ export function placeLines(
   let latest = -Infinity;
   let from = 0;
   let firstOn: number | null = null;
+  /** Whether the chat was on above the oldest row, and where it changes after that. */
+  let on = false;
+  const changes = new Map<number, boolean>();
+  const turns = (line: RecordLine, at: number | null) => {
+    if (line.kind === 'off_ignored') return;
+    if (at === null) on = line.kind === 'on';
+    else changes.set(at, line.kind === 'on');
+  };
   for (const line of [...lines].sort((a, b) => a.number - b.number)) {
     const at = line.at === null ? NaN : Date.parse(line.at);
     let index: number;
@@ -166,10 +184,16 @@ export function placeLines(
       latest = at;
       index = rows.findIndex((row) => Date.parse(row.sentAt) >= at);
       // Older than everything loaded, with more to load
-      if (index === 0 && hasOlder && Date.parse(rows[0].sentAt) > at) continue;
+      if (index === 0 && hasOlder && Date.parse(rows[0].sentAt) > at) {
+        turns(line, null);
+        continue;
+      }
     } else {
       index = sealed;
-      if (index === 0 && hasOlder) continue;
+      if (index === 0 && hasOlder) {
+        turns(line, null);
+        continue;
+      }
     }
     if (index === -1) {
       if (!reachesPresent) continue;
@@ -177,14 +201,99 @@ export function placeLines(
     }
     index = Math.max(index, from);
     from = index;
+    turns(line, index);
     if (line.kind === 'on') firstOn ??= index;
     const row = rows[index];
     if (!row) after.push(line);
     else before.set(row.id, [...(before.get(row.id) ?? []), line]);
   }
+  const unencrypted = new Set<string>();
+  rows.forEach((row, i) => {
+    on = changes.get(i) ?? on;
+    if (on && !row.sealed && !row.sealedState && !row.sendStatus) unencrypted.add(row.id);
+  });
   return {
+    unencrypted,
     before,
     after,
     readableDays: new Set(rows.slice(0, firstOn ?? 0).map((row) => row.id)),
   };
+}
+
+/**
+ * The rows that say their device was removed since: the first of each run by one author that has such a row,
+ * as `removed` says of a row.
+ */
+export function removedMarks(rows: readonly Message[], removed: (row: Message) => boolean): ReadonlySet<string> {
+  const marked = new Set<string>();
+  let before: { author: string | null; removed: boolean } | null = null;
+  for (const row of rows) {
+    const is = removed(row);
+    if (is && !(before?.removed && before.author === row.authorId)) marked.add(row.id);
+    before = { author: row.authorId, removed: is };
+  }
+  return marked;
+}
+
+/** What an unsent row offers besides Delete. */
+export type UnsentAction = 'retry' | 'send' | 'use_devices' | 'turn_on' | 'cancel_turn' | 'start_over';
+
+export interface Unsent {
+  readonly text: string;
+  readonly actions: readonly UnsentAction[];
+  /** Whose devices `use_devices` is about. */
+  readonly user?: string;
+}
+
+/** Why a message of an encrypted chat stays unsent, and the ways out. Null: the row's own words do. */
+export function unsentFor(
+  blocked: NonNullable<Message['sendBlocked']>,
+  {
+    me,
+    name,
+    view,
+    removing,
+  }: { me: string; name: string; view: ChatView | null; removing: string | null },
+): Unsent | null {
+  const who = 'user' in blocked ? (blocked.user === me ? null : name) : null;
+  const offered = (user: string) => !!view?.offers?.some((offer) => offer.user === user);
+  switch (blocked.why) {
+    case 'turning_on':
+      return view?.turning === 'on'
+        ? { text: words.WAITING_FOR_ON, actions: ['cancel_turn'] }
+        : { text: words.COULD_NOT_SEND, actions: ['retry'] };
+    case 'could_not_send':
+    case 'no_draft':
+      return { text: words.COULD_NOT_SEND, actions: ['retry'] };
+    case 'started_over':
+      return { text: words.startedOverUnsent(who), actions: ['send'] };
+    case 'checking':
+    case 'server_lost': {
+      const text = blocked.why === 'checking' ? words.checkingUnsent(who) : words.serverLostUnsent(who);
+      return {
+        text,
+        actions: offered(blocked.user) ? ['retry', 'use_devices'] : ['retry'],
+        user: blocked.user,
+      };
+    }
+    case 'removing':
+      return { text: words.removingUnsent(removing), actions: ['retry'] };
+    case 'no_record':
+      return { text: words.NO_RECORD_UNSENT, actions: ['retry', 'turn_on'] };
+    case 'no_list':
+      return { text: words.noListUnsent(who), actions: ['retry'] };
+    case 'too_new':
+      return { text: words.UPDATE_TO_WRITE, actions: [] };
+    case 'no_keys':
+      return { text: words.NO_KEYS, actions: ['retry'] };
+    case 'waiting':
+      return { text: words.WAITING_UNSENT, actions: ['start_over', 'retry'] };
+    case 'finishing_setup':
+      return { text: words.FINISHING, actions: ['retry'] };
+    case 'stopped':
+    case 'removed':
+      return { text: words.STARTED_OVER_ELSEWHERE, actions: ['retry'] };
+    default:
+      return null;
+  }
 }

@@ -1950,6 +1950,10 @@ story id is the web id with `--` written `-` (`kit-message-text-segments`).
 
 ### MessageRow
 
+A `failed` row's buttons: Retry (`onRetry`; `retryLabel` names it otherwise, "Send"),
+then `failedActions` (small Buttons for the other ways out), then Delete. The
+last two are on the web kit only so far.
+
 One message in a compact list (see [Principles](principles.md) §4): the
 author's avatar, name and time on one line, the words under it, no bubble.
 
@@ -2501,7 +2505,7 @@ A deleted original reads "Original message was deleted" and opens nothing.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`author`|text|none (required)|Who wrote the original.|
+|`author`|text|none|Who wrote the original. Without one (the app can't know it) the line stands alone; web kit only so far.|
 |`app`|true, false|false|The original is a webhook's post: "(APP)" follows the name, and a long name is cut before it, never with it. Desktop takes the word itself (`mark`), Android `MessageQuoteItem.mark`, both from core's `author_mark`.|
 |`authorColour`|a colour from `useRoleColour`|none|The author's role colour on the name. Not drawn inside a mentioned or highlighted row. Web kit only so far.|
 |`line`|text|none (required)|One line of it.|
@@ -2650,7 +2654,7 @@ turned on or off, or something waits before it can be read.
 | Option | Values |
 |---|---|
 | `tone` | `accent` (default), `warning`, `neutral`; the words always say it too |
-| `variant` | `line` (default): the title between two rules. `card`: a filled block that can hold one control |
+| `variant` | `line` (default): the title between two rules. `card`: a filled block that can hold buttons: side by side where they fit on one line, else stacked, each as wide as the block |
 
 Web kit only so far. Stories: `kit-chat-line--states`, `kit-chat-line--states-light`.
 

@@ -19,7 +19,7 @@ export interface ChatLineProps {
   tone?: ChatLineTone;
   /** `line` (default): the title between two rules (none when `neutral`), across the conversation. `card`: a filled block. */
   variant?: 'line' | 'card';
-  /** A control under the text (a card's way out). */
+  /** The buttons under the text (a card's ways out), as direct children. */
   children?: ReactNode;
 }
 
@@ -76,6 +76,21 @@ const Title = styled('div', { shouldForwardProp: transientProps })<{ $tone: Chat
   },
 );
 
+/**
+ * The card's controls: side by side where all fit on one line, else one under another, each as wide as the card's
+ * inside.
+ */
+const Actions = styled('div')({
+  display: 'flex',
+  flexWrap: 'wrap',
+  justifyContent: 'center',
+  gap: `${tokens.space.sm}px`,
+  width: 'fit-content',
+  maxWidth: '100%',
+  marginTop: `${tokens.space.md}px`,
+  '& > *': { flex: '1 1 auto' },
+});
+
 const Words = styled('span')({ display: 'inline-flex', alignItems: 'center', gap: `${tokens.space.xs}px`, minWidth: 0 });
 
 /**
@@ -95,7 +110,7 @@ export function ChatLine({ title, text, icon, tone = 'accent', variant = 'line',
           </Words>
         </Title>
         {text !== undefined && <div>{text}</div>}
-        {children}
+        {children && <Actions>{children}</Actions>}
       </SurfaceContext>
     </Root>
   );

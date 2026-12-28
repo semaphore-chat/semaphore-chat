@@ -109,6 +109,10 @@ export interface MessageRowProps {
   /** The name (and avatar) opens the author's profile. Without it the name is plain text. */
   onOpenAuthor?: () => void;
   onRetry?: () => void;
+  /** What `onRetry`'s button says ("Retry"). */
+  retryLabel?: string;
+  /** More ways out of a `failed` message, between Retry and Delete: `Button`s of size `sm`. */
+  failedActions?: ReactNode;
   onDelete?: () => void;
   focus?: MessageRowFocus;
   ref?: Ref<HTMLDivElement>;
@@ -374,6 +378,8 @@ export function MessageRow({
   onOpenActions,
   onOpenAuthor,
   onRetry,
+  retryLabel = 'Retry',
+  failedActions,
   onDelete,
   focus,
   ref,
@@ -642,9 +648,10 @@ export function MessageRow({
             </FailedReason>
             {onRetry !== undefined && (
               <Button variant="text" size="sm" loading={retrying} onClick={onRetry}>
-                Retry
+                {retryLabel}
               </Button>
             )}
+            {failedActions}
             {onDelete !== undefined && (
               <Button variant="quietDanger" size="sm" onClick={onDelete}>
                 Delete

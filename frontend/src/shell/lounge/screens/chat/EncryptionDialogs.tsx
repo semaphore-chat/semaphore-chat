@@ -97,20 +97,41 @@ export function CallDialog({ name, onConfirm, ...props }: QuestionProps & { name
   return <Question {...props} title={words.callTitle(name)} body={words.CALL_BODY} confirm={words.START_CALL} onConfirm={onConfirm} />;
 }
 
-export function StartedOverDialog({ name, open, onClose }: QuestionProps & { name: string }): JSX.Element {
+/** Something to read, with one button. */
+export function NoteDialog({ title, lines, open, onClose }: QuestionProps & { title: string; lines: readonly string[] }): JSX.Element {
   return (
     <AdaptiveDialog
       open={open}
       onClose={onClose}
-      title={words.startedOverTitle(name)}
+      title={title}
       actions={
         <Button variant="primary" onClick={onClose}>
           {words.GOT_IT}
         </Button>
       }
     >
-      <Text as="p">{words.startedOverBody(name)}</Text>
-      <Text as="p">{words.STARTED_OVER_ASK}</Text>
+      {lines.map((line) => (
+        <Text as="p" key={line}>
+          {line}
+        </Text>
+      ))}
     </AdaptiveDialog>
+  );
+}
+
+export function StartedOverDialog({ name, ...props }: QuestionProps & { name: string }): JSX.Element {
+  return <NoteDialog {...props} title={words.startedOverTitle(name)} lines={[words.startedOverBody(name), words.STARTED_OVER_ASK]} />;
+}
+
+/** `name` null: the devices are my own. */
+export function UseDevicesDialog({ name, onConfirm, ...props }: QuestionProps & { name: string | null; onConfirm(): void }) {
+  return (
+    <Question
+      {...props}
+      title={words.USE_SERVER_DEVICES}
+      body={words.useDevicesWarning(name)}
+      confirm={words.USE_THEM}
+      onConfirm={onConfirm}
+    />
   );
 }

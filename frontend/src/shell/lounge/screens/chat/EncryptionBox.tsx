@@ -2,15 +2,30 @@
  * What stands in the composer's place of an encrypted chat where a send would not go (#1576): each
  * says why, and offers the way out there is.
  */
-import type { JSX, ReactNode } from 'react';
-import { Button, ChatLine, Composer, Stack } from '../../../../kit';
+import { useState, type JSX, type ReactNode } from 'react';
+import { Button, ChatLine, Composer } from '../../../../kit';
+import type { DevicesOffer } from '../../../../e2ee/rules';
 import type { ChatEncryption } from '../../../../data/chat/useChatEncryption';
 import * as words from '../../../../data/chat/encryptionWords';
 import * as deviceWords from '../../../../data/e2eeDeviceWords';
 import { useStartOver } from '../../../../data/startOver';
 import { StartOverDialog } from '../../pieces/devices/StartOverDialog';
+import { UseDevicesDialog } from './EncryptionDialogs';
 
 const none = () => {};
+
+/** Above the box while encryption is being turned on or off: a send waits meanwhile. */
+export function TurningNotice({ encryption }: { encryption: ChatEncryption }): JSX.Element | null {
+  const turning = encryption.view?.turning;
+  if (!turning) return null;
+  return (
+    <ChatLine variant="card" title={turning === 'on' ? words.TURNING_ON : words.TURNING_OFF}>
+      <Button variant="soft" size="sm" loading={encryption.busy} onClick={() => void encryption.cancelTurn()}>
+        {words.CANCEL}
+      </Button>
+    </ChatLine>
+  );
+}
 
 /** A one-line notice where the field would be. */
 function Notice({ text, action }: { text: string; action?: { label: string; onClick: () => void } }): JSX.Element {
@@ -20,11 +35,7 @@ function Notice({ text, action }: { text: string; action?: { label: string; onCl
 function Choice({ title, text, children }: { title: string; text?: string; children?: ReactNode }): JSX.Element {
   return (
     <ChatLine variant="card" title={title} {...(text === undefined ? {} : { text })}>
-      {children !== undefined && (
-        <Stack direction="row" gap="sm" wrap justify="center">
-          {children}
-        </Stack>
-      )}
+      {children}
     </ChatLine>
   );
 }
@@ -32,6 +43,9 @@ function Choice({ title, text, children }: { title: string; text?: string; child
 export function EncryptionBox({ encryption, me, name }: { encryption: ChatEncryption; me: string; name: string }): JSX.Element | null {
   const { box, snapshot, busy } = encryption;
   const startOver = useStartOver();
+  /** What the dialog asks about, as it was when it was opened. */
+  const [asking, setAsking] = useState<DevicesOffer | null>(null);
+  const mine = encryption.view?.offers?.find((offer) => offer.user === me);
   const write = (
     <Button variant="soft" loading={busy} onClick={() => void encryption.writeReadable()}>
       {words.WRITE_WITHOUT}
@@ -82,6 +96,11 @@ export function EncryptionBox({ encryption, me, name }: { encryption: ChatEncryp
         if (box.why === 'forked')
           return (
             <Choice title={deviceWords.DISAGREE} text={words.FORKED_HINT}>
+              {mine && (
+                <Button variant="soft" loading={busy} onClick={() => setAsking(mine)}>
+                  {words.USE_SERVER_DEVICES}
+                </Button>
+              )}
               <Button variant="soft" onClick={startOver.open}>
                 {deviceWords.START_OVER}
               </Button>
@@ -122,6 +141,12 @@ export function EncryptionBox({ encryption, me, name }: { encryption: ChatEncryp
     <>
       {content}
       <StartOverDialog startOver={startOver} />
+      <UseDevicesDialog
+        name={null}
+        open={asking !== null}
+        onClose={() => setAsking(null)}
+        onConfirm={() => asking && void encryption.useServerDevices(asking)}
+      />
     </>
   );
 }

@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { userControllerGetUserByIdOptions } from "../api-client/@tanstack/react-query.gen";
 import type { Message } from "../types/message.type";
 import { SpanType } from "../types/message.type";
+import { ENCRYPTED_MESSAGE } from "../data/chat/encryptionWords";
 
 /** Batch window: qualifying messages arriving within this window of the
  * first one are coalesced into a single announcement. */
@@ -22,6 +23,7 @@ interface CachedUserSummary {
  * announcer doesn't otherwise need) — good enough for a truncated preview.
  */
 export function buildPreviewText(message: Message): string {
+  if (message.sealedState && message.sealedState.state !== 'open') return ENCRYPTED_MESSAGE;
   const text = message.spans
     .map((span) => {
       switch (span.type) {

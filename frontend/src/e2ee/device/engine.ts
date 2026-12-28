@@ -34,6 +34,8 @@ import {
   mayHandOver,
   mode,
   nobodyCanRead,
+  devicesOffer,
+  type DevicesOffer,
   newState,
   note,
   noteOwed,
@@ -172,6 +174,8 @@ type Tap =
   | { what: 'turn'; chat: string; with: string; on: boolean }
   | { what: 'cancel_turn'; chat: string; with: string }
   | { what: 'write_readable'; chat: string; with: string; record: Point | null }
+  /** "Use the devices the server has now": exactly the heads that were shown. */
+  | { what: 'use_devices'; offer: DevicesOffer }
   /** The one tap that carries text, and only between this browser's tabs. Never logged. */
   | { what: 'send'; request: SendRequest }
   /** An unsent message was deleted. */
@@ -183,10 +187,12 @@ type ChatNote =
   | { what: 'open_chat'; chat: string; with: string }
   | { what: 'headers'; chat: string; with: string; headers: readonly string[] }
   /** A tab could not open the seal made for this device. */
-  | { what: 'bad_seal'; key: string; seal: string };
+  | { what: 'bad_seal'; key: string; seal: string }
+  /** "Try again": the chats' records are read anew. */
+  | { what: 'again' };
 
 const isNote = (tap: Tap): tap is ChatNote =>
-  tap.what === 'open_chat' || tap.what === 'headers' || tap.what === 'bad_seal';
+  tap.what === 'open_chat' || tap.what === 'headers' || tap.what === 'bad_seal' || tap.what === 'again';
 
 /** What this code can carry out; another tab may run newer code, and gets no answer for the rest. */
 const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
@@ -198,6 +204,8 @@ const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
   history: true,
   start_over: true,
   that_was_me: true,
+  use_devices: true,
+  again: true,
   turn: true,
   cancel_turn: true,
   write_readable: true,
@@ -672,13 +680,28 @@ export class DeviceEngine {
       return;
     }
     this.connection += 1;
-    this.checkedChats.clear();
     for (const connected of [...this.connectWaiters]) connected();
+    this.recheck();
+  }
+
+  /** "Try again": from a following tab too. */
+  again(): void {
+    if (this.leading) {
+      this.recheck();
+      return;
+    }
+    this.sayOpen();
+    this.note({ what: 'again' });
+  }
+
+  private recheck(): void {
+    this.checkedChats.clear();
     for (const chat of this.opened.keys()) {
       this.wanted.set(chat, {});
       this.retries.delete(`records:${chat}`);
     }
     this.nudge();
+    this.wake();
   }
 
   private sayOpen(): void {
@@ -733,6 +756,10 @@ export class DeviceEngine {
   }
 
   private takeNote(note: ChatNote): void {
+    if (note.what === 'again') {
+      this.recheck();
+      return;
+    }
     if (note.what === 'bad_seal') {
       const seen = `${note.key} ${note.seal}`;
       if (this.badSeals.has(seen)) return;
@@ -780,6 +807,10 @@ export class DeviceEngine {
   /** Send or edit a message of a DM. */
   send(request: SendRequest): Promise<TapAnswer | null> {
     return this.tap({ what: 'send', request });
+  }
+
+  useServerDevices(offer: DevicesOffer): Promise<TapAnswer | null> {
+    return this.tap({ what: 'use_devices', offer });
   }
 
   drop(message: string): Promise<TapAnswer | null> {
@@ -838,6 +869,10 @@ export class DeviceEngine {
         if (tap.what === 'turn') return change({ type: 'tap_turn', ...to, on: tap.on });
         if (tap.what === 'cancel_turn') return change({ type: 'tap_cancel_turn', ...to });
         return change({ type: 'tap_write_readable', ...to, record: tap.record });
+      }
+      if (tap.what === 'use_devices') {
+        // The rules refuse it as stale if anything shown has moved on
+        return change({ type: 'tap_use_server_devices', ...tap.offer, message: null });
       }
       if (tap.what === 'drop') return change({ type: 'done', message: tap.message });
       if (tap.what === 'dismiss') {
@@ -2339,6 +2374,10 @@ export class DeviceEngine {
           theirs !== null && theirs.lists.length > 0 && nobodyCanRead(state, other),
         checked: this.checkedChats.has(id),
         tooNew: chat.rest === 'too_new' || !!theirs?.too_new || !!person(state, me)?.too_new,
+        offers: [me, other].flatMap((user) => {
+          const offer = user === '' ? null : devicesOffer(state, user);
+          return offer ? [offer] : [];
+        }),
       };
     }
     return views;

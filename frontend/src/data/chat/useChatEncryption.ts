@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { NoEngineAnswer } from '../../e2ee/chat/withoutEngine';
-import type { Point } from '../../e2ee/rules';
+import type { DevicesOffer, Point } from '../../e2ee/rules';
 import type { ChatView as DeviceChatView, E2eeSnapshot, TapAnswer } from '../../e2ee/device';
 import { useE2eeSource, useE2eeView, type E2eeSource } from '../e2eeDevices';
 import { usePublicSettings } from '../auth';
@@ -39,6 +39,8 @@ export interface ChatEncryption {
   readonly busy: boolean;
   turn(on: boolean): Promise<void>;
   cancelTurn(): Promise<void>;
+  /** For what was shown: a changed list answers `stale` and nothing is taken. */
+  useServerDevices(offer: DevicesOffer): Promise<void>;
   /** For what is drawn: a changed chat answers `stale` and nothing is chosen. */
   writeReadable(): Promise<void>;
   thatWasMe(): Promise<void>;
@@ -131,6 +133,7 @@ export function useChatEncryption({
       if (noEngine) setAsked((n) => n + 1);
     },
     thatWasMe: () => tap(() => source.thatWasMe()),
+    useServerDevices: (offer) => tap(() => source.useServerDevices(offer)),
     dismiss: (id) => void source.dismiss(id),
     again: () => {
       if (noEngine) {

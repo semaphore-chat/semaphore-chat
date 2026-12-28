@@ -52,7 +52,13 @@ import {
 } from '../../../../kit';
 import type { SeenBy } from '../../../../data/chat/seenBy';
 import { useReactionPeople, type ReactionPerson } from '../../../../data/chat/useReactionPeople';
-import { ENCRYPTED_MESSAGE, NO_NEW_REACTIONS } from '../../../../data/chat/encryptionWords';
+import * as words from '../../../../data/chat/encryptionWords';
+import * as deviceWords from '../../../../data/e2eeDeviceWords';
+import { stripBidiOverrides } from '../../../../utils/bidi';
+import { unsentFor, type Unsent, type UnsentAction } from '../../../../data/chat/encryptionModel';
+import { acceptRestarts } from '../../../../data/chat/dmSend';
+import { retryWaiting } from '../../../../e2ee/chat/live';
+import type { ChatView, DevicesOffer } from '../../../../e2ee/device';
 import { userControllerGetUserByIdOptions } from '../../../../api-client/@tanstack/react-query.gen';
 import { useAuthenticatedFile, useAuthenticatedImage } from '../../../../hooks/useAuthenticatedFile';
 import { MAX_ORIGINAL_PREVIEW_BYTES } from '../../../../constants/messages';
@@ -87,6 +93,20 @@ import type { Message } from '../../../../types/message.type';
 import { formatDaySeparator } from '../../../../utils/messageTime';
 import { createBoundedSet } from './boundedSet';
 
+/** What the rows of an encrypted DM need of it. */
+export interface RowEncryption {
+  /** The other person's name. */
+  name: string;
+  view: ChatView | null;
+  /** The device that is still being removed, by its name. */
+  removing: string | null;
+  useDevices(offer: DevicesOffer): void;
+  startOver(): void;
+  turnOn(): void;
+  cancelTurn(): void;
+  note(title: string, lines: readonly string[]): void;
+}
+
 /** What every row of one list shares. */
 export interface ChatRowShared {
   me: string;
@@ -110,6 +130,7 @@ export interface ChatRowShared {
   pointerFirst: boolean;
   /** An encrypted chat: no reaction is added; one's own can be taken back. */
   reactionsClosed?: boolean;
+  encryption?: RowEncryption;
   /** The toolbar's Reply (quote reply); undefined inside a thread. */
   reply?: (message: Message) => void;
   /** The toolbar's Add reaction: the emoji picker; focus returns to `returnTo`. */
@@ -162,6 +183,118 @@ export interface ChatRowProps {
   below?: ReactNode;
   /** Said after the day's name ("not encrypted"). */
   dayNote?: string;
+  /** The loaded message an encrypted reply quotes. */
+  quoted?: Message;
+  /** It reads "Not encrypted". */
+  unencrypted?: boolean;
+  /** It reads "Sent from a removed device". */
+  fromRemoved?: boolean;
+  /** A later row says why both are unsent. */
+  reasonBelow?: boolean;
+}
+
+/** Messages "Try again" was pressed for: they say "Still". */
+const triedAgain = createBoundedSet<string>(200);
+
+/** A message of an encrypted chat that isn't open here. Never an empty row. */
+function NotOpen({ message, state }: { message: Message; state: 'waiting' | 'too_new' | 'damaged' }): JSX.Element {
+  const shared = useShared();
+  const [, setTries] = useState(0);
+  if (state === 'waiting') {
+    return (
+      <Stack gap="xs">
+        <Text tone="secondary">{words.ENCRYPTED_MESSAGE}</Text>
+        <Text variant="meta" tone="secondary">
+          {words.NOT_OPEN_YET}
+        </Text>
+      </Stack>
+    );
+  }
+  if (state === 'too_new') {
+    return (
+      <Stack gap="xs" align="start">
+        <Text tone="secondary">{words.UPDATE_TO_READ}</Text>
+        <Button variant="soft" size="sm" onClick={() => window.location.reload()}>
+          {words.RELOAD}
+        </Button>
+      </Stack>
+    );
+  }
+  const name = shared.encryption?.name ?? 'them';
+  return (
+    <Stack gap="xs" align="start">
+      <Text tone="secondary">{triedAgain.has(message.id) ? words.STILL_CANT_OPEN : words.CANT_OPEN}</Text>
+      <Stack direction="row" gap="sm" wrap>
+        <Button
+          variant="soft"
+          size="sm"
+          onClick={() => {
+            const dm = message.directMessageGroupId ?? undefined;
+            void retryWaiting(dm, message.id).finally(() => {
+              triedAgain.add(message.id);
+              setTries((n) => n + 1);
+            });
+          }}
+        >
+          {words.TRY_AGAIN}
+        </Button>
+        <Button
+          variant="text"
+          size="sm"
+          onClick={() => shared.encryption?.note(words.WHY_TITLE, [words.WHY_BODY, words.whyAsk(name)])}
+        >
+          {words.WHAT_HAPPENED}
+        </Button>
+      </Stack>
+    </Stack>
+  );
+}
+
+/** What a readable message or one of a removed device says of itself; pressing it says more. */
+function Mark({ icon, label, detail }: { icon: 'LockOpen' | 'Info'; label: string; detail: string }): JSX.Element {
+  const shared = useShared();
+  return (
+    <Button
+      variant="text"
+      size="sm"
+      startIcon={<Icon name={icon} size="sm" />}
+      onClick={() => shared.encryption?.note(label, [detail])}
+    >
+      {label}
+    </Button>
+  );
+}
+
+const ACTION_WORDS: Record<Exclude<UnsentAction, 'retry' | 'send'>, string> = {
+  use_devices: words.USE_SERVER_DEVICES,
+  turn_on: words.TURN_IT_ON,
+  cancel_turn: words.CANCEL,
+  start_over: deviceWords.NO_DEVICES,
+};
+
+/** The ways out an unsent message of an encrypted chat has besides Retry and Delete. */
+function UnsentActions({ unsent }: { unsent: Unsent }): JSX.Element {
+  const { encryption } = useShared();
+  const press = (action: Exclude<UnsentAction, 'retry' | 'send'>) => {
+    if (action === 'turn_on') encryption?.turnOn();
+    else if (action === 'cancel_turn') encryption?.cancelTurn();
+    else if (action === 'start_over') encryption?.startOver();
+    else {
+      const offer = encryption?.view?.offers?.find((one) => one.user === unsent.user);
+      if (offer) encryption?.useDevices(offer);
+    }
+  };
+  return (
+    <>
+      {unsent.actions.map((action) =>
+        action === 'retry' || action === 'send' ? null : (
+          <Button key={action} variant="text" size="sm" onClick={() => press(action)}>
+            {ACTION_WORDS[action]}
+          </Button>
+        ),
+      )}
+    </>
+  );
 }
 
 /** "Ava, Ben, Cy and 2 more": the line's tooltip. */
@@ -215,14 +348,14 @@ function useUserName(userId: string | null | undefined): { name?: string; avatar
   return { name: data?.displayName || data?.username || undefined, avatarFileId: data?.avatarUrl ?? null };
 }
 
-function Quote({ replyTo }: { replyTo: NonNullable<Message['replyTo']> }): JSX.Element {
+function Quote({ replyTo, original }: { replyTo: NonNullable<Message['replyTo']>; original?: Message }): JSX.Element {
   const shared = useShared();
-  const quote = toQuoteView(replyTo)!;
+  const quote = toQuoteView(replyTo, original)!;
   const { name } = useUserName(quote.deleted ? null : quote.authorId);
   const colour = useRoleColour(useAuthorColour(shared.communityId, quote.deleted ? null : quote.authorId));
   return (
     <MessageQuote
-      author={quote.webhookName ?? name ?? quote.authorId ?? 'Unknown'}
+      author={quote.webhookName ?? name ?? quote.authorId ?? (replyTo.sealed ? undefined : 'Unknown')}
       app={quote.app}
       authorColour={colour}
       line={quote.line}
@@ -383,7 +516,7 @@ function Reactions({ message, row }: { message: Message; row: { current: HTMLDiv
           count={reaction.count}
           mine={reaction.mine}
           aria-disabled={!canReact || !shared.writable || (shared.reactionsClosed && !reaction.mine)}
-          onUnavailablePress={() => announce(shared.reactionsClosed ? NO_NEW_REACTIONS : "You can't react in this channel")}
+          onUnavailablePress={() => announce(shared.reactionsClosed ? words.NO_NEW_REACTIONS : "You can't react in this channel")}
           onToggle={() => void handleReactionClick(reaction.key)}
           onShowPeople={() => {
             // Focus comes back to the chip that asked when it had focus, else to the row (a touch long press focuses nothing).
@@ -531,7 +664,7 @@ export function Uploads({ message }: { message: Message }): JSX.Element | null {
  */
 function InlineEdit({ message, row }: { message: Message; row: { current: HTMLDivElement | null } }): JSX.Element {
   const shared = useShared();
-  const { isEditing, editText, setEditText, handleEditClick, handleEditSave, handleEditCancel, editLength, editError } =
+  const { isEditing, editText, setEditText, handleEditClick, handleEditSave, handleEditCancel, editLength, editError, editTooLong, editConflict } =
     useMessageActions(message, shared.me);
   const field = useRef<HTMLTextAreaElement>(null);
   const toasts = useToasts();
@@ -564,7 +697,11 @@ function InlineEdit({ message, row }: { message: Message; row: { current: HTMLDi
       requestAnimationFrame(() => row.current?.focus({ preventScroll: true }));
     }
   }, [started, isEditing, editing, message.id, row]);
-  return (
+  const save = () => {
+    setSaving(true);
+    void handleEditSave().finally(() => setSaving(false));
+  };
+  const editField = (
     <Composer
       ref={field}
       inline
@@ -577,12 +714,9 @@ function InlineEdit({ message, row }: { message: Message; row: { current: HTMLDi
       }}
       sending={saving}
       onCancel={handleEditCancel}
-      canSend={(editText.trim() !== '' || message.attachments.length > 0) && !editLength.over}
+      canSend={(editText.trim() !== '' || message.attachments.length > 0) && !editLength.over && !editTooLong}
       counter={editLength.counter}
-      onSubmit={() => {
-        setSaving(true);
-        void handleEditSave().finally(() => setSaving(false));
-      }}
+      onSubmit={save}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -590,6 +724,40 @@ function InlineEdit({ message, row }: { message: Message; row: { current: HTMLDi
         }
       }}
     />
+  );
+  if (!editTooLong && !editConflict) return editField;
+  return (
+    <Stack gap="xs">
+      {editField}
+      {editTooLong && (
+        <Text variant="small" tone="danger">
+          {editTooLong}
+        </Text>
+      )}
+      {editConflict && (
+        <Stack gap="xs" align="start">
+          <Text variant="bodyStrong">{words.EDITED_ELSEWHERE}</Text>
+          {editConflict.stored !== null && (
+            <>
+              <Text variant="meta" tone="secondary">
+                {words.IT_NOW_SAYS}
+              </Text>
+              <Text>{stripBidiOverrides(editConflict.stored)}</Text>
+            </>
+          )}
+          <Stack direction="row" gap="sm" wrap>
+            <Button variant="soft" size="sm" onClick={handleEditCancel}>
+              {editConflict.stored === null ? words.CANCEL : words.KEEP_THAT}
+            </Button>
+            {editConflict.stored !== null && (
+              <Button variant="primary" size="sm" loading={saving} onClick={save}>
+                {words.SAVE_MINE}
+              </Button>
+            )}
+          </Stack>
+        </Stack>
+      )}
+    </Stack>
   );
 }
 
@@ -639,6 +807,10 @@ function ChatRowBody({
   above,
   below,
   dayNote,
+  quoted,
+  unencrypted,
+  fromRemoved,
+  reasonBelow,
 }: ChatRowProps): JSX.Element {
   const shared = useShared();
   const rowRef = useRef<HTMLDivElement>(null);
@@ -686,7 +858,19 @@ function ChatRowBody({
   const checkedGif = lone === null ? null : safeHref(lone);
   const gifUrl = checkedGif === null || failedGifs.has(checkedGif) ? null : checkedGif;
   const cards = gifUrl === null ? toLinkCards(message.linkPreviews, { pictures: loadRemote }) : [];
-  const failedReason = useFailedReason(message, shared.communityId, view.failedReason);
+  const serverReason = useFailedReason(message, shared.communityId, view.failedReason);
+  const unsent =
+    failed && message.sendBlocked && shared.encryption
+      ? unsentFor(message.sendBlocked, { me: shared.me, ...shared.encryption })
+      : null;
+  const failedReason = unsent ? (reasonBelow ? undefined : unsent.text) : serverReason;
+  const send = unsent?.actions.includes('send');
+  const mayRetry = !unsent || send || unsent.actions.includes('retry');
+  const onRetry = failed?.onRetry;
+  const onSendAnew = useCallback(() => {
+    if (send && message.clientNonce) acceptRestarts(message.clientNonce);
+    onRetry?.();
+  }, [send, message.clientNonce, onRetry]);
   const authorId = message.authorId;
   const { openActions } = shared;
   const onOpenActions = useCallback(
@@ -697,6 +881,19 @@ function ChatRowBody({
     },
     [openActions, message],
   );
+
+  const marks = [
+    unencrypted && <Mark key="plain" icon="LockOpen" label={words.NOT_ENCRYPTED} detail={words.NOT_ENCRYPTED_DETAIL} />,
+    fromRemoved && (
+      <Mark
+        key="removed"
+        icon="Info"
+        label={words.REMOVED_DEVICE}
+        detail={words.removedDeviceDetail(message.authorId === shared.me ? null : (shared.encryption?.name ?? view.author))}
+      />
+    ),
+  ].filter(Boolean);
+  const replies = message.replyCount > 0 && shared.openThread !== undefined && !view.optimistic;
 
   return (
     <>
@@ -725,13 +922,12 @@ function ChatRowBody({
         failedReason={failedReason}
         edited={view.edited}
         pinned={view.pinned}
-        quote={message.replyTo ? <Quote replyTo={message.replyTo} /> : undefined}
+        quote={message.replyTo ? <Quote replyTo={message.replyTo} original={quoted} /> : undefined}
         body={
           isEditing ? (
             <InlineEdit message={message} row={rowRef} />
           ) : message.sealedState && message.sealedState.state !== 'open' ? (
-            // Never an empty row
-            <Text tone="secondary">{ENCRYPTED_MESSAGE}</Text>
+            <NotOpen message={message} state={message.sealedState.state} />
           ) : gifUrl !== null ? undefined : segments.length > 0 ? (
             <MessageText segments={segments} onMention={onMention} />
           ) : undefined
@@ -753,17 +949,22 @@ function ChatRowBody({
         reactions={!view.optimistic && message.reactions.length > 0 ? <Reactions message={message} row={rowRef} /> : undefined}
         footer={
           // Inside a thread the parent's count is the separator under it; a pending or failed row has no thread.
-          message.replyCount > 0 && shared.openThread !== undefined && !view.optimistic ? (
-            <RepliesButton message={message} open={shared.openThread} />
-          ) : seen !== undefined ? (
-            <SeenLine
-              names={seen.names}
-              more={seen.more}
-              // One reader: the line already says all there is.
-              {...(seen.total > 1
-                ? { tip: seenList(seen), onShow: () => shared.showSeenBy?.(rowRef.current) }
-                : {})}
-            />
+          replies || seen !== undefined || marks.length > 0 ? (
+            <Stack gap="xs" align="start">
+              {marks}
+              {replies ? (
+                <RepliesButton message={message} open={shared.openThread!} />
+              ) : seen !== undefined ? (
+                <SeenLine
+                  names={seen.names}
+                  more={seen.more}
+                  // One reader: the line already says all there is.
+                  {...(seen.total > 1
+                    ? { tip: seenList(seen), onShow: () => shared.showSeenBy?.(rowRef.current) }
+                    : {})}
+                />
+              ) : null}
+            </Stack>
           ) : undefined
         }
         onOpenAuthor={view.hasProfile && openProfile && authorId ? () => openProfile(authorId) : undefined}
@@ -773,7 +974,9 @@ function ChatRowBody({
           ) : undefined
         }
         onOpenActions={isEditing ? undefined : onOpenActions}
-        onRetry={failed?.onRetry}
+        onRetry={failed && mayRetry ? onSendAnew : undefined}
+        retryLabel={unsent ? (send ? words.SEND : words.TRY_AGAIN) : undefined}
+        failedActions={unsent ? <UnsentActions unsent={unsent} /> : undefined}
         onDelete={failed?.onDelete}
         retrying={failed?.retrying}
         focus={focus}

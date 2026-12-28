@@ -117,6 +117,16 @@ export function clearDmSends(): void {
   watching = null;
 }
 
+/**
+ * "Send" under an unsent message whose chat was started over: the message is tapped with what is on the screen
+ * now. It stays one that never goes readable.
+ */
+export function acceptRestarts(nonce: string): void {
+  const entry = unsent.get(nonce);
+  if (!entry) return;
+  unsent.set(nonce, { ...entry, restarts: viewOf().chats[entry.chat]?.seen.restarts ?? {} });
+}
+
 /** An unsent message was deleted. */
 export function forgetDmSend(nonce: string): void {
   if (unsent.delete(nonce)) e2eeDrop(nonce);

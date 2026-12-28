@@ -137,6 +137,13 @@ const fits = (content: e2ee.MessageContent) => {
   return json !== null && e2ee.padMessageContent(json) !== null;
 };
 
+/** Whether a message with these spans can be sealed: the one rule of the counter and the send. */
+export const fitsEncrypted = (spans: readonly Span[], replyToId: string | null): boolean =>
+  fits({
+    kind: 'message',
+    body: { spans: spans.map(contentSpan), ...(replyToId ? { replyTo: replyToId } : {}) },
+  });
+
 type Made = OpenKey & { readonly ref: string };
 /** `stale`: ask the gate again; `again`: the same; else how it ended. */
 type KeyOutcome = Made | 'stale' | 'again' | SendAnswer;

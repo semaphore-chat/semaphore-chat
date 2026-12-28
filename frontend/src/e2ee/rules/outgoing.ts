@@ -285,6 +285,30 @@ export function tapSendEvent(state: StateData, message: Id, seenValue: Seen): vo
   }
 }
 
+/** What "Use the devices the server has now" is about: a tap says it back, exactly as it was shown. */
+export interface DevicesOffer {
+  readonly user: Id;
+  readonly head: Head | null;
+  readonly claims: readonly Head[];
+  readonly claims_over: boolean;
+  readonly offered: Head | null;
+}
+
+/** Null: there is nothing of this person's to use. */
+export function devicesOffer(state: StateData, user: Id): DevicesOffer | null {
+  const person = mapGet(state.people, user);
+  if (person === undefined) return null;
+  const newest = personNewest(person);
+  const offered = person.offered === null ? null : listHead(person.offered);
+  const claims = person.claims.map((claim) => ({ ...claim.head }));
+  const usable =
+    claims.length > 0 ||
+    person.claims_over ||
+    (user !== state.own.user && offered !== null && offered.number > 0);
+  if (!usable) return null;
+  return { user, head: newest === null ? null : listHead(newest), claims, claims_over: person.claims_over, offered };
+}
+
 /** 2.8, `TapUseServerDevices`: only for what was on the screen. */
 export function tapUseServerDevicesEvent(
   state: StateData,

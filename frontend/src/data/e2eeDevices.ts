@@ -7,11 +7,12 @@
  */
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import {
+  e2eeAgain,
   e2eeCancelTurn,
+  e2eeUseDevices,
   e2eeDismiss,
   e2eeNo,
   e2eeOpenChat,
-  e2eeReconnected,
   e2eeRemove,
   e2eeSendHistory,
   e2eeSignOut,
@@ -28,6 +29,7 @@ import {
   type E2eeWaiting,
 } from '../e2ee/device';
 import { allowWithoutEngine, leaveWithoutEngine } from '../e2ee/chat/withoutEngine';
+import { removedDevices, subscribeRemovedDevices } from '../e2ee/chat/opener';
 import { MAX_ACTIVE_APPS } from '../e2ee/rules';
 import { getAccessTokenUserId } from '../utils/tokenService';
 
@@ -114,6 +116,10 @@ export interface E2eeSource {
   cancelTurn: typeof e2eeCancelTurn;
   writeReadable: typeof e2eeWriteReadable;
   openChat: typeof e2eeOpenChat;
+  useServerDevices: typeof e2eeUseDevices;
+  /** The devices the accepted lists say are removed, as `user device`. */
+  removed(): ReadonlySet<string>;
+  subscribeRemoved(listener: () => void): () => void;
   /** "Try again": the device and the chats' records are looked at anew. */
   again(): void;
   memory: QuestionMemory;
@@ -140,7 +146,10 @@ const ENGINE: E2eeSource = {
   cancelTurn: e2eeCancelTurn,
   writeReadable: e2eeWriteReadable,
   openChat: e2eeOpenChat,
-  again: e2eeReconnected,
+  again: e2eeAgain,
+  useServerDevices: e2eeUseDevices,
+  removed: removedDevices,
+  subscribeRemoved: subscribeRemovedDevices,
   get memory() {
     const user = getAccessTokenUserId();
     if (user !== null && user !== rememberedFor) {
