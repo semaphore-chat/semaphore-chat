@@ -68,7 +68,7 @@ export const nothingUnsealed = (): Partial<Message> => ({
 
 /** The quote of an opened row: which message the sealed content names, and nothing the server says about it. */
 export const sealedQuote = (id: string | null): Message['replyTo'] =>
-  id === null ? null : { id, authorId: null, spans: [], sentAt: '', deletedAt: null };
+  id === null ? null : { id, authorId: null, spans: [], sentAt: '', deletedAt: null, sealed: true };
 
 /**
  * A row without the server's stand-in text, and with an encrypted message marked as not open yet; one that says it
@@ -83,7 +83,7 @@ export function unopened(row: Message): Message {
       : waitingState(revision);
     return { ...row, ...nothingUnsealed(), spans: [], replyTo: null, sealedState };
   }
-  const replyTo = isStandIn(row.replyTo?.spans) ? { ...row.replyTo!, spans: [] } : row.replyTo;
+  const replyTo = isStandIn(row.replyTo?.spans) ? { ...row.replyTo!, spans: [], sealed: true } : row.replyTo;
   // A removed encrypted message stays marked as one
   if (row.deletedAt && isStandIn(row.spans)) {
     return { ...row, ...nothingUnsealed(), spans: [], replyTo: null, sealedState: waitingState(0) };

@@ -36,6 +36,8 @@ import { handleNotificationRead } from '../socket-hub/handlers/notificationHandl
 import { invalidateDmGroupQueries } from '../utils/queryInvalidation';
 import { getDmHeaderName, getDmOtherUser } from '../utils/dmHelpers';
 import { spansToText } from '../utils/mentionParser';
+import { ENCRYPTED_MESSAGE, SEALED_NOTIFICATION_TEXT } from './chat/encryptionWords';
+import { useEncryptedPreviews, type EncryptedPreview } from './chat/useEncryptedPreviews';
 import { useBulkPresence } from './members';
 import { bulkPresenceOf, type UserPresence } from './presence';
 
@@ -111,6 +113,8 @@ export interface DmConversation {
   people: readonly DmPerson[];
   /** The last message's words ("pri: squad up in 10" in a group, "Message" for one without words); null with none. */
   preview: string | null;
+  /** The chat is encrypted: the icon stands before the preview. */
+  encrypted?: boolean;
   /** When the last message was sent (else when the conversation was made), ISO. */
   at: string;
   unread: number;
@@ -127,6 +131,8 @@ export interface DmConversationContext {
   unread: (id: string) => number;
   presence: (userId: string) => UserPresence;
   callDmGroupId: string | null;
+  /** Of encrypted DMs: whether this device holds it encrypted, and the last message's words where opened here. */
+  encryption?: (group: DmGroupResponseDto) => EncryptedPreview;
 }
 
 /** A DM group as an inbox row. Pure. */
@@ -138,7 +144,10 @@ export function toDmConversation(group: DmGroupResponseDto, context: DmConversat
   const last = group.lastMessage;
   if (last) {
     // Of an encrypted message the server's spans are only its stand-in
-    const words = (last.revision === undefined && plainText(last.spans)) || 'Message';
+    const sealed = last.revision !== undefined;
+    const words = sealed
+      ? plainText(context.encryption?.(group).spans ?? []) || ENCRYPTED_MESSAGE
+      : plainText(last.spans) || 'Message';
     const author = group.isGroup && last.authorId ? group.members.find((member) => member.user.id === last.authorId)?.user : undefined;
     const prefix = author === undefined ? '' : author.id === me ? 'You: ' : `${personName(author)}: `;
     preview = `${prefix}${words}`;
@@ -150,6 +159,7 @@ export function toDmConversation(group: DmGroupResponseDto, context: DmConversat
     isGroup: group.isGroup,
     people,
     preview,
+    ...(context.encryption?.(group).encrypted ? { encrypted: true } : {}),
     at: last?.sentAt ?? group.createdAt,
     unread: context.unread(group.id),
     presence: group.isGroup || other === undefined ? null : context.presence(other.id),
@@ -197,6 +207,12 @@ export function isMentionNotification(notification: NotificationDto): boolean {
   return notification.type !== 'DIRECT_MESSAGE' && !notification.directMessageGroupId;
 }
 
+/** An encrypted message's notification carries only the server's fixed text. */
+function mentionWords(notification: NotificationDto): string {
+  const words = plainText(notification.message?.spans);
+  return notification.directMessageGroupId && words === SEALED_NOTIFICATION_TEXT ? ENCRYPTED_MESSAGE : words;
+}
+
 /** A notification as a Mentions row. Pure. */
 export function toInboxMention(notification: NotificationDto): InboxMention {
   const author = notification.author
@@ -231,7 +247,7 @@ export function toInboxMention(notification: NotificationDto): InboxMention {
   return {
     id: notification.id,
     title,
-    preview: plainText(notification.message?.spans) || (TYPE_LINE[happened] ?? 'Notification'),
+    preview: mentionWords(notification) || (TYPE_LINE[happened] ?? 'Notification'),
     author,
     at: notification.createdAt,
     read: notification.read,
@@ -281,6 +297,7 @@ export function useDmConversations() {
   const callDmGroupId = voice.isConnected && voice.contextType === VoiceSessionType.Dm ? (voice.currentDmGroupId ?? null) : null;
   const me = user?.id;
   const presenceData = presence.data;
+  const encryption = useEncryptedPreviews(query.data);
   const conversations = useMemo(
     () =>
       (query.data ?? []).map((group) =>
@@ -289,9 +306,10 @@ export function useDmConversations() {
           unread: unreadCount,
           presence: (id) => bulkPresenceOf(presenceData, id),
           callDmGroupId,
+          encryption,
         }),
       ),
-    [query.data, me, unreadCount, presenceData, callDmGroupId],
+    [query.data, me, unreadCount, presenceData, callDmGroupId, encryption],
   );
   // The query itself, for a load face that keeps cached rows through a failed refetch (`useQueryLoadState`).
   return { conversations, query: query as UseQueryResult<DmGroupResponseDto[]> };

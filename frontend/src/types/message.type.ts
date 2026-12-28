@@ -1,3 +1,4 @@
+import type { SendBlocked } from '../e2ee/chat/outbox';
 export { SpanType, type Reaction, type FileMetadata, type LinkPreview } from '@semaphore-chat/shared';
 import type { CreateMessageSpanDto, Message as WireMessage, ReplyToPreviewDto } from '@semaphore-chat/shared';
 
@@ -33,10 +34,13 @@ export type SendStatus = 'pending' | 'failed';
  */
 export interface Message extends Omit<WireMessage, 'spans' | 'replyTo'> {
   spans: Span[];
-  replyTo: (Omit<ReplyToPreviewDto, 'spans'> & { spans: Span[] }) | null;
+  /** `sealed`: the quote of an encrypted message; its words come from the original, never the server. */
+  replyTo: (Omit<ReplyToPreviewDto, 'spans'> & { spans: Span[]; sealed?: boolean }) | null;
   sendStatus?: SendStatus;
   /** Why the send failed, for the sender to read. Cache-local, like the others. */
   sendError?: string;
+  /** Why the rules held an unsent message of an encrypted chat back. */
+  sendBlocked?: SendBlocked | { readonly why: 'too_old' };
   clientId?: string;
   /**
    * Of an encrypted message: whether its text could be opened here. `spans` is the opened text when `open`

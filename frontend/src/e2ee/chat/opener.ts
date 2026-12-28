@@ -79,6 +79,9 @@ const removalListeners = new Set<() => void>();
 export const isRemovedDevice = (user: string | null, device: string | null): boolean =>
   removedNow.has(`${user} ${device}`);
 
+/** For `useSyncExternalStore`: a new set when the lists say something else. */
+export const removedDevices = (): ReadonlySet<string> => removedNow;
+
 export function subscribeRemovedDevices(listener: () => void): () => void {
   removalListeners.add(listener);
   return () => removalListeners.delete(listener);

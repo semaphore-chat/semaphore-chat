@@ -37,7 +37,8 @@ export type NoEngine = 'no_locks' | 'store';
 export type NoEngineAnswer =
   | { readonly leave: ReadableLeave }
   /** `too_old`: the chat is encrypted and this browser can't read it. */
-  | { readonly blocked: 'too_old' | 'finishing_setup' | 'no_keys' };
+  /** `encrypted`: the server has records of the chat, so no choice lets it go readable. */
+  | { readonly blocked: 'too_old' | 'finishing_setup' | 'no_keys'; readonly encrypted?: boolean };
 
 const KEY = 'semaphore-e2ee:write-readable';
 
@@ -91,7 +92,7 @@ export async function leaveWithoutEngine(
   if (records === null) return null;
   if (records) {
     keep(chosen().filter((one) => one !== choice));
-    return { blocked: why === 'store' ? 'no_keys' : 'too_old' };
+    return { blocked: why === 'store' ? 'no_keys' : 'too_old', encrypted: true };
   }
   if (chosen().includes(choice)) return { leave: new ReadableLeave(MADE, message) };
   return { blocked: why === 'store' ? 'no_keys' : 'finishing_setup' };

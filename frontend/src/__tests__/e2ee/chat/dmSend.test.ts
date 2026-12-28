@@ -35,7 +35,7 @@ vi.mock('../../../utils/tokenService', async (importOriginal) => ({
   getAccessTokenUserId: () => 'me',
 }));
 
-import { clearDmSends, configureDmSend, editDm, guardDm, sendDm, type DmKind } from '../../../data/chat/dmSend';
+import { acceptRestarts, clearDmSends, configureDmSend, editDm, guardDm, sendDm, type DmKind } from '../../../data/chat/dmSend';
 
 const chatView = (mode: string, more: object = {}) => ({
   with: 'them',
@@ -202,5 +202,22 @@ describe('what a row that is not open offers', () => {
     expect(findLastEditableMessage([shut], 'me')).toBeNull();
     expect(findLastEditableMessage([open], 'me')).toBe(open);
     expect(findLastEditableMessage([open], 'me', true)).toBeNull();
+  });
+});
+
+describe('"Send" under a message of a chat that was started over', () => {
+  beforeEach(() => setE2eeNeed('engine'));
+
+  it('accepts only the person the row named, at the count it was drawn with', async () => {
+    engine.snapshot = snapshot({ chats: { [CHAT]: chatView('encrypted') } });
+    engine.e2eeSend.mockResolvedValue({ type: 'blocked', blocked: { why: 'started_over', user: 'them', count: 1 }, encrypted: true });
+    await sendDm(socket, payload());
+    // Meanwhile my own list was started over, and theirs a second time
+    const seen = { encrypted: true, restarts: { them: 2, me: 1 } };
+    engine.snapshot = snapshot({ chats: { [CHAT]: chatView('encrypted', { seen }) } });
+    acceptRestarts('nonce-1', 'them', 1);
+    await sendDm(socket, payload());
+    expect(engine.e2eeSend.mock.calls[1][0]).toMatchObject({ retry: true, seen: { restarts: { them: 1 } } });
+    expect(engine.e2eeSend.mock.calls[1][0].seen.restarts).toEqual({ them: 1 });
   });
 });

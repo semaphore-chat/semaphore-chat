@@ -76,7 +76,15 @@ function DmRowView({ dm, href, focus, marker, now, busy = false, selected = fals
       ref={marker}
       size="lg"
       primary={dm.name ?? 'Conversation'}
-      secondary={dm.preview ?? 'No messages yet'}
+      secondary={
+        dm.encrypted ? (
+          <>
+            <Icon name="MessageSquareLock" size="sm" /> {dm.preview ?? 'No messages yet'}
+          </>
+        ) : (
+          (dm.preview ?? 'No messages yet')
+        )
+      }
       unread={dm.unread > 0}
       selected={selected}
       leading={leading}

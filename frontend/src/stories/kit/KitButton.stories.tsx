@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { Button, Icon, type ButtonSize, type ButtonVariant } from '../../kit';
+import { Button, Icon, Text, type ButtonSize, type ButtonVariant } from '../../kit';
 import { KitStage, Row } from '../fixtures/kitStory';
 
 const VARIANTS: ButtonVariant[] = ['primary', 'soft', 'ghost', 'positive', 'danger', 'quietDanger', 'text'];
@@ -46,6 +46,21 @@ export const States = () => (
         </Button>
       </Row>
     ))}
+  </KitStage>
+);
+
+/** `flush`: the words of a `text` button start where the text above it does. */
+export const Flush = () => (
+  <KitStage mode="dark">
+    <div style={{ display: 'grid', justifyItems: 'start', paddingInlineStart: 24 }}>
+      <Text>A line of text above</Text>
+      <Button variant="text" size="sm" flush startIcon={<Icon name="LockOpen" size="sm" />}>
+        Flush
+      </Button>
+      <Button variant="text" size="sm">
+        As ever
+      </Button>
+    </div>
   </KitStage>
 );
 

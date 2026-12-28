@@ -13,7 +13,8 @@ import { useRowTabIndex } from './rowTabScope';
 
 export interface MessageQuoteProps {
   /** Who wrote the message replied to. */
-  author: string;
+  /** Without one (the original isn't known here) the line stands alone. */
+  author?: string;
   /** A webhook's post: "(APP)" follows the name, and a long name is cut before it. */
   app?: boolean;
   /** Their role's name colour (`useRoleColour`); not drawn inside a mentioned or highlighted row. */
@@ -100,7 +101,7 @@ export function MessageQuote({ author, app = false, authorColour, line: rawLine,
   const tabIndex = useRowTabIndex();
   const content = (
     <>
-      {!deleted && (
+      {!deleted && !!author && (
         <span data-author="" dir="auto" style={authorColour && !tinted ? { color: authorColour } : undefined}>
           <span data-name="">{author}</span>
           {app && <span data-mark="">{` ${APP_MARK}`}</span>}
@@ -120,7 +121,7 @@ export function MessageQuote({ author, app = false, authorColour, line: rawLine,
     );
   }
   return (
-    <Pressable type="button" tabIndex={tabIndex} onClick={onOpen} aria-label={`Reply to ${author}${app ? ` ${APP_MARK}` : ''}: ${line}`} $on={on} $deleted={false}>
+    <Pressable type="button" tabIndex={tabIndex} onClick={onOpen} aria-label={`Reply${author ? ` to ${author}` : ''}${app ? ` ${APP_MARK}` : ''}: ${line}`} $on={on} $deleted={false}>
       {content}
     </Pressable>
   );

@@ -128,6 +128,7 @@ setting on or off. Use Switch.
 |`variant`|`primary`, `soft`, `ghost`, `positive`, `danger`, `quietDanger`, `text`|`soft`|How loud the button is. See the guide below.|
 |`size`|`sm`, `md`, `lg`|`md`|The size of the button.|
 |`startIcon`|an icon|none|An icon before the label.|
+|`flush`|true, false|false|A `text` button on its own line under some text: its words start where that text starts, and its hover fill reaches out to the side. Web kit only so far.|
 |`fullWidth`|true, false|false|Stretches the button to the width of its space.|
 |`loading`|true, false|false|The button is busy. See the rules above.|
 |`disabled`|true, false|false|The action is not available.|
@@ -1950,6 +1951,10 @@ story id is the web id with `--` written `-` (`kit-message-text-segments`).
 
 ### MessageRow
 
+A `failed` row's buttons: Retry (`onRetry`; `retryLabel` names it otherwise, "Send"),
+then `failedActions` (small Buttons for the other ways out), then Delete. The
+last two are on the web kit only so far.
+
 One message in a compact list (see [Principles](principles.md) §4): the
 author's avatar, name and time on one line, the words under it, no bubble.
 
@@ -2501,7 +2506,7 @@ A deleted original reads "Original message was deleted" and opens nothing.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`author`|text|none (required)|Who wrote the original.|
+|`author`|text|none|Who wrote the original. Without one (the app can't know it) the line stands alone; web kit only so far.|
 |`app`|true, false|false|The original is a webhook's post: "(APP)" follows the name, and a long name is cut before it, never with it. Desktop takes the word itself (`mark`), Android `MessageQuoteItem.mark`, both from core's `author_mark`.|
 |`authorColour`|a colour from `useRoleColour`|none|The author's role colour on the name. Not drawn inside a mentioned or highlighted row. Web kit only so far.|
 |`line`|text|none (required)|One line of it.|
@@ -2637,7 +2642,24 @@ Stories: `kit-seen-line--states`, `kit-seen-line--states-light`,
 `kit-seen-line--states-tinted`. The desktop client draws it in its message list
 and the Android kit has `SeenLine`.
 
-### TypingLine
+### ChatLine
+
+Something that happened to a conversation, between its messages: a centred
+title, sometimes a sentence under it.
+
+**Use it when** the conversation itself has something to say: encryption was
+turned on or off, or something waits before it can be read.
+**Do not use it when** the break is only a day or the unread mark
+(ListSeparator), or the message is about the whole screen (Alert).
+
+| Option | Values |
+|---|---|
+| `tone` | `accent` (default), `warning`, `neutral`; the words always say it too |
+| `variant` | `line` (default): the title between two rules. `card`: a filled block that can hold buttons: side by side where they fit on one line, else stacked, each as wide as the block |
+
+Web kit only so far. Stories: `kit-chat-line--states`, `kit-chat-line--states-light`.
+
+## TypingLine
 
 Who is typing, one quiet line at the bottom of the message list (ChatPane's
 `typing`): "aiko is typing…", "aiko and dropbear are typing…", "aiko and 3

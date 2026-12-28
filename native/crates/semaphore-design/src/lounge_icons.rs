@@ -81,6 +81,7 @@ pub enum LoungeIcon {
     Ban,
     CircleX,
     MessagesSquare,
+    MessageSquareLock,
     Monitor,
     MonitorSmartphone,
     Scissors,
@@ -126,7 +127,7 @@ pub enum LoungeIcon {
 
 impl LoungeIcon {
     /// Every icon, in `design/icons/icons.json` order.
-    pub const ALL: [LoungeIcon; 113] = [
+    pub const ALL: [LoungeIcon; 114] = [
         LoungeIcon::Inbox,
         LoungeIcon::Hash,
         LoungeIcon::Volume2,
@@ -199,6 +200,7 @@ impl LoungeIcon {
         LoungeIcon::Ban,
         LoungeIcon::CircleX,
         LoungeIcon::MessagesSquare,
+        LoungeIcon::MessageSquareLock,
         LoungeIcon::Monitor,
         LoungeIcon::MonitorSmartphone,
         LoungeIcon::Scissors,
@@ -317,6 +319,7 @@ impl LoungeIcon {
             Self::Ban => "Ban",
             Self::CircleX => "CircleX",
             Self::MessagesSquare => "MessagesSquare",
+            Self::MessageSquareLock => "MessageSquareLock",
             Self::Monitor => "Monitor",
             Self::MonitorSmartphone => "MonitorSmartphone",
             Self::Scissors => "Scissors",
@@ -436,6 +439,7 @@ impl LoungeIcon {
             Self::Ban => "lucide/ban.svg",
             Self::CircleX => "lucide/circle-x.svg",
             Self::MessagesSquare => "lucide/messages-square.svg",
+            Self::MessageSquareLock => "lucide/message-square-lock.svg",
             Self::Monitor => "lucide/monitor.svg",
             Self::MonitorSmartphone => "lucide/monitor-smartphone.svg",
             Self::Scissors => "lucide/scissors.svg",
@@ -555,6 +559,7 @@ impl LoungeIcon {
             Self::Ban => include_bytes!("../assets/lucide/ban.svg"),
             Self::CircleX => include_bytes!("../assets/lucide/circle-x.svg"),
             Self::MessagesSquare => include_bytes!("../assets/lucide/messages-square.svg"),
+            Self::MessageSquareLock => include_bytes!("../assets/lucide/message-square-lock.svg"),
             Self::Monitor => include_bytes!("../assets/lucide/monitor.svg"),
             Self::MonitorSmartphone => include_bytes!("../assets/lucide/monitor-smartphone.svg"),
             Self::Scissors => include_bytes!("../assets/lucide/scissors.svg"),

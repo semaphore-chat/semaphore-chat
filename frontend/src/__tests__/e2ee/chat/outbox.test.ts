@@ -1,6 +1,8 @@
 // @vitest-environment node
 /** A send through the engine: the real rules and keys, a fake server, and the routes as mocks. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { e2ee } from '@semaphore-chat/shared';
+import { createHeader } from '../../../e2ee/crypto';
 import type { DeviceEngine } from '../../../e2ee/device/engine';
 import type { SendRequest } from '../../../e2ee/chat/outbox';
 import { SpanType } from '../../../types/message.type';
@@ -94,7 +96,7 @@ async function both() {
   const session = server.signIn();
   const a = tab(mine, session);
   await until(a, listed);
-  return { a, mine, session };
+  return { a, mine, session, theirs };
 }
 
 async function encryptedChat() {
@@ -193,6 +195,52 @@ describe('an encrypted chat', () => {
     });
     expect(await a.send(request({ edit: edit(true) }))).toEqual({ type: 'conflict', sealed: 'theirs', revision: 3 });
     expect(sdk.messagesControllerUpdate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('after their devices changed under a message', () => {
+  /** A header of theirs that names a list of theirs further on than the server shows. */
+  async function claim(theirs: Browser, a: DeviceEngine) {
+    const loaded = await theirs.store.load(OTHER_USER);
+    if (loaded.kind !== 'ok') throw new Error(loaded.kind);
+    const head = (user: string) => {
+      const list = server.newest(user)!;
+      return { generation: list.generation, number: list.head.number, hash: list.head.hash };
+    };
+    const bytes = (user: string) => e2ee.uuidToBytes(user) as e2ee.UserId;
+    const further = { ...head(OTHER_USER), number: head(OTHER_USER).number + 1, hash: new Uint8Array(32).fill(9) as e2ee.Hash };
+    const made = await createHeader(loaded.keys!.sign, {
+      user: bytes(OTHER_USER),
+      chat: e2ee.uuidToBytes(CHAT) as e2ee.ChatId,
+      record: { number: 1, hash: new Uint8Array(32).fill(3) as e2ee.Hash },
+      members: [
+        { user: bytes(OTHER_USER), head: further },
+        { user: bytes(USER), head: head(USER) },
+      ],
+      extension: new Uint8Array(),
+    });
+    if (!made.ok) throw new Error(made.error);
+    a.headers(CHAT, OTHER_USER, [e2ee.bytesToBase64Url(made.value.header)]);
+  }
+
+  it('"Use them" under it is not asked about again when it is retried', async () => {
+    const { a, theirs } = await encryptedChat();
+    const one = request({ seen: { encrypted: true, restarts: {} } });
+    await claim(theirs, a);
+    await until(a, (s) => !!s.chats[CHAT].offers?.length);
+    expect(await a.send(one)).toMatchObject({ type: 'blocked', blocked: { why: 'checking' } });
+    expect(await a.useServerDevices(a.getSnapshot().chats[CHAT].offers![0], one.id)).toEqual({ type: 'none' });
+    expect(await a.send({ ...one, retry: true })).toMatchObject({ type: 'sent' });
+  });
+
+  it('asks about them under another message, naming the restart', async () => {
+    const { a, theirs } = await encryptedChat();
+    await claim(theirs, a);
+    await until(a, (s) => !!s.chats[CHAT].offers?.length);
+    await a.useServerDevices(a.getSnapshot().chats[CHAT].offers![0]);
+    const answer = await a.send(request({ seen: { encrypted: true, restarts: {} } }));
+    expect(answer).toMatchObject({ type: 'blocked', blocked: { why: 'started_over', user: OTHER_USER, count: 1 } });
+    expect(posts()).toEqual([]);
   });
 });
 

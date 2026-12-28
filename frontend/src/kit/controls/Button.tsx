@@ -50,6 +50,11 @@ export interface ButtonProps {
    * IconButton's. None while what it opens (`aria-expanded`) is showing, and none while disabled.
    */
   tip?: string;
+  /**
+   * A `text` button on its own line under some text: its words start where the text starts, and its hover
+   * fill reaches out to the side.
+   */
+  flush?: boolean;
   'aria-label'?: AriaAttributes['aria-label'];
   'aria-expanded'?: AriaAttributes['aria-expanded'];
   'aria-haspopup'?: AriaAttributes['aria-haspopup'];
@@ -67,12 +72,13 @@ interface RootProps {
   $variant: ButtonVariant;
   $size: ButtonSize;
   $fullWidth: boolean;
+  $flush: boolean;
   $on: Surface;
 }
 
 const Root = styled(ButtonBase, {
   shouldForwardProp: transientProps,
-})<RootProps>(({ theme, $variant, $size, $fullWidth, $on }) => {
+})<RootProps>(({ theme, $variant, $size, $fullWidth, $flush, $on }) => {
   const { palette } = kitTheme(theme);
   const look = buttonLook(palette, $variant, $on);
   const type = $size === 'sm' ? tokens.text.meta : tokens.text.bodyStrong;
@@ -88,6 +94,7 @@ const Root = styled(ButtonBase, {
     width: $fullWidth ? '100%' : undefined,
     maxWidth: '100%',
     padding: `0 ${BUTTON_PADDING[$size]}px`,
+    ...($flush && { marginInlineStart: `-${BUTTON_PADDING[$size]}px` }),
     border: 'none',
     borderRadius: `${tokens.radius.full}px`,
     background: look.background,
@@ -180,6 +187,7 @@ export function Button({
   id,
   title,
   tip,
+  flush = false,
   'aria-label': ariaLabel,
   'aria-expanded': ariaExpanded,
   'aria-haspopup': ariaHaspopup,
@@ -243,6 +251,7 @@ export function Button({
         data-kit-button={size}
         $size={size}
         $fullWidth={fullWidth}
+        $flush={flush}
         $on={on}
       >
         {startIcon !== undefined && (

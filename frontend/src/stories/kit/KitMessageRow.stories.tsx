@@ -84,6 +84,8 @@ const Conversation = () => (
       onDelete={noop}
       body={<MessageText segments={text('a long reason wraps; Retry is busy while the retry is on its way')} />}
     />
+    <MessageRow author="alexk" avatarColour="#9AA0FF" time="8:26 PM" continued state="failed" failedReason="Waiting for the other side." failedTone="muted" onDelete={noop} body={<MessageText segments={text('only waiting')} />} />
+    <MessageRow author="alexk" avatarColour="#9AA0FF" time="8:26 PM" continued state="failed" retryVariant="soft" retryLabel="Try again" onRetry={noop} onDelete={noop} body={<MessageText segments={text('filled ways out')} />} />
   </ChatColumn>
 );
 

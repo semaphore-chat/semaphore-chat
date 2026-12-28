@@ -37,6 +37,8 @@ import { serverErrorMessage } from "../../utils/serverErrorMessage";
 import { draftLength, tooLongText, useMessageLimit, type DraftLength } from "./messageLimit";
 import { byOperation } from '../../utils/operationKey';
 import { editDm, guardDm } from "./dmSend";
+import { fitsEncrypted } from "../../e2ee/chat/outbox";
+import { TOO_LONG } from "./encryptionWords";
 import type { CreateMessageSpanDto } from "../../api-client/types.gen";
 
 /** Said when a refused edit gives no reason of its own. */
@@ -145,6 +147,13 @@ export interface UseMessageActionsReturn {
   editLength: DraftLength;
   /** Why the last save failed, in the server's words when it gave any; null otherwise. */
   editError: string | null;
+  /** The text is too long for an encrypted chat; null otherwise. */
+  editTooLong: string | null;
+  /**
+   * Another of my devices saved an edit meanwhile: what it says now, or null where that can't be opened here. The
+   * edit stays open with mine; `handleEditSave` saves it on top of theirs.
+   */
+  editConflict: { readonly stored: string | null } | null;
   handleEditCancel: () => void;
   handleRemoveAttachment: (attachmentId: string) => void;
   handleDeleteClick: () => void;
@@ -222,6 +231,9 @@ export function useMessageActions(
   const [editText, setEditText] = useState("");
   const [editAttachments, setEditAttachments] = useState<FileMetadata[]>([]);
   const [editError, setEditError] = useState<string | null>(null);
+  const [editConflict, setEditConflict] = useState<{ readonly stored: string | null } | null>(null);
+  /** The revision the edit started from: the server refuses it if another was saved since. */
+  const editBase = useRef<number | undefined>(undefined);
   const limit = useMessageLimit();
   const channelName = useCallback((id: string) => findCachedChannel(queryClient, id)?.name, [queryClient]);
   // The names the edit field was filled with: a rename mid-edit must not orphan the text.
@@ -239,6 +251,13 @@ export function useMessageActions(
           )
         : draftLength([], limit),
     [isEditing, message, editText, limit, editChannelName, queryClient],
+  );
+  const editTooLong = useMemo(
+    () =>
+      isEditing && message.sealedState && !fitsEncrypted(editSpans(message, editText), message.replyToId)
+        ? TOO_LONG
+        : null,
+    [isEditing, message, editText],
   );
   // The save under way; cleared by cancel, which tells it to stop. Leaving the screen does not: it was asked for.
   const saveRef = useRef<{ done?: Promise<void> } | null>(null);
@@ -266,19 +285,24 @@ export function useMessageActions(
     // Initialize edit attachments with current attachments
     setEditAttachments([...message.attachments]);
     setEditError(null);
+    setEditConflict(null);
+    editBase.current = message.revision ?? undefined;
     setIsEditing(true);
-  }, [message.spans, message.attachments, channelName]);
+  }, [message.spans, message.attachments, message.revision, channelName]);
 
   const handleEditSave = useCallback((): Promise<void> => {
     if (!message.channelId && !message.directMessageGroupId) return Promise.resolve();
     // A second Enter while saving joins the save under way.
     if (saveRef.current) return saveRef.current.done ?? Promise.resolve();
+    // The other device's text was never shown: nothing is saved over it
+    if (editConflict && editConflict.stored === null) return Promise.resolve();
     const save: { done?: Promise<void> } = {};
     saveRef.current = save;
     const wanted = () => saveRef.current === save;
 
     save.done = (async () => {
       setEditError(null);
+      setEditConflict(null);
       try {
         const lists = await loadEditMentionLists(queryClient, message.channelId);
         if (!wanted()) return;
@@ -307,15 +331,26 @@ export function useMessageActions(
           aliasId: span.aliasId ?? null,
           emojiId: span.emojiId ?? null,
         }));
+        if (message.sealedState && !fitsEncrypted(parsedSpans, message.replyToId)) {
+          setEditError(TOO_LONG);
+          return;
+        }
         const attachments = editAttachments.map(att => att.id);
         if (message.directMessageGroupId) {
           // A DM's edit goes the one way out of a DM (data/chat/dmSend.ts)
-          const result = await editDm({ message, spans: wireSpans, attachments });
+          const from = message.sealedState ? { ...message, revision: editBase.current } : message;
+          const result = await editDm({ message: from, spans: wireSpans, attachments });
           if (result.type === 'failed') throw result.error;
           const stored = result.type === 'saved' ? result.message : result.stored;
           void applyToMessage(queryClient, stored, replacedBy(stored));
           // Another device saved meanwhile: its text is in the row, mine stays in the field
-          if (result.type === 'conflict') throw result.error;
+          if (result.type === 'conflict') {
+            if (!wanted()) return;
+            const open = !result.stored.sealedState || result.stored.sealedState.state === 'open';
+            if (open) editBase.current = result.stored.revision ?? undefined;
+            setEditConflict({ stored: open ? spansToText(result.stored.spans) : null });
+            return;
+          }
         } else {
           await updateMessageApi({
             path: { id: message.id },
@@ -334,11 +369,12 @@ export function useMessageActions(
       }
     })();
     return save.done;
-  }, [message, editText, editAttachments, updateMessageApi, limit, queryClient, editChannelName]);
+  }, [message, editText, editAttachments, updateMessageApi, limit, queryClient, editChannelName, editConflict]);
 
   const handleEditCancel = useCallback(() => {
     saveRef.current = null;
     setEditError(null);
+    setEditConflict(null);
     setIsEditing(false);
     setEditText("");
     setEditAttachments([]);
@@ -462,6 +498,8 @@ export function useMessageActions(
     handleEditSave,
     editLength,
     editError,
+    editTooLong,
+    editConflict,
     handleEditCancel,
     handleRemoveAttachment,
     handleDeleteClick,

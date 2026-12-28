@@ -149,7 +149,7 @@ function ActionsFor({
   const permissions = useMessagePermissions({ message, currentUserId: me, communityId });
   const actions = useMessageActions(message, me);
   const isPinned = message.pinned === true;
-  const canReact = permissions.canReact && !optimistic;
+  const canReact = permissions.canReact && !optimistic && !isEncryptedChat(message.directMessageGroupId);
 
   const hasReplies = (message.replyCount ?? 0) > 0;
   const confirm = useConfirmDestructive({

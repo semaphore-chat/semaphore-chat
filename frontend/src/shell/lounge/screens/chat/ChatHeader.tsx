@@ -17,6 +17,8 @@ export interface ChatHeaderProps {
   /** Before the title: a conversation's avatar. */
   leading?: ReactNode;
   isPrivate: boolean;
+  /** Something about the conversation, after its name ("Encrypted"). */
+  mark?: ReactNode;
   /** Back out of the conversation; undefined: no Back (compact and wide, where the list is on screen). */
   onBack?: () => void;
   /** Back's accessible name: what it goes back to ("Back to the community"). */
@@ -48,6 +50,7 @@ export function ChatHeader({
   subtitle,
   leading,
   isPrivate,
+  mark,
   onBack,
   backLabel = 'Back to the community',
   onShowMembers,
@@ -137,6 +140,7 @@ export function ChatHeader({
           )}
         </Stack>
         {isPrivate && <Icon name="Lock" size="sm" tone="secondary" label="Private channel" />}
+        {mark}
       </Stack>
       {actions}
       {onShowMembers !== undefined && (

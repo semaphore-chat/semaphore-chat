@@ -34,6 +34,8 @@ import type { GifResultDto } from '../../../../api-client/types.gen';
 import { pickText, type EmojiPick } from '../../../../data/chat/useEmojiPicker';
 import { ACCEPTED_FILE_TYPES } from '../../../../constants/messages';
 import { useChannelComposer, type ComposerNoticeKind } from '../../../../data/chat/useChannelComposer';
+import { NO_FILES, TOO_LONG } from '../../../../data/chat/encryptionWords';
+import { fitsEncrypted } from '../../../../e2ee/chat/outbox';
 import { tooLongText } from '../../../../data/chat/messageLimit';
 import { chatTargetContext, type ChatTarget } from '../../../../data/chat/chatTarget';
 import { useThreadReplySend } from '../../../../data/chat/useThreadReplySend';
@@ -84,7 +86,14 @@ export type ChatComposerProps = (
   dropInto?: DropInto;
   /** ↑ in the empty field (hardware keyboard): edit the reader's last message; false when there is none. */
   onEditLastMessage?: () => boolean;
+  /** An encrypted DM: the field's name, and no files and no GIFs. */
+  encrypted?: { label?: string };
+  /** Something was sent. */
+  onWrite?: () => void;
 };
+
+const tooLongEncrypted = (spans: Span[], replyToId: string | null) =>
+  fitsEncrypted(spans, replyToId) ? null : TOO_LONG;
 
 function useReplyBanner(replyTo: Message | null, onCancel: () => void): ComposerBanner | undefined {
   const { data: author } = useQuery({
@@ -98,7 +107,7 @@ function useReplyBanner(replyTo: Message | null, onCancel: () => void): Composer
 }
 
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
-  const { me, inputRef, replyTo, onCancelReply, thread, dropActive = false, dropInto, onEditLastMessage } = props;
+  const { me, inputRef, replyTo, onCancelReply, thread, dropActive = false, dropInto, onEditLastMessage, encrypted, onWrite } = props;
   // A `target` (a channel or a DM group), or the channel's `communityId` + `channelId` (the thread's and the chat's).
   const target: ChatTarget = props.target ?? { kind: 'channel', channelId: props.channelId, communityId: props.communityId };
   const communityId = target.kind === 'channel' ? target.communityId : '';
@@ -123,9 +132,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
       }
       // The reply goes with this send; the banner closes at once (as the old composer).
       onCancelReply();
+      onWrite?.();
       await handleSendMessage(content, spans, files, replyId);
     },
-    [handleSendMessage, onCancelReply, replyId, threadId, sendInThread, onSent],
+    [handleSendMessage, onCancelReply, replyId, threadId, sendInThread, onSent, onWrite],
   );
   const composer = useChannelComposer({
     target,
@@ -135,7 +145,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     onError,
     touch,
     onCancelReply: replyTo !== null ? onCancelReply : undefined,
+    replyToId: replyId ?? null,
     onEditLastMessage,
+    filesRefused: encrypted ? NO_FILES : undefined,
+    tooLong: encrypted ? tooLongEncrypted : undefined,
   });
   const banner = useReplyBanner(replyTo, onCancelReply);
   const listId = `${useId()}-mentions`;
@@ -221,8 +234,9 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const pickEmoji = useCallback((pick: EmojiPick) => insertText(pickText(pick)), [insertText]);
   const pickGif = useCallback((gif: GifResultDto) => void sendLink(gifSendUrl(gif)), [sendLink]);
   const { data: publicSettings } = useQuery(instanceControllerGetPublicSettingsOptions());
-  const gifSearch = publicSettings?.gifSearchEnabled === true;
-  const label = thread !== undefined ? 'Reply in thread' : composer.channelName ? `Message #${composer.channelName}` : 'Message';
+  const gifSearch = publicSettings?.gifSearchEnabled === true && !encrypted;
+  const held = !!encrypted && attach.queued.length > 0;
+  const label = encrypted?.label ? encrypted.label : thread !== undefined ? 'Reply in thread' : composer.channelName ? `Message #${composer.channelName}` : 'Message';
 
   return (
     <>
@@ -253,22 +267,22 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             <IconButton ref={emojiButton} icon="Smile" label="Add emoji" onClick={() => setPicker('emoji')} />
           </>
         }
-        canSend={composer.canSend}
+        canSend={composer.canSend && !held}
         counter={composer.counter}
         onSendUnavailablePress={() =>
           announce(
-            composer.over ? tooLongText(composer.remaining) : (slowmode ?? 'Write a message or attach a file first'),
+            composer.tooLong ?? (composer.over ? tooLongText(composer.remaining) : held ? NO_FILES : (slowmode ?? 'Write a message or attach a file first')),
           )
         }
         sending={composer.sending}
         submitOnEnter={!touch}
         cap={range === 'phone' ? (keyboardUp ? 'keyboard' : 'phone') : 'desktop'}
-        onAttach={() => attach.inputRef.current?.click()}
+        onAttach={encrypted ? undefined : () => attach.inputRef.current?.click()}
         attachUnavailable={!attach.allowed}
         onAttachUnavailablePress={() => announce(attach.unavailableText)}
         banner={banner}
         notice={notice}
-        slowmode={slowmode ?? undefined}
+        slowmode={composer.tooLong ?? (held ? NO_FILES : (slowmode ?? undefined))}
         attachments={
           attach.queued.length > 0 ? (
             <>

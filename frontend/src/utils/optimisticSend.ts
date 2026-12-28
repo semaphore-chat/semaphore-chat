@@ -115,6 +115,7 @@ export function reconcileAfterSend(
     if (isDeletedWhileSending(result.error)) {
       return removeOptimisticMessage(typedOld, clientId);
     }
-    return markOptimisticFailed(typedOld, clientId, describeSendFailure(result.error));
+    const blocked = (result.error as { blocked?: Message['sendBlocked'] } | undefined)?.blocked;
+    return markOptimisticFailed(typedOld, clientId, describeSendFailure(result.error), blocked);
   });
 }

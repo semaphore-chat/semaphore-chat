@@ -465,6 +465,44 @@ describe('open chats and other tabs', () => {
     expect(view(a)!.checked).toBe(true);
   });
 
+  it('are read again for "Try again" in a following tab', async () => {
+    const { a, f } = await tabs();
+    a.openChat(CHAT, OTHER_USER);
+    await eventually(() => view(a)?.checked === true);
+    await wait(60);
+    const before = server.count('records');
+    f.again();
+    await eventually(() => server.count('records') > before);
+  });
+
+  it('keeps a chat’s view the same object while nothing of it changes, in both tabs', async () => {
+    const { a, f } = await tabs();
+    a.openChat(CHAT, OTHER_USER);
+    await eventually(() => view(a)?.checked === true && !!f.getSnapshot().leader!.chats[CHAT]?.checked);
+    await wait(60);
+    const [mine, followed] = [view(a), f.getSnapshot().leader!.chats[CHAT]];
+    const chats = a.getSnapshot().chats;
+    await a.setEncryption(CHAT_2, OTHER_USER, true);
+    await eventually(() => view(a, CHAT_2)?.mode === 'encrypted');
+    await eventually(() => f.getSnapshot().leader!.chats[CHAT_2]?.mode === 'encrypted');
+    expect(a.getSnapshot().chats).not.toBe(chats);
+    expect(view(a)).toBe(mine);
+    expect(f.getSnapshot().leader!.chats[CHAT]).toBe(followed);
+  });
+
+  it('answers a tap with an offer that was taken already, from a following tab, as stale', async () => {
+    const { a, f, theirs } = await tabs();
+    await turnOn(a);
+    const loaded = await theirs.store.load(OTHER_USER);
+    if (loaded.kind !== 'ok') throw new Error(loaded.kind);
+    // A header of theirs names a list further on than the server shows
+    a.headers(CHAT, OTHER_USER, [b64(await headerWith(loaded.keys!, OTHER_USER, CHAT, [OTHER_USER, USER], true))]);
+    await eventually(() => !!view(a)?.offers?.length);
+    const offer = view(a)!.offers![0];
+    expect(await f.useServerDevices(offer)).toEqual({ type: 'none' });
+    expect(await f.useServerDevices(offer)).toEqual({ type: 'stale' });
+  });
+
   it('are read by the next leader, whichever tab had them open', async () => {
     const { a, f, follower } = await tabs();
     const g = await follower();

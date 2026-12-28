@@ -292,6 +292,7 @@ export function markOptimisticFailed(
   old: MessagesInfiniteData | undefined,
   clientId: string,
   sendError?: string,
+  sendBlocked?: Message['sendBlocked'],
 ): MessagesInfiniteData | undefined {
   if (!old) return old;
   return {
@@ -300,7 +301,7 @@ export function markOptimisticFailed(
       ...page,
       messages: page.messages.map(m =>
         isUnreconciledPlaceholder(m, clientId)
-          ? { ...m, sendStatus: 'failed' as const, sendError }
+          ? { ...m, sendStatus: 'failed' as const, sendError, ...(sendBlocked ? { sendBlocked } : {}) }
           : m,
       ),
     })),
@@ -324,7 +325,7 @@ export function markOptimisticPending(
       ...page,
       messages: page.messages.map(m =>
         isUnreconciledPlaceholder(m, clientId)
-          ? { ...m, sendStatus: 'pending' as const, sendError: undefined }
+          ? { ...m, sendStatus: 'pending' as const, sendError: undefined, sendBlocked: undefined }
           : m,
       ),
     })),

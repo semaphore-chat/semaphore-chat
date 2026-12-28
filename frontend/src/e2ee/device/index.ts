@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { logger } from '../../utils/logger';
 import { deviceApi, tokenSession, type ListProof } from './api';
 import { DeviceEngine, type SignOutChoice } from './engine';
-import type { Point } from '../rules';
+import type { DevicesOffer, Point } from '../rules';
 import type { SendRequest } from '../chat/outbox';
 import { onE2eeNeed } from './need';
 import { OFF_SNAPSHOT, type E2eeSnapshot, type TapAnswer } from './snapshot';
@@ -14,6 +14,7 @@ import { wasKept } from './remembered';
 import { DeviceStore } from './store';
 
 export type * from './snapshot';
+export type { DevicesOffer } from '../rules';
 export type { ListProof } from './api';
 export type { SignOutChoice } from './engine';
 
@@ -151,6 +152,10 @@ export function e2eeStartOver(proof: ListProof | null): Promise<TapAnswer | null
   return engine?.startOver(proof) ?? Promise.resolve(null);
 }
 
+export function e2eeThatWasMe(): Promise<TapAnswer | null> {
+  return engine?.thatWasMe() ?? Promise.resolve(null);
+}
+
 /** Turn encryption on or off in a chat. Null if no tab could take it. */
 export function e2eeTurn(chat: string, withUser: string, on: boolean): Promise<TapAnswer | null> {
   return engine?.setEncryption(chat, withUser, on) ?? Promise.resolve(null);
@@ -170,6 +175,16 @@ export function e2eeWriteReadable(
   record: Point | null,
 ): Promise<TapAnswer | null> {
   return engine?.writeReadable(chat, withUser, record) ?? Promise.resolve(null);
+}
+
+/** "Use the devices the server has now", for what was shown. `stale`: look again. */
+export function e2eeUseDevices(offer: DevicesOffer, message?: string): Promise<TapAnswer | null> {
+  return engine?.useServerDevices(offer, message) ?? Promise.resolve(null);
+}
+
+/** "Try again": the device and the chats' records are looked at anew. */
+export function e2eeAgain(): void {
+  engine?.again();
 }
 
 /** A chat is shown: its records are read, once per connection. */

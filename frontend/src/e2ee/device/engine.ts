@@ -34,6 +34,8 @@ import {
   mayHandOver,
   mode,
   nobodyCanRead,
+  devicesOffer,
+  type DevicesOffer,
   newState,
   note,
   noteOwed,
@@ -168,9 +170,12 @@ type Tap =
   | { what: 'remove'; devices: readonly string[] }
   | { what: 'history'; device: string }
   | { what: 'start_over'; proof: ListProof | null }
+  | { what: 'that_was_me' }
   | { what: 'turn'; chat: string; with: string; on: boolean }
   | { what: 'cancel_turn'; chat: string; with: string }
   | { what: 'write_readable'; chat: string; with: string; record: Point | null }
+  /** "Use the devices the server has now": exactly the heads that were shown. */
+  | { what: 'use_devices'; offer: DevicesOffer; message: string | null }
   /** The one tap that carries text, and only between this browser's tabs. Never logged. */
   | { what: 'send'; request: SendRequest }
   /** An unsent message was deleted. */
@@ -182,10 +187,12 @@ type ChatNote =
   | { what: 'open_chat'; chat: string; with: string }
   | { what: 'headers'; chat: string; with: string; headers: readonly string[] }
   /** A tab could not open the seal made for this device. */
-  | { what: 'bad_seal'; key: string; seal: string };
+  | { what: 'bad_seal'; key: string; seal: string }
+  /** "Try again": the chats' records are read anew. */
+  | { what: 'again' };
 
 const isNote = (tap: Tap): tap is ChatNote =>
-  tap.what === 'open_chat' || tap.what === 'headers' || tap.what === 'bad_seal';
+  tap.what === 'open_chat' || tap.what === 'headers' || tap.what === 'bad_seal' || tap.what === 'again';
 
 /** What this code can carry out; another tab may run newer code, and gets no answer for the rest. */
 const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
@@ -196,6 +203,9 @@ const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
   remove: true,
   history: true,
   start_over: true,
+  that_was_me: true,
+  use_devices: true,
+  again: true,
   turn: true,
   cancel_turn: true,
   write_readable: true,
@@ -287,6 +297,22 @@ const WAITS_FOR: Readonly<Record<Action['type'], readonly Action['type'][]>> = {
 };
 
 const NO_ANSWER = { ok: false, status: null, code: null } as const;
+
+/** `next`, with every view that says what it said before kept as the object it was. */
+function keptChats(
+  before: E2eeSnapshot['chats'] | undefined,
+  next: E2eeSnapshot['chats'],
+): E2eeSnapshot['chats'] {
+  if (!before) return next;
+  let same = Object.keys(before).length === Object.keys(next).length;
+  const kept: Record<string, ChatView> = {};
+  for (const [id, view] of Object.entries(next)) {
+    const old = before[id];
+    kept[id] = old && JSON.stringify(old) === JSON.stringify(view) ? old : view;
+    same &&= kept[id] === old;
+  }
+  return same ? before : kept;
+}
 
 const refusedAnswer = (reply: { status: number | null; code: string | null }): TapAnswer => ({
   type: 'refused',
@@ -627,6 +653,11 @@ export class DeviceEngine {
     return this.tap({ what: 'write_readable', chat, with: withUser, record });
   }
 
+  /** "That was me": this browser was stopped by my own start over elsewhere; it starts afresh. */
+  thatWasMe(): Promise<TapAnswer | null> {
+    return this.tap({ what: 'that_was_me' });
+  }
+
   openChat(chat: string, withUser: string): void {
     this.remember(chat, withUser);
     this.note({ what: 'open_chat', chat, with: withUser });
@@ -665,13 +696,28 @@ export class DeviceEngine {
       return;
     }
     this.connection += 1;
-    this.checkedChats.clear();
     for (const connected of [...this.connectWaiters]) connected();
+    this.recheck();
+  }
+
+  /** "Try again": from a following tab too. */
+  again(): void {
+    if (this.leading) {
+      this.recheck();
+      return;
+    }
+    this.sayOpen();
+    this.note({ what: 'again' });
+  }
+
+  private recheck(): void {
+    this.checkedChats.clear();
     for (const chat of this.opened.keys()) {
       this.wanted.set(chat, {});
       this.retries.delete(`records:${chat}`);
     }
     this.nudge();
+    this.wake();
   }
 
   private sayOpen(): void {
@@ -726,6 +772,10 @@ export class DeviceEngine {
   }
 
   private takeNote(note: ChatNote): void {
+    if (note.what === 'again') {
+      this.recheck();
+      return;
+    }
     if (note.what === 'bad_seal') {
       const seen = `${note.key} ${note.seal}`;
       if (this.badSeals.has(seen)) return;
@@ -775,6 +825,10 @@ export class DeviceEngine {
     return this.tap({ what: 'send', request });
   }
 
+  useServerDevices(offer: DevicesOffer, message: string | null = null): Promise<TapAnswer | null> {
+    return this.tap({ what: 'use_devices', offer, message });
+  }
+
   drop(message: string): Promise<TapAnswer | null> {
     return this.tap({ what: 'drop', message });
   }
@@ -822,6 +876,7 @@ export class DeviceEngine {
       if (tap.what === 'history') return this.historyOnTap(tap.device, change);
       if (tap.what === 'start_over') return this.startOverOnTap(tap.proof, change);
       if (tap.what === 'no') return this.noOnTap(tap.device, change);
+      if (tap.what === 'that_was_me') return change({ type: 'tap_that_was_me' });
       if (tap.what === 'turn' || tap.what === 'cancel_turn' || tap.what === 'write_readable') {
         this.withOf.set(tap.chat, tap.with);
         const to = { chat: tap.chat, with: tap.with };
@@ -830,6 +885,10 @@ export class DeviceEngine {
         if (tap.what === 'turn') return change({ type: 'tap_turn', ...to, on: tap.on });
         if (tap.what === 'cancel_turn') return change({ type: 'tap_cancel_turn', ...to });
         return change({ type: 'tap_write_readable', ...to, record: tap.record });
+      }
+      if (tap.what === 'use_devices') {
+        // The rules refuse it as stale if anything shown has moved on
+        return change({ type: 'tap_use_server_devices', ...tap.offer, message: tap.message });
       }
       if (tap.what === 'drop') return change({ type: 'done', message: tap.message });
       if (tap.what === 'dismiss') {
@@ -1231,8 +1290,14 @@ export class DeviceEngine {
     };
   }
 
-  private publishAs(snapshot: E2eeSnapshot): void {
-    if (JSON.stringify(snapshot) === JSON.stringify(this.snapshot)) return;
+  private publishAs(next: E2eeSnapshot): void {
+    if (JSON.stringify(next) === JSON.stringify(this.snapshot)) return;
+    // What did not change stays the same object, so that screens reading it are not drawn again
+    const leader = next.leader && {
+      ...next.leader,
+      chats: keptChats(this.snapshot.leader?.chats, next.leader.chats),
+    };
+    const snapshot = { ...next, chats: keptChats(this.snapshot.chats, next.chats), leader };
     this.snapshot = snapshot;
     if (snapshot.phase !== 'follower') {
       this.channel?.postMessage({ type: 'snapshot', snapshot, from: this.tab } satisfies Followed);
@@ -2330,6 +2395,11 @@ export class DeviceEngine {
         nobodyCanRead:
           theirs !== null && theirs.lists.length > 0 && nobodyCanRead(state, other),
         checked: this.checkedChats.has(id),
+        tooNew: chat.rest === 'too_new' || !!theirs?.too_new || !!person(state, me)?.too_new,
+        offers: [me, other].flatMap((user) => {
+          const offer = user === '' ? null : devicesOffer(state, user);
+          return offer ? [offer] : [];
+        }),
       };
     }
     return views;
