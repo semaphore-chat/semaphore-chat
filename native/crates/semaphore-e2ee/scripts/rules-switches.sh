@@ -152,5 +152,9 @@ canceled_start_keeps_doubt run
 refused_oldest_goes case
 no_never_for_itself case
 refusal_removes_apps_only case
+no_note_while_removing case
+no_note_while_refused case
+opened_seal_wins case
+uncounted_key_is_asked_for case
 SWITCHES
 exit "$missed"
