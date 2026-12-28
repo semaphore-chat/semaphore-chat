@@ -465,6 +465,22 @@ describe('open chats and other tabs', () => {
     expect(view(a)!.checked).toBe(true);
   });
 
+  it('are read again for "Try again" in a following tab', async () => {
+    const { a, f } = await tabs();
+    a.openChat(CHAT, OTHER_USER);
+    await eventually(() => view(a)?.checked === true);
+    await wait(60);
+    const before = server.calls.length;
+    f.again();
+    await eventually(() => server.calls.length > before);
+  });
+
+  it('answers a tap with an old offer from a following tab as stale', async () => {
+    const { f } = await tabs();
+    const offer = { user: OTHER_USER, head: null, claims: [], claims_over: false, offered: null };
+    expect(await f.useServerDevices(offer as never)).toEqual({ type: 'stale' });
+  });
+
   it('are read by the next leader, whichever tab had them open', async () => {
     const { a, f, follower } = await tabs();
     const g = await follower();

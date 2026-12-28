@@ -8,11 +8,16 @@ import { ServerEvents } from '@semaphore-chat/shared';
 import { delay, http, HttpResponse } from 'msw';
 import { server } from '../../../msw/server';
 import CaptureDialog from '../../../../shell/lounge/pieces/replay/CaptureDialog';
+import { CLIPS_NOT_ENCRYPTED } from '../../../../data/chat/dmSend';
 import { resetClipJobs, useReplayClipJobs } from '../../../../data/replayClipJobs';
 import { handleReconnect } from '../../../../socket-hub/handlers/reconnectHandlers';
 import { API, renderInKit, setHandle } from './replaySetup';
 import { tokens } from '../../../../theme/generated/tokens';
 
+const chats = vi.hoisted(() => ({ encrypted: [] as string[] }));
+vi.mock('../../../../data/chat/useEncryptedChats', () => ({
+  useEncryptedChats: () => (id: string) => chats.encrypted.includes(id),
+}));
 const layout = vi.hoisted(() => ({ range: 'wide' as 'phone' | 'wide' }));
 vi.mock('../../../../kit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../kit')>()),
@@ -35,6 +40,7 @@ let sent: unknown[];
 const DEFAULT_NAME = expect.stringMatching(/^Replay, [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M$/);
 
 beforeEach(() => {
+  chats.encrypted = [];
   resetClipJobs();
   layout.range = 'wide';
   sent = [];
@@ -512,5 +518,27 @@ describe('CaptureDialog', () => {
     expect(getComputedStyle(dialog()).maxWidth).toBe(`${tokens.layout.dialogLg}px`);
     await user.click(screen.getByRole('button', { name: /Custom Trim/ }));
     expect(getComputedStyle(dialog()).maxWidth).toBe(`${tokens.layout.dialogMd}px`);
+  });
+});
+
+describe('CaptureDialog and encrypted chats', () => {
+  const members = (name: string) => [{ user: { id: name, username: name } }];
+
+  it('cannot pick an encrypted conversation, and says why', async () => {
+    chats.encrypted = ['dm-1'];
+    server.use(
+      http.get(`${API}/direct-messages`, () =>
+        HttpResponse.json([
+          { id: 'dm-1', members: members('anna') },
+          { id: 'dm-2', members: members('ben') },
+        ]),
+      ),
+    );
+    const { user } = open({});
+    await user.click(screen.getByRole('radio', { name: 'Share to DM' }));
+    expect(await screen.findByText(CLIPS_NOT_ENCRYPTED)).toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'Select DM' }));
+    expect(await screen.findByRole('option', { name: 'anna' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('option', { name: 'ben' })).not.toHaveAttribute('aria-disabled', 'true');
   });
 });

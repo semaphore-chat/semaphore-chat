@@ -122,6 +122,24 @@ describe('getters', () => {
     expect(rules.stoppedBy(state)).toBe(why);
   });
 
+  it('takes the server’s devices for exactly what was shown', async () => {
+    const state = await people();
+    data(state).own.status = 'stopped';
+    data(state).people.me.claims_over = true;
+    const offer = rules.devicesOffer(state, 'me')!;
+    expect(offer).toMatchObject({ user: 'me', claims_over: true });
+    const tap = async (from: typeof state, more: object) => {
+      const saved = await rules
+        .apply(from, { type: 'tap_use_server_devices', ...offer, ...more, message: null })
+        .save(async () => {});
+      if (!saved.ok) throw saved.error;
+      return saved;
+    };
+    const stale = await tap(state, { claims_over: false });
+    expect(stale.value.type).toBe('stale');
+    expect((await tap(stale.state, {})).value.type).not.toBe('stale');
+  });
+
   it('does not name a device as added by itself', async () => {
     const state = await people();
     expect(rules.addedBy(state, 'd1')).toEqual(['d2']);

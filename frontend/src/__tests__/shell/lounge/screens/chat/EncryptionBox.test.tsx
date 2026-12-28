@@ -6,7 +6,7 @@ import { KitProvider } from '../../../../../kit';
 import { E2eeSourceContext } from '../../../../../data/e2eeDevices';
 import { useChatEncryption } from '../../../../../data/chat/useChatEncryption';
 import * as words from '../../../../../data/chat/encryptionWords';
-import { EncryptionBox } from '../../../../../shell/lounge/screens/chat/EncryptionBox';
+import { EncryptionBox, TurningNotice } from '../../../../../shell/lounge/screens/chat/EncryptionBox';
 import { createFakeE2ee, e2eeChatView, e2eeSnapshot, type FakeE2ee } from '../../../../../stories/fixtures/e2ee';
 
 const asked = { user: 'them', device: 'd', record: { number: 2, hash: 'drawn' } };
@@ -15,7 +15,10 @@ const onFailed = vi.fn();
 function Screen() {
   const encryption = useChatEncryption({ chat: 'c', other: 'them', me: 'me', kind: { isGroup: false, others: 1 }, onFailed });
   return encryption.box.kind === 'none' ? (
-    <p>the composer</p>
+    <>
+      <TurningNotice encryption={encryption} />
+      <p>the composer</p>
+    </>
   ) : (
     <EncryptionBox encryption={encryption} me="me" name="Anna" />
   );
@@ -68,6 +71,41 @@ describe('the box of an encrypted chat', () => {
     await user.click(await screen.findByRole('button', { name: words.WRITE_WITHOUT }));
     expect(source.taps).toContainEqual(['allowWithoutEngine', 'me', 'c']);
     expect(await screen.findByText('the composer')).toBeInTheDocument();
+  });
+
+  it('offers no readable write where the chat is known to be encrypted', async () => {
+    const source = createFakeE2ee(e2eeSnapshot({ phase: 'unreadable', why: 'damaged' }), {
+      noEngine: 'no_keys',
+      encryptedRecords: true,
+    });
+    show(source);
+    expect(await screen.findByText(words.NO_KEYS)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: words.WRITE_WITHOUT })).not.toBeInTheDocument();
+  });
+
+  it('says that it is being turned on, with the way to call it off', async () => {
+    const source = createFakeE2ee(e2eeSnapshot({ chats: { c: e2eeChatView({ turning: 'on' }) } }));
+    const { user } = show(source);
+    expect(screen.getByText(words.TURNING_ON)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: words.CANCEL }));
+    expect(source.taps).toContainEqual(['cancelTurn', 'c', 'them']);
+  });
+
+  it('takes the server’s devices only after the warning, and sends what was shown', async () => {
+    const offer = { user: 'me', head: null, claims: [], claims_over: true, offered: null };
+    const source = createFakeE2ee(
+      e2eeSnapshot({
+        phase: 'stopped',
+        why: 'forked',
+        chats: { c: e2eeChatView({ mode: 'encrypted', offers: [offer] as never }) },
+      }),
+    );
+    const { user } = show(source);
+    await user.click(screen.getByRole('button', { name: words.USE_SERVER_DEVICES }));
+    expect(source.taps.map(([name]) => name)).not.toContain('useDevices');
+    expect(screen.getByText(words.useDevicesWarning(null))).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: words.USE_THEM }));
+    expect(source.taps).toContainEqual(['useDevices', offer]);
   });
 
   it('waits for a yes with the way to start over', () => {
