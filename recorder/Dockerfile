@@ -52,7 +52,7 @@ RUN set -eux; \
 # Tests (scripts/test.sh, CI): Go, ffmpeg/ffprobe for the writer and AAC
 # tests, and the image's own minimal ffmpeg, the encoder the AAC tests run
 # ============================================
-FROM golang:1.26 AS test
+FROM golang:1.27 AS test
 RUN apt-get update -y && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY --from=ffmpeg /out/ffmpeg /usr/local/bin/ffmpeg-aac
 ENV RECORDER_TEST_AAC_FFMPEG=/usr/local/bin/ffmpeg-aac
@@ -61,7 +61,7 @@ WORKDIR /src
 # ============================================
 # Build
 # ============================================
-FROM golang:1.26 AS build
+FROM golang:1.27 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
