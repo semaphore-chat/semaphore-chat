@@ -173,10 +173,10 @@ class DeviceBackgroundUploadTest {
     }
 
     /** Sends a file whose upload the server holds, and leaves the app once it is under way. */
-    private fun sendAndGoHome(server: String, name: String) {
+    private fun sendAndGoHome(server: String, name: String, body: ByteArray = bytes) {
         hold(server, true)
         val core = checkNotNull(SemaphoreHost.current()).host.core()
-        val file = OutgoingFile(name, "application/octet-stream", FileBody.Bytes(bytes))
+        val file = OutgoingFile(name, "application/octet-stream", FileBody.Bytes(body))
         runBlocking { core.sendMessage(Conversation.Channel(argument("channel")), MessageDraft("held", emptyList(), null, listOf(file))) }
         until("the upload under way") { core.outgoing().files.singleOrNull()?.state is OutgoingState.Sending }
         shell("input keyevent KEYCODE_HOME")
@@ -231,10 +231,14 @@ class DeviceBackgroundUploadTest {
         until("the service gone", 90_000) { !UploadService.running }
     }
 
+    /**
+     * The held server reads nothing of the body, but what fits the sockets' buffers has left the
+     * app and is read once the hold ends. So the file is larger than those take.
+     */
     @Test
     fun cancelInTheNotificationStopsTheUpload() = inPushMode { server ->
         val before = arrived(server).length()
-        sendAndGoHome(server, "cancelled.bin")
+        sendAndGoHome(server, "canceled.bin", ByteArray(32 * 1024 * 1024))
         val core = checkNotNull(SemaphoreHost.current()).host.core()
         val shown = checkNotNull(manager.activeNotifications.firstOrNull { it.id == UploadNotification.PROGRESS_ID }).notification
         shown.actions.single().actionIntent.send()

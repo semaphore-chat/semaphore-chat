@@ -1038,7 +1038,8 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(overviews) { customLinks.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(callSoundboardLock) { callSoundboardStore }?.refresh(views, requested)
-        if (session is SessionState.SignedIn) entranceState.value?.refresh(views, requested)
+        // Under the lock: a sheet being made reads core before it is kept here, and must not miss this burst.
+        if (session is SessionState.SignedIn) synchronized(entranceLock) { entranceState.value }?.refresh(views, requested)
         moderation.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         if (session is SessionState.SignedIn) synchronized(moderationPages) { moderationPages.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelAdmins) { channelAdmins.values.toList() }.forEach { it.refresh(views, requested) }
