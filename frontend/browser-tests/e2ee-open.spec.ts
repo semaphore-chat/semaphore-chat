@@ -40,6 +40,18 @@ test('rows above the reader that open at once move the first visible row 0 px @e
     await page.waitForTimeout(50);
   }
   await settled(page);
+  // A scroll that arrived late can show a waiting row too: back down until the last one is above the list
+  const lastWaitingShows = () =>
+    page.evaluate(() => {
+      const list = document.querySelector('[role="list"][aria-label="Messages"]')!;
+      const row = document.querySelector('[data-row="m-34"]');
+      return row !== null && row.getBoundingClientRect().bottom > list.getBoundingClientRect().top;
+    });
+  for (let turn = 0; turn < 20 && (await lastWaitingShows()); turn++) {
+    await page.mouse.wheel(0, 20);
+    await settled(page);
+  }
+  expect(await lastWaitingShows()).toBe(false);
   const waiting = await page.evaluate(() => {
     const height = (id: string) => document.querySelector(`[data-row="${id}"]`)?.getBoundingClientRect().height;
     return { waiting: height('m-34'), oneLine: height('m-37') };
