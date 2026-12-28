@@ -774,7 +774,7 @@ fn p38_one_start_of_a_list() {
     assert_eq!(starts(&s), 0);
 }
 
-/// Past the limit of bad keys, another one shows as damaged.
+/// Past the limit of bad keys, another one is waited for like any key.
 #[test]
 fn p39_bad_keys_past_the_limit() {
     let mut s = ready();
@@ -788,11 +788,11 @@ fn p39_bad_keys_past_the_limit() {
     }
     let found = Seals {
         author_known: true,
-        sealed: true,
+        sealed: false,
         too_new: false,
         damaged: false,
     };
-    assert_eq!(s.opening("k1000", found), Opening::Damaged);
+    assert_eq!(s.opening("k1000", found), Opening::Waiting);
 }
 
 /// Another branch of a list is doubt: held until the button, which writes the line.

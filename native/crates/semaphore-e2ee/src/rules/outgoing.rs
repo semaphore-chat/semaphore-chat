@@ -159,7 +159,7 @@ pub enum Opening {
 pub struct Seals {
     /// The author's list and device are known.
     pub author_known: bool,
-    /// There is a seal of the key for this device.
+    /// There is a seal of the key for this device, and it opens.
     pub sealed: bool,
     /// A reader said too new.
     pub too_new: bool,
@@ -584,12 +584,16 @@ impl State {
 
     /// What to show for a sealed row with the key `key`.
     pub fn opening(&self, key: &str, found: Seals) -> Opening {
-        // Past the limit of bad keys a key that is not among them counts as out of tries.
+        // A seal that opens wins over the count, and a key that is not counted has no tries used.
         let tries = self.own.bad_seals.get(key).copied();
-        let full = self.own.bad_seals.len() >= super::cap(MAX_BAD_KEYS);
+        let out_of_tries = tries.is_some_and(|tries| tries > BAD_SEAL_TRIES)
+            && (!found.sealed || off("opened_seal_wins"))
+            || tries.is_none()
+                && self.own.bad_seals.len() >= super::cap(MAX_BAD_KEYS)
+                && off("uncounted_key_is_asked_for");
         if found.too_new {
             Opening::TooNew
-        } else if tries.map_or(full, |tries| tries > BAD_SEAL_TRIES) {
+        } else if out_of_tries {
             Opening::Damaged
         } else if self.own.unreadable
             || !matches!(self.own.status, Status::Listed | Status::Stopped)

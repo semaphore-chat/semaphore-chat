@@ -583,7 +583,7 @@ export function recovery(
     : { type: 'recovery_replaced' };
 }
 
-/** 2.7, `BadSeal`. */
+/** 2.7, `BadSeal`. Past the limit of counted keys, another one's seal is not deleted. */
 export function badSeal(state: StateData, key: Mark): void {
   const existing = mapGet(state.own.bad_seals, key);
   if (

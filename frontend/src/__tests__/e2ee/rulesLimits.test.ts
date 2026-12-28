@@ -82,12 +82,15 @@ describe('limits', () => {
   });
 
   it.each([
-    [999, 'open'],
-    [1000, 'damaged'],
-  ])('with %i bad keys, shows a new one as %s', async (count, shown) => {
-    const state = await people();
+    [999, 1000],
+    [1000, 1000],
+  ])('with %i bad keys, holds %i after a new one, which is not damaged', async (count, held) => {
+    let state = await people();
     for (let i = 0; i < count; i++) data(state).own.bad_seals[`k${i}`] = 1;
-    expect(rules.opening(state, 'new', OK)).toBe(shown);
+    state = await step(state, { type: 'bad_seal', key: 'new' });
+    expect(Object.keys(rules.own(state).bad_seals)).toHaveLength(held);
+    expect(rules.opening(state, 'new', { ...OK, sealed: false })).toBe('waiting');
+    expect(rules.opening(state, 'new', OK)).toBe('open');
   });
 });
 

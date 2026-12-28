@@ -21,6 +21,7 @@ import {
   cloneState,
   dropTasks,
   readableKeys,
+  isRemoving,
   removingActive,
   tell,
   task,
@@ -99,9 +100,20 @@ function failed(state: StateData, id: number, why: string): void {
   }
 }
 
+/** 2.2: no note for a device that is being removed or got a No. */
+function dropUnwantedNotes(state: StateData): void {
+  state.todo = state.todo.filter(
+    (item) =>
+      item.do.type !== 'write_note' ||
+      (!isRemoving(state, item.do.device) &&
+        !state.own.refused.includes(item.do.device)),
+  );
+}
+
 /** 2.2, "Goals make tasks": at the end of every event. */
 function goals(state: StateData): void {
   refusals(state);
+  dropUnwantedNotes(state);
   const wanted: Action[] = [];
   if (readableKeys(state)) {
     for (const device of removingActive(state)) {
