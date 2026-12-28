@@ -146,9 +146,11 @@ test.describe('An encrypted chat', () => {
 
     await details(a.page, words.TURN_OFF);
     await a.page.getByRole('dialog').getByRole('button', { name: words.TURN_OFF }).click();
-    await expect(b.page.getByText(words.STOPPED_SENDING)).toBeVisible(EVENTUAL);
+    // The details beside the chat say the same: the box is in the chat itself
+    const chatArea = b.page.getByRole('main');
+    await expect(chatArea.getByText(words.STOPPED_SENDING)).toBeVisible(EVENTUAL);
     await expect(b.page.getByRole('textbox', { name: /message/i })).toHaveCount(0);
-    await b.page.getByRole('button', { name: words.WRITE_WITHOUT }).click();
+    await chatArea.getByRole('button', { name: words.WRITE_WITHOUT }).click();
     await b.page.getByRole('textbox', { name: 'Message' }).fill('plain porridge');
     await b.page.getByRole('button', { name: 'Send message' }).click();
     await expect(row(a.page, 'plain porridge')).toBeVisible(EVENTUAL);

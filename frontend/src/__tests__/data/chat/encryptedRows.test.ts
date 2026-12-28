@@ -4,6 +4,7 @@ import { placeLines, removedMarks, unsentFor } from '../../../data/chat/encrypti
 import { toQuoteView } from '../../../data/chat/messageRowModel';
 import * as words from '../../../data/chat/encryptionWords';
 import { fitsEncrypted } from '../../../e2ee/chat/outbox';
+import { toDmConversation, toInboxMention } from '../../../data/inbox';
 import type { RecordLine } from '../../../e2ee/device';
 import { e2eeChatView } from '../../../stories/fixtures/e2ee';
 import type { Message } from '../../../types/message.type';
@@ -82,5 +83,30 @@ describe('the limit of an encrypted message', () => {
   it('is one rule for the field and the send', () => {
     expect(fitsEncrypted(span(100), null)).toBe(true);
     expect(fitsEncrypted(span(200_000), null)).toBe(false);
+  });
+});
+
+describe('the inbox', () => {
+  const stand = [{ type: 'PLAINTEXT', text: words.SEALED_NOTIFICATION_TEXT }];
+  const group = {
+    id: 'g',
+    isGroup: false,
+    name: null,
+    members: [],
+    lastMessage: { id: 'l', authorId: 'them', sentAt: '2026-12-01T10:00:00Z', spans: stand, sealed: 'AA', revision: 0 },
+  } as never;
+  const context = { me: 'me', unread: () => 0, presence: () => null as never, callDmGroupId: null };
+
+  it.each([
+    [null, 'Encrypted message'],
+    [[{ type: 'PLAINTEXT', text: 'lunch?' }], 'lunch?'],
+  ])('shows the words of an encrypted chat only where opened (%#)', (spans, preview) => {
+    const shown = toDmConversation(group, { ...context, encryption: () => ({ encrypted: true, spans: spans as never }) });
+    expect(shown).toMatchObject({ preview, encrypted: true });
+  });
+
+  it('gives a sealed message’s notification the app’s words', () => {
+    const notification = { id: 'n', type: 'USER_MENTION', message: { id: 'm', spans: stand } } as never;
+    expect(toInboxMention(notification).preview).toBe('Encrypted message');
   });
 });

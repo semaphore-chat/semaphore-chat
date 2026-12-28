@@ -8,7 +8,7 @@ import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
 import { E2eeSourceContext } from '../../data/e2eeDevices';
 import type { ChatView, E2eeSnapshot } from '../../e2ee/device';
 import { EditConflict } from '../../shell/lounge/screens/chat/ChatRow';
-import { DM_CONVERSATION_PATH, INBOX_PATH, MENTIONS_PATH, LOUNGE_ROUTES } from '../../shell/loungeRoutes';
+import { DM_CONVERSATION_PATH, INBOX_PATH, LOUNGE_ROUTES } from '../../shell/loungeRoutes';
 import { LoungeFrame } from '../../shell/lounge/frame/LoungeFrame';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import { defineComponent } from '../fixtures/componentStory';
@@ -182,8 +182,8 @@ interface State extends FakeAnswers {
   name?: string;
   mode?: ModeName;
   rows?: Rows;
-  /** Another screen than the conversation: the inbox or the mentions tab. */
-  path?: typeof INBOX_PATH | typeof MENTIONS_PATH;
+  /** The inbox instead of the conversation. */
+  path?: typeof INBOX_PATH;
   /** Typed before the screen opens. */
   draft?: string;
 }
@@ -224,7 +224,7 @@ function Screen({ state }: { state: State }): JSX.Element {
   );
 }
 
-/** An inbox with an encrypted chat: its last message isn't open here, and a mention from one says no words. */
+/** An inbox with an encrypted chat whose last message isn't open here. */
 function encryptedInbox(): HttpHandler[] {
   const user = (id: string, name: string) => ({ id: `m-${id}`, userId: id, joinedAt: ago(9000), user: { id, username: name, displayName: null, avatarUrl: null, status: null } });
   const dm = (id: string, other: string, lastMessage: object) => ({
@@ -242,30 +242,6 @@ function encryptedInbox(): HttpHandler[] {
         dm(CHAT, 'gracie', { id: 'l1', authorId: THEM, sentAt: ago(1), spans: stand, sealed: 'AAAA', revision: 0 }),
         dm('dm-kwam3', 'kwam3', { id: 'l3', authorId: 'u-kwam3', sentAt: ago(1600), spans: [{ type: 'PLAINTEXT', text: 'gg' }] }),
       ]),
-    ),
-    http.get('/api/notifications', () =>
-      HttpResponse.json({
-        notifications: [
-          {
-            id: 'n1',
-            type: 'USER_MENTION',
-            userId: 'me',
-            messageId: 'l1',
-            channelId: null,
-            directMessageGroupId: CHAT,
-            communityId: null,
-            authorId: THEM,
-            parentMessageId: null,
-            read: false,
-            dismissed: false,
-            createdAt: ago(1),
-            author: { id: THEM, username: 'gracie', displayName: null, avatarUrl: null },
-            message: { id: 'l1', spans: stand },
-          },
-        ],
-        total: 1,
-        unreadCount: 1,
-      }),
     ),
   ];
 }
@@ -373,7 +349,6 @@ export const DetailsAsked = story({ view: asked(THEM), press: details });
 export const DetailsTurningOff = story({ view: { ...encrypted, turning: 'off' }, press: details });
 export const TooLongToSend = story({ view: encrypted, draft: 'a long one '.repeat(20000) });
 export const Inbox = story({ view: encrypted, path: INBOX_PATH });
-export const Mentions = story({ view: encrypted, path: MENTIONS_PATH });
 
 const Conflicts = () => (
   <KitFrameStage mode="dark">
