@@ -559,7 +559,8 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                 ClientInfo::desktop(),
                 crate::version().to_owned(),
                 servers::legacy_address(&data_dir).as_deref(),
-            );
+            )
+            .with_data_dir(data_dir.clone());
             // Its own runtime: the SDK spawns on whatever runtime it was entered from.
             let mut engine_options = EngineOptions::default();
             if let Some(audio) = audio {

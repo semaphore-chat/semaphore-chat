@@ -7,7 +7,8 @@ use zeroize::Zeroizing;
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-pub(crate) fn base64url(bytes: &[u8]) -> String {
+/// base64url without padding, as keys and hashes are written.
+pub fn base64url(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let mut group = [0; 4];
@@ -21,7 +22,7 @@ pub(crate) fn base64url(bytes: &[u8]) -> String {
 }
 
 /// Refuses padding, other characters, and leftover bits that are not zero.
-pub(crate) fn from_base64url(text: &str) -> Option<Zeroizing<Vec<u8>>> {
+pub fn from_base64url(text: &str) -> Option<Zeroizing<Vec<u8>>> {
     if text.len() % 4 == 1 {
         return None;
     }

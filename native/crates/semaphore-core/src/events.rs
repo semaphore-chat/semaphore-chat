@@ -1319,11 +1319,11 @@ impl State {
             ServerEvent::SoundboardSoundDeleted(event) => {
                 self.invalidate(&keys::scoped(keys::ENTRANCE_SOUND, &event.community_id));
             }
-            // Encrypted DMs: nothing here reads device lists yet.
+            // Encrypted DMs: the device engine reads its devices and lists again.
             ServerEvent::E2eeDeviceAdded(_)
-            | ServerEvent::E2eeDeviceWaiting(_)
-            | ServerEvent::E2eeListChanged(_)
-            | ServerEvent::DmEncryptionChanged(_) => {}
+            | ServerEvent::E2eeDeviceWaiting(_) => self.e2ee.nudge(),
+            ServerEvent::E2eeListChanged(event) => self.e2ee.list_changed(&event.user_id),
+            ServerEvent::DmEncryptionChanged(_) => {}
             // A sealed reaction changed; clients read the message's rows.
             ServerEvent::SealedReactionChanged(_) => {}
             // My entrance sound choice changed on another device: read it again.
@@ -1436,6 +1436,7 @@ impl State {
                 self.release_parked_sends();
             }
             RealtimeEvent::Subscribed => {
+                self.e2ee.reconnected();
                 // Nothing to do if its connection is gone.
                 if let Some(rooms) = &mut self.rooms {
                     rooms.joined = true;
@@ -1470,6 +1471,7 @@ impl State {
             RealtimeEvent::Event { name, payload } => self.apply_event(&name, payload, now),
             // The socket survived, so no event was lost and nothing goes stale.
             RealtimeEvent::Resumed => {
+                self.e2ee.nudge();
                 log::debug!("socket resumed");
                 self.set_connection(ConnectionState::Connected);
                 self.had_connection = true;

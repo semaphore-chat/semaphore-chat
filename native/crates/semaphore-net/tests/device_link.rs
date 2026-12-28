@@ -130,7 +130,7 @@ async fn a_code_shown_and_scanned_signs_the_new_device_in() {
         unreachable!()
     };
     assert_eq!(digits, shown);
-    computer.approve_show_code().await.unwrap();
+    computer.approve_show_code(false).await.unwrap();
     until("the new device", || {
         phone.code_sign_in().step == CodeSignInStep::SignedIn
     })

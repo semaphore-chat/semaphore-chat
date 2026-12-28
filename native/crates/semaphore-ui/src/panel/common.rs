@@ -313,53 +313,7 @@ pub(crate) fn error_block_lounge(
         .into_any_element()
 }
 
-/// date-fns' `formatDistanceToNow(.., { addSuffix: true })`, in English, as the web shows it.
-pub(crate) fn relative_time(now_ms: i64, then_ms: i64) -> String {
-    let seconds = (now_ms - then_ms) as f64 / 1000.;
-    let future = seconds < 0.;
-    let seconds = seconds.abs();
-    let minutes = (seconds / 60.).round() as i64;
-    let distance = if seconds < 30. {
-        "less than a minute".to_owned()
-    } else if minutes < 2 {
-        "1 minute".to_owned()
-    } else if minutes < 45 {
-        format!("{minutes} minutes")
-    } else if minutes < 90 {
-        "about 1 hour".to_owned()
-    } else if minutes < 1440 {
-        format!("about {} hours", (minutes as f64 / 60.).round() as i64)
-    } else if minutes < 2520 {
-        "1 day".to_owned()
-    } else if minutes < 43200 {
-        format!("{} days", (minutes as f64 / 1440.).round() as i64)
-    } else if minutes < 86400 {
-        let months = (minutes as f64 / 43200.).round() as i64;
-        format!("about {months} month{}", if months == 1 { "" } else { "s" })
-    } else if minutes < 525_600 {
-        format!(
-            "{} months",
-            (minutes as f64 / 43200.).round().max(2.) as i64
-        )
-    } else {
-        // A year and up: "about", "over" or "almost", by the months left over.
-        let months = minutes / 43200;
-        let years = months / 12;
-        let rest = months % 12;
-        if rest < 3 {
-            format!("about {years} year{}", if years == 1 { "" } else { "s" })
-        } else if rest < 9 {
-            format!("over {years} year{}", if years == 1 { "" } else { "s" })
-        } else {
-            format!("almost {} years", years + 1)
-        }
-    };
-    if future {
-        format!("in {distance}")
-    } else {
-        format!("{distance} ago")
-    }
-}
+pub(crate) use semaphore_core::wording::relative_time;
 
 /// A message's words as a panel previews them: as the row draws them (an emoji as its `:name:`,
 /// a link as its drawn label), on one line and without bidi controls. Cut short, a preview never

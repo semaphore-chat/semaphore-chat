@@ -75,7 +75,7 @@ internal class ChangedViews(views: Set<ViewKey>) {
             ViewKey.AdminDashboard, ViewKey.InstanceSettings, is ViewKey.AdminUsers, is ViewKey.AdminUser,
             is ViewKey.AdminUserRoles, is ViewKey.AdminStorage, is ViewKey.AdminCommunities,
             is ViewKey.AdminCommunity, ViewKey.AdminInvites, ViewKey.InstanceRoles,
-            is ViewKey.InstanceRoleUsers,
+            is ViewKey.InstanceRoleUsers, ViewKey.E2ee,
             -> Unit
 
             // Read by the upload watch, which `EventPipe.outgoing` tells.

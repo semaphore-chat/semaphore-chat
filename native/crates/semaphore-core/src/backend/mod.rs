@@ -17,6 +17,7 @@ mod admin_users;
 mod communities;
 mod community_admin;
 mod dms;
+mod e2ee;
 mod files;
 mod gifs;
 mod instance_admin;
@@ -41,6 +42,7 @@ pub use admin_users::AdminUsersBackend;
 pub use communities::CommunitiesBackend;
 pub use community_admin::CommunityAdminBackend;
 pub use dms::DmsBackend;
+pub use e2ee::{E2eeBackend, E2eeCallError, E2eeSession};
 pub use files::{DownloadPause, FileDownloadError, FileWriteError, FileWriter, FilesBackend};
 pub use gifs::GifsBackend;
 pub use instance_admin::InstanceAdminBackend;
@@ -196,6 +198,7 @@ pub trait Backend:
     + ThreadsBackend
     + SearchBackend
     + DmsBackend
+    + E2eeBackend
     + SocialBackend
     + NotifyBackend
     + AccountBackend
@@ -226,6 +229,7 @@ impl<T> Backend for T where
         + ThreadsBackend
         + SearchBackend
         + DmsBackend
+        + E2eeBackend
         + SocialBackend
         + NotifyBackend
         + AccountBackend

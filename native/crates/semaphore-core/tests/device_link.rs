@@ -166,7 +166,7 @@ impl Flow {
 
     async fn approving() -> Self {
         let flow = Self::scanned().await;
-        flow.core().approve_show_code().await.unwrap();
+        flow.core().approve_show_code(false).await.unwrap();
         assert!(matches!(flow.show(), ShowCodeStep::Approving { .. }));
         flow
     }
@@ -406,7 +406,7 @@ async fn the_whole_way_waiting_scanned_approved_done() {
             .body
             .contains("Pixel 8 wants to sign in as you.")
     );
-    flow.core().approve_show_code().await.unwrap();
+    flow.core().approve_show_code(false).await.unwrap();
     assert!(matches!(flow.show(), ShowCodeStep::Approving { .. }));
     assert_eq!(
         flow.rig.backend.w3.calls().last().unwrap(),
@@ -428,10 +428,10 @@ async fn the_whole_way_waiting_scanned_approved_done() {
 #[tokio::test(start_paused = true)]
 async fn approve_counts_only_once_and_only_for_a_scanned_code() {
     let flow = Flow::waiting().await;
-    flow.core().approve_show_code().await.unwrap();
+    flow.core().approve_show_code(false).await.unwrap();
     assert_eq!(flow.count("link_approve"), 0);
     let flow = Flow::approving().await;
-    flow.core().approve_show_code().await.unwrap();
+    flow.core().approve_show_code(false).await.unwrap();
     assert_eq!(flow.count("link_approve"), 1);
 }
 
@@ -600,7 +600,7 @@ async fn dont_sign_in_after_approving_says_what_came_of_it() {
 async fn an_approval_that_may_have_arrived_is_still_taken_back_when_closed() {
     let flow = Flow::scanned().await;
     flow.rig.backend.w3.fail_next("link_approve", offline());
-    flow.core().approve_show_code().await.unwrap();
+    flow.core().approve_show_code(false).await.unwrap();
     assert!(matches!(flow.show(), ShowCodeStep::Scanned { .. }));
     assert!(flow.core().show_code().alert.is_some());
     // The server can't be told either: it may be approved, so the dialog stays.
@@ -620,7 +620,7 @@ async fn approving_an_expired_or_switched_off_code_says_so() {
     ] {
         let flow = Flow::scanned().await;
         flow.rig.backend.w3.fail_next("link_approve", error);
-        flow.core().approve_show_code().await.unwrap();
+        flow.core().approve_show_code(false).await.unwrap();
         assert_eq!(flow.show(), step);
     }
 }
@@ -1304,11 +1304,11 @@ async fn a_lost_approval_answer_then_a_forgotten_code_claims_nothing() {
     for again in [false, true] {
         let flow = Flow::scanned().await;
         flow.rig.backend.w3.fail_next("link_approve", offline());
-        flow.core().approve_show_code().await.unwrap();
+        flow.core().approve_show_code(false).await.unwrap();
         assert!(matches!(flow.show(), ShowCodeStep::Scanned { .. }));
         if again {
             gone(&flow, "link_approve");
-            flow.core().approve_show_code().await.unwrap();
+            flow.core().approve_show_code(false).await.unwrap();
         } else {
             gone(&flow, "link_status");
             tick().await;
@@ -1465,7 +1465,7 @@ async fn the_words_name_what_the_device_is() {
             panic!("{view:?}")
         };
         assert_eq!(approve, format!("Sign in this {noun}"));
-        flow.core().approve_show_code().await.unwrap();
+        flow.core().approve_show_code(false).await.unwrap();
         let mut answer = status("done");
         answer["device"]["clientType"] = json!(client_type);
         flow.answer("link_status", answer);

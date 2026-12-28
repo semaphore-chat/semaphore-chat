@@ -10,6 +10,7 @@ mod actions;
 mod admin;
 mod appearance;
 mod calls;
+mod e2ee;
 mod gifs;
 mod http;
 pub mod livekit;
@@ -120,6 +121,8 @@ pub(crate) struct Faults {
     /// How long a named operation's response is held after its handler has run: the server has
     /// acted, the client hasn't heard yet.
     pub hold_responses: HashMap<String, Duration>,
+    /// `lose_route_answers`: this many responses of an operation are lost after its handler ran.
+    pub lose_answers: HashMap<String, u32>,
     /// `rotate_refresh_tokens`: every refresh rotates, and unknown refresh tokens are refused.
     pub rotate_refresh: bool,
     /// Refresh tokens rotated so far, under `rotate_refresh`.
@@ -236,6 +239,8 @@ pub(crate) struct Inner {
     pub socket_tokens: Mutex<HashMap<u64, String>>,
     /// Accounts, sessions, invites, grants, appearance and created communities (W3).
     pub accounts: Mutex<accounts::Accounts>,
+    /// Encrypted DMs: devices, lists and handover notes.
+    pub e2ee: Mutex<e2ee::E2ee>,
     /// DM calls, server mutes, kicks, the replay buffer, clips and join failures (W4). Never held
     /// with `data`.
     pub calls: Mutex<calls::Calls>,
@@ -323,6 +328,7 @@ impl Inner {
             records,
             presence,
             accounts,
+            e2ee,
             calls,
             admin,
             rbac,
@@ -362,6 +368,7 @@ impl Inner {
         lock(records).clear();
         *lock(presence) = presence::Presence::seed(scenario);
         *lock(accounts) = accounts::Accounts::new();
+        *lock(e2ee) = e2ee::E2ee::new();
         *lock(calls) = Default::default();
         lock(file_versions).clear();
         *lock(admin) = Default::default();
@@ -592,6 +599,24 @@ impl Inner {
         lock(&self.faults).fail_routes.remove(operation)
     }
 
+    /// Whether this answer is one `lose_route_answers` takes: the handler already ran.
+    pub fn lose_answer(&self, operation: &str) -> bool {
+        let mut faults = lock(&self.faults);
+        let Some(count) = faults.lose_answers.get_mut(operation) else {
+            return false;
+        };
+        if *count == 0 {
+            faults.lose_answers.remove(operation);
+            return false;
+        }
+        *count -= 1;
+        let last = *count == 0;
+        if last {
+            faults.lose_answers.remove(operation);
+        }
+        true
+    }
+
     pub fn take_file_cut(&self) -> Option<u64> {
         lock(&self.faults).file_cuts.pop_front()
     }
@@ -682,6 +707,17 @@ impl Inner {
 
     pub fn fail_route(&self, operation: &str, status: u16, code: &str) {
         self.fail_route_with_retry_after(operation, status, code, None);
+    }
+
+    /// The next `count` responses of `operation` are lost after the handler ran: the change is
+    /// made and the client gets a 502. Zero removes the fault.
+    pub fn lose_route_answers(&self, operation: &str, count: u32) {
+        let mut faults = lock(&self.faults);
+        if count == 0 {
+            faults.lose_answers.remove(operation);
+        } else {
+            faults.lose_answers.insert(operation.to_owned(), count);
+        }
     }
 
     pub fn fail_route_with_retry_after(
@@ -839,6 +875,7 @@ impl FakeServer {
             socket_users: Mutex::new(HashMap::new()),
             socket_tokens: Mutex::new(HashMap::new()),
             accounts: Mutex::new(accounts::Accounts::new()),
+            e2ee: Mutex::new(e2ee::E2ee::new()),
             calls: Mutex::new(calls::Calls::default()),
             admin: Mutex::new(admin::Admin::default()),
             rbac: Mutex::new(rbac::Rbac::default()),
@@ -1027,6 +1064,12 @@ impl FakeServer {
     /// Make the next request with this operation id fail with `status` and `code`.
     pub fn fail_route(&self, operation: &str, status: u16, code: &str) {
         self.inner.fail_route(operation, status, code);
+    }
+
+    /// The next `count` responses of `operation` are lost after the handler ran: the change is
+    /// made and the client receives `502 INTERNAL`. Zero removes the fault.
+    pub fn lose_route_answers(&self, operation: &str, count: u32) {
+        self.inner.lose_route_answers(operation, count);
     }
 
     /// [`Self::fail_route`] with a `Retry-After` header and `retryAfterMs` in the body.
@@ -1351,6 +1394,12 @@ impl FakeServer {
     /// The `lose_clip_answers` control: `count` registrations are done and answer 502.
     pub fn lose_clip_answers(&self, count: u32) {
         lock(&self.inner.calls).lose_clip_answers = count;
+    }
+
+    /// Turn encrypted DMs on or off: the public settings' `encryptedDms` and the shape of new
+    /// access tokens. Off by default.
+    pub fn set_encrypted_dms(&self, on: bool) {
+        lock(&self.inner.accounts).set_encrypted_dms(on);
     }
 
     /// The `public_settings` control for one field.

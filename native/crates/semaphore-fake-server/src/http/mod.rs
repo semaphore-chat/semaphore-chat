@@ -15,6 +15,7 @@ mod community_admin;
 mod control_ids;
 mod device_link;
 mod dms;
+mod e2ee;
 mod files;
 mod gifs;
 mod instance_admin;
@@ -59,6 +60,7 @@ pub(crate) fn router(inner: Arc<Inner>) -> Router {
     Router::new()
         .merge(session::routes())
         .merge(device_link::routes())
+        .merge(e2ee::routes())
         .merge(communities::routes())
         .merge(messages::routes())
         .merge(voice::routes())
@@ -94,6 +96,7 @@ pub(crate) fn router(inner: Arc<Inner>) -> Router {
 fn operation_id(method: &Method, route: &str) -> Option<&'static str> {
     session::operation_id(method, route)
         .or_else(|| device_link::operation_id(method, route))
+        .or_else(|| e2ee::operation_id(method, route))
         .or_else(|| communities::operation_id(method, route))
         .or_else(|| messages::operation_id(method, route))
         .or_else(|| voice::operation_id(method, route))
@@ -271,6 +274,12 @@ async fn gate(State(inner): State<Arc<Inner>>, request: Request, next: Next) -> 
     // A guard, so a request dropped mid-way (the client gone) isn't counted for ever.
     let tracked = (!path.starts_with("/__control/")).then(|| inner.track());
     let response = next.run(request).await;
+    let response = match operation {
+        Some(operation) if inner.lose_answer(operation) => {
+            inner.error(502, "INTERNAL", "Bad gateway", true)
+        }
+        _ => response,
+    };
     if let Some(hold) = inner.response_hold(operation) {
         inner.hold_response(hold).await;
     }
@@ -755,6 +764,14 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
                 .and_then(Value::as_str)
                 .map(str::to_owned);
         }
+        "set_encrypted_dms" => {
+            let on = request
+                .get("on")
+                .or_else(|| request.get("encryptedDms"))
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            lock(&inner.accounts).set_encrypted_dms(on);
+        }
         "old_server" => {
             lock(&inner.accounts).old_server =
                 request.get("old").and_then(Value::as_bool).unwrap_or(true);
@@ -925,6 +942,24 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
             let retry_after_ms = request.get("retryAfterMs").and_then(Value::as_u64);
             inner.fail_route_with_retry_after(operation, status, code, retry_after_ms);
         }
+        "lose_route_answers" => {
+            let Some(operation) = request.get("operationId").and_then(Value::as_str) else {
+                return invalid("operationId is required");
+            };
+            let count = request.get("count").and_then(Value::as_u64).unwrap_or(1) as u32;
+            inner.lose_route_answers(operation, count);
+        }
+        "hold_responses" => {
+            let Some(operation) = request.get("operationId").and_then(Value::as_str) else {
+                return invalid("operationId is required");
+            };
+            let millis = request.get("ms").and_then(Value::as_u64).unwrap_or(60_000);
+            lock(&inner.faults).hold_responses.insert(
+                operation.to_owned(),
+                std::time::Duration::from_millis(millis),
+            );
+        }
+        "release_responses" => inner.release.notify_waiters(),
         "cut_file_download" => {
             let after = request.get("after").and_then(Value::as_u64).unwrap_or(0);
             inner.cut_file_download(after);

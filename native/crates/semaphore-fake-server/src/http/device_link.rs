@@ -63,6 +63,8 @@ pub(crate) struct Link {
     challenge: String,
     device: Value,
     digits: String,
+    /// The claim's `deviceNote`, passed on as sent.
+    note: Option<String>,
 }
 
 impl Link {
@@ -236,6 +238,7 @@ async fn start(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes)
         challenge: String::new(),
         device: Value::Null,
         digits: String::new(),
+        note: None,
     });
     for code in closed {
         accounts.grants.remove(&code);
@@ -286,15 +289,16 @@ async fn status(
         Status::Done | Status::Refused => "done",
     };
     let claimed = link.code.is_some();
-    json_response(
-        StatusCode::OK,
-        json!({
-            "status": status,
-            "device": claimed.then(|| link.device.clone()),
-            "digits": claimed.then(|| link.digits.clone()),
-            "expiresInSeconds": now.duration_until(link.expires_at).as_secs(),
-        }),
-    )
+    let mut answer = json!({
+        "status": status,
+        "device": claimed.then(|| link.device.clone()),
+        "digits": claimed.then(|| link.digits.clone()),
+        "expiresInSeconds": now.duration_until(link.expires_at).as_secs(),
+    });
+    if let Some(note) = &link.note {
+        answer["deviceNote"] = json!(note);
+    }
+    json_response(StatusCode::OK, answer)
 }
 
 async fn approve(
@@ -442,6 +446,7 @@ async fn claim(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes)
             .map_or_else(|| "Unknown device".to_owned(), |name| percent_decode(&name)),
         "clientType": header("x-client-type").unwrap_or_else(|| "web".to_owned()),
     });
+    link.note = dto.device_note.map(String::from);
     let (code, digits) = link.scan(links.next, now, dto.code_challenge.to_string(), device);
     json_response(
         StatusCode::OK,

@@ -160,6 +160,7 @@ impl Core {
             // Another way in ends a code still waited for; the code's own is past that.
             state.end_code_sign_in(false);
             state.session = SessionState::SignedIn { me };
+            state.e2ee.wake();
             state.sign_out_reason = None;
             state.token_expires_at_ms = jwt_expiry_ms(access_token);
             state
@@ -539,7 +540,10 @@ impl Core {
                 }
             };
         let info = ServerInfo::from_settings(url, &settings, needs_setup);
+        let notes =
+            settings.encrypted_dms == Some(true) && settings.device_link_notes == Some(true);
         self.write(|state, _| {
+            state.device_link.join.notes_at = notes.then(|| info.url.clone());
             if state.session_epoch != epoch || state.auth.server_url.as_deref() != Some(&info.url) {
                 return;
             }

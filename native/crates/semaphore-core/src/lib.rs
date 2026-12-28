@@ -17,6 +17,7 @@ pub mod compat;
 pub mod composer;
 pub mod custom_links;
 pub mod deep_links;
+pub mod e2ee;
 pub mod emoji;
 pub mod entrance;
 pub mod events;

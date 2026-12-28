@@ -94,6 +94,7 @@ fn main() -> anyhow::Result<()> {
     let (types, client) = split(generated);
     let types = tolerate_missing_optionals(types)?;
     let types = separate_null_from_absent(types, nullable)?;
+    let types = hide_passwords(types)?;
 
     let wire = format!(
         "{HEADER}#![allow(clippy::all)]\n\n{}\n{}",
@@ -201,6 +202,52 @@ fn separate_null_from_absent(
         fields.is_empty(),
         "nullable request fields not found: {fields:?}"
     );
+    Ok(types)
+}
+
+/// Gives every password newtype a `Debug` that names it and leaves the value out, so that a
+/// request printed in a log line does not show it.
+fn hide_passwords(mut types: syn::Item) -> anyhow::Result<syn::Item> {
+    let syn::Item::Mod(module) = &mut types else {
+        anyhow::bail!("the types item is not a module");
+    };
+    let Some((_, items)) = &mut module.content else {
+        anyhow::bail!("the types module has no body");
+    };
+    let mut printed = Vec::new();
+    for item in items.iter_mut() {
+        let syn::Item::Struct(item) = item else {
+            continue;
+        };
+        let name = item.ident.to_string();
+        if !name.ends_with("Password") || !matches!(item.fields, syn::Fields::Unnamed(_)) {
+            continue;
+        }
+        for attr in &mut item.attrs {
+            if !attr.path().is_ident("derive") {
+                continue;
+            }
+            let syn::Meta::List(list) = &mut attr.meta else {
+                anyhow::bail!("a derive attribute that is not a list");
+            };
+            let derived = list
+                .parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)?
+                .into_iter()
+                .filter(|path| !path.is_ident("Debug"))
+                .collect::<Punctuated<syn::Path, Token![,]>>();
+            list.tokens = quote!(#derived);
+        }
+        let ident = &item.ident;
+        let shown = format!("{name}(..)");
+        printed.push(parse_quote! {
+            impl ::std::fmt::Debug for #ident {
+                fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                    f.write_str(#shown)
+                }
+            }
+        });
+    }
+    items.extend(printed);
     Ok(types)
 }
 
