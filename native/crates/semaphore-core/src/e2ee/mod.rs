@@ -18,6 +18,7 @@ pub mod words;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
+use semaphore_wire::types as wire;
 use tokio::sync::watch;
 
 use crate::model::{E2eePhase, E2eeView};
@@ -136,6 +137,11 @@ impl Signals {
         *lock(&self.made) = Some(made);
     }
 
+    /// The attempt the keys were handed over for did not sign in.
+    pub(crate) fn drop_keys(&self, attempt: u64) {
+        lock(&self.made).take_if(|made| made.attempt == attempt);
+    }
+
     /// The handed keys if they are this account's. Another account's are dropped.
     fn take_keys(&self, who: &store::Account) -> Option<account::Pair> {
         let made = lock(&self.made).take()?;
@@ -151,11 +157,17 @@ impl Signals {
         lock(&self.expected).take()
     }
 
-    /// The device this account expects. One that is too late, or another's, is dropped.
-    fn expected(&self, who: &store::Account) -> Option<scan::Expected> {
+    /// Takes the approval if it is for this waiting device. One that is too late, or
+    /// another account's, is dropped.
+    fn take_expected_for(
+        &self,
+        who: &store::Account,
+        row: &wire::EeDeviceDto,
+        now_ms: u64,
+    ) -> Option<scan::Expected> {
         let mut expected = lock(&self.expected);
-        expected.take_if(|expected| !expected.still_stands(who));
-        expected.clone()
+        expected.take_if(|expected| !expected.still_stands(who, now_ms));
+        expected.take_if(|expected| expected.is_for(row))
     }
 
     fn shows(&self, view: &E2eeView) -> bool {

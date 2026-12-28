@@ -951,6 +951,7 @@ impl Run<'_> {
                 Action::RemoveEntry { .. } if self.server.is_none() => {
                     self.look_to_unlist(task.id);
                 }
+                Action::WriteNote { device } if self.unwanted(device) => {}
                 Action::WriteNote { device } if self.server.is_none() && self.keys_usable() => {
                     self.look_to_note(task.id, device.clone());
                 }

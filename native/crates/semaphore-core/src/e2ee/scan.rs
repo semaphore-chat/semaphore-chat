@@ -3,7 +3,9 @@
 //! showed the code remembers them when its person approves, and lets exactly that device in when
 //! it turns up waiting. Nothing signs the note: it is as good as the server's word.
 //!
-//! Both halves are kept in memory only.
+//! Both halves are kept in memory only. An approval is used once, and ends ten minutes after it
+//! by the monotonic clock or by the wall clock, whichever says so first: only the second counts
+//! the time a computer sleeps.
 
 use std::time::Duration;
 
@@ -25,20 +27,22 @@ pub(crate) struct Expected {
     /// Send it the older messages too.
     pub older: bool,
     until: Instant,
+    until_ms: u64,
 }
 
 impl Expected {
-    pub fn new(who: Account, note: DeviceNote, older: bool) -> Self {
+    pub fn new(who: Account, note: DeviceNote, older: bool, now_ms: u64) -> Self {
         Self {
             who,
             note,
             older,
             until: Instant::now() + LIFE,
+            until_ms: now_ms.saturating_add(LIFE.as_millis() as u64),
         }
     }
 
-    pub fn still_stands(&self, who: &Account) -> bool {
-        self.who == *who && Instant::now() <= self.until
+    pub fn still_stands(&self, who: &Account, now_ms: u64) -> bool {
+        self.who == *who && Instant::now() <= self.until && now_ms <= self.until_ms
     }
 
     /// Whether a waiting device has exactly the noted keys.
@@ -52,6 +56,8 @@ impl Expected {
 pub(crate) struct Made {
     pub who: Account,
     pub pair: Pair,
+    /// The sign-in attempt they were made for.
+    pub attempt: u64,
 }
 
 /// The note that says which keys `pair` is, as `deviceNote` carries it.

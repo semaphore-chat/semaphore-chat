@@ -665,6 +665,10 @@ impl SessionBackend for FakeBackend {
         self.w3.run("link_approve", &[&id]).await
     }
     async fn device_link_controller_refuse(&self, id: String) -> BackendResult<()> {
+        let server = self.e2ee.server.lock().unwrap().clone();
+        if let Some(server) = server {
+            server.passes("link_refuse").await;
+        }
         self.w3.run("link_refuse", &[&id]).await
     }
     async fn device_link_controller_claim(

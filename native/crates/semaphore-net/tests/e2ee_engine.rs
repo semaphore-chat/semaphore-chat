@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use semaphore_core::model::{E2eeAnswer, E2eePhase, E2eeSignOut, E2eeView};
+use semaphore_core::model::{
+    CodeSignInStep, E2eeAnswer, E2eePhase, E2eeSignOut, E2eeView, ShowCodeStep,
+};
 use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource};
 use semaphore_net::{ClientInfo, ServerAt, ServerStack, Shared, open_server};
@@ -64,6 +66,17 @@ struct App {
 
 impl App {
     async fn start(server: &FakeServer) -> Self {
+        let app = Self::open();
+        app.stack
+            .core()
+            .sign_in(server.base_url(), "mike".into(), "Password123!".into())
+            .await
+            .unwrap();
+        app
+    }
+
+    /// Opened and not signed in.
+    fn open() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let folder = std::env::temp_dir().join(format!(
             "semaphore-e2ee-engine-{}-{}",
@@ -82,11 +95,6 @@ impl App {
         .with_data_dir(folder.clone());
         let at = ServerAt::Movable { last_server: None };
         let stack = open_server(&shared, at, Arc::new(NoEvents), None).unwrap();
-        stack
-            .core()
-            .sign_in(server.base_url(), "mike".into(), "Password123!".into())
-            .await
-            .unwrap();
         Self {
             secrets,
             folder,
@@ -234,6 +242,61 @@ async fn a_second_device_is_let_in_takes_its_note_and_signs_out() {
     let answer = first.stack.core().e2ee_sign_out(E2eeSignOut::Ask).await;
     assert_eq!(answer, E2eeAnswer::LastDevice);
     assert!(first.secrets.keys().is_some());
+    second.end();
+    first.end();
+}
+
+/// Waits until `done`.
+async fn until(what: &str, done: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("never: {what}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_signed_in_with_a_scanned_code_is_added_without_a_question() {
+    let server = server().await;
+    server.set_public_url(Some("https://chat.example.com"));
+    let first = App::start(&server).await;
+    first.phase(E2eePhase::Listed).await;
+    let computer = first.stack.core();
+    computer.open_show_code().await.unwrap();
+    computer
+        .prove_with_password("Password123!".into())
+        .await
+        .unwrap();
+    let ShowCodeStep::Waiting { code } = computer.show_code().step else {
+        panic!("{:?}", computer.show_code().step)
+    };
+    // The fake's address in place of the public one.
+    let (_, fragment) = code.qr_text.text().split_once('#').unwrap();
+
+    let second = App::open();
+    let phone = second.stack.core();
+    phone
+        .scan_sign_in_code(format!("{}/#{fragment}", server.base_url()))
+        .unwrap();
+    // The fake is on plain http, so it asks first.
+    phone.continue_code_sign_in();
+    until("the scan to show", || {
+        matches!(computer.show_code().step, ShowCodeStep::Scanned { .. })
+    })
+    .await;
+    // Only a note about the new device's keys, passed on by the server, offers them.
+    assert!(computer.show_code_offers_older());
+    computer.approve_show_code(false).await.unwrap();
+    until("the new device", || {
+        phone.code_sign_in().step == CodeSignInStep::SignedIn
+    })
+    .await;
+    second.phase(E2eePhase::Listed).await;
+    view(&first, "both listed", |view| view.devices.len() == 2).await;
+    assert_eq!(computer.e2ee().question, None);
+    assert_eq!(asked(&server, ADD).len(), 1);
     second.end();
     first.end();
 }

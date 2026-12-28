@@ -325,6 +325,8 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         "encryptedDms": false,
         // Signing in with a code: a control of `false` is switched off, `null` an older server.
         "deviceLinkSignIn": true,
+        // A code passes on the note about a new device's keys.
+        "deviceLinkNotes": true,
         // A server with the sign-in settings and no provider on. `oidc` (with `buttonText`,
         // `autoLaunch`, `startUrl`) and `passwordSignIn` come from the `public_settings` control;
         // a control of `passwordSignIn: null` is an older server.
@@ -350,9 +352,15 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         if accounts.old_server {
             object.insert("apiLevel".into(), serde_json::Value::Null);
             object.insert("deviceLinkSignIn".into(), serde_json::Value::Null);
+            object.insert("deviceLinkNotes".into(), serde_json::Value::Null);
         }
         // Fields a server may be too old to send at all.
-        for key in ["apiLevel", "attachmentTypeCaps", "deviceLinkSignIn"] {
+        for key in [
+            "apiLevel",
+            "attachmentTypeCaps",
+            "deviceLinkSignIn",
+            "deviceLinkNotes",
+        ] {
             if object.get(key).is_some_and(|value| value.is_null()) {
                 object.remove(key);
             }

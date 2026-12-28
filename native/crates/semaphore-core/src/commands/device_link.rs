@@ -646,7 +646,7 @@ impl Core {
             .backend
             .e2ee_session()
             .map(|session| Account::new(&session.address, &session.user));
-        let Some((number, id, sent_before)) = self.write(|state, _| {
+        let Some((number, id, sent_before)) = self.write(|state, now| {
             let ShowCodeStep::Scanned {
                 device_name,
                 digits,
@@ -655,6 +655,10 @@ impl Core {
             else {
                 return None;
             };
+            // "Don't sign in" is on its way.
+            if state.device_link.show.closing {
+                return None;
+            }
             let id = state.device_link.show.id.clone()?;
             let sent_before = std::mem::replace(&mut state.device_link.show.approval_sent, true);
             let view = ShowCodeView {
@@ -670,7 +674,7 @@ impl Core {
             let show = &state.device_link.show;
             if let (Some(who), Some(note), true) = (account, show.note, state.e2ee.listed()) {
                 let older = older && show.older_offered;
-                state.e2ee.expect(Expected::new(who, note, older));
+                state.e2ee.expect(Expected::new(who, note, older, now));
             }
             Some((state.device_link.show.number, id, sent_before))
         }) else {
@@ -687,8 +691,9 @@ impl Core {
                 return;
             };
             let code = error.code.as_str();
-            // Nothing was approved.
-            if code.as_ref() == "DEVICE_LINK_OFF"
+            // Nothing was approved: refused outright, or the code is off or gone.
+            if matches!(error.status, 400 | 403 | 429)
+                || code.as_ref() == "DEVICE_LINK_OFF"
                 || (code.as_ref() == "DEVICE_LINK_EXPIRED" && !sent_before)
             {
                 state.e2ee.take_expected();
@@ -755,7 +760,7 @@ impl Core {
             return Ok(());
         };
         // Taken back with the approval, at once.
-        let expected = self.read(|state| state.e2ee.take_expected());
+        self.read(|state| state.e2ee.take_expected());
         let closed = services.backend.device_link_controller_refuse(id).await;
         self.write(|state, now| {
             let show = &mut state.device_link.show;
@@ -765,10 +770,8 @@ impl Core {
             let (kind, over) = (show.kind, now >= show.expires_at_ms);
             match closed {
                 // Too late: it has signed in.
+                // The approval stays taken back, so the device is asked about.
                 Err(error) if error.status == 409 => {
-                    if let Some(expected) = expected {
-                        state.e2ee.expect(expected);
-                    }
                     let name = match &show.view.step {
                         ShowCodeStep::Scanned { device_name, .. }
                         | ShowCodeStep::Approving { device_name, .. } => device_name.clone(),
@@ -1504,7 +1507,7 @@ impl Core {
                 // Handed over before the engine can see the sign-in and make other keys.
                 if let (Some(pair), Some(session)) = (keys, services.backend.e2ee_session()) {
                     let who = Account::new(&session.address, &session.user);
-                    self.read(|state| state.e2ee.hand_keys(Made { who, pair }));
+                    self.read(|state| state.e2ee.hand_keys(Made { who, pair, attempt }));
                 }
                 if self.signed_in(&services, &login.access_token, profile, attempt) {
                     self.write(|state, _| {
@@ -1517,6 +1520,8 @@ impl Core {
                             });
                         }
                     });
+                } else {
+                    self.read(|state| state.e2ee.drop_keys(attempt));
                 }
             }
             // Cancelled or replaced: core keeps nothing of it.

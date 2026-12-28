@@ -169,6 +169,12 @@ impl Server {
         self.hold_after.lock().unwrap().insert(op, past);
     }
 
+    /// Returns once `op` is not held.
+    pub async fn passes(&self, op: &'static str) {
+        let mut held = self.held.subscribe();
+        held.wait_for(|held| !held.contains(&op)).await.unwrap();
+    }
+
     pub fn release(&self, op: &'static str) {
         self.hold_after.lock().unwrap().remove(op);
         self.held.send_modify(|held| held.retain(|h| *h != op));
@@ -252,6 +258,8 @@ pub struct E2eeFakes {
     pub unsent_entries: std::sync::atomic::AtomicBool,
     pub server: Mutex<Option<Arc<Server>>>,
     pub session: Mutex<Option<E2eeSession>>,
+    /// Run once, the next time the session is asked for.
+    pub on_session_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl E2eeFakes {
@@ -296,6 +304,10 @@ fn parsed<T: serde::de::DeserializeOwned>(value: Value) -> T {
 #[async_trait]
 impl E2eeBackend for FakeBackend {
     fn e2ee_session(&self) -> Option<E2eeSession> {
+        let hook = self.e2ee.on_session_read.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
         self.e2ee.session.lock().unwrap().clone()
     }
 
@@ -419,10 +431,9 @@ impl E2eeBackend for FakeBackend {
         if unsent.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(E2eeCallError::NotSent);
         }
-        let answer = self
-            .e2ee
-            .check(session)?
-            .ask("add_entries", session, |rows| {
+        let (to, of) = (self.e2ee.check(session)?, session.clone());
+        let sent = async move {
+            to.ask("add_entries", &of, move |rows| {
                 rows.added.push(body.clone());
                 let conflict = || failed(Some(409), Some("CONFLICT"));
                 let have = rows.lists.get(&user_id).ok_or_else(conflict)?.clone();
@@ -468,7 +479,10 @@ impl E2eeBackend for FakeBackend {
                     .retain(|sid| !ended.iter().any(|gone| *gone == sid.as_str()));
                 Ok(parsed(head_of(&user_id, &list)))
             })
-            .await;
+            .await
+        };
+        // What was sent gets there, also if nobody waits for the answer.
+        let answer = tokio::spawn(sent).await.unwrap();
         self.e2ee
             .check(session)
             .map_err(|_| E2eeCallError::SessionChanged)?;

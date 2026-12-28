@@ -3,7 +3,7 @@
 
 use super::devices::*;
 use super::*;
-use semaphore_core::model::{CodeSignInStep, ShowCodeStep};
+use semaphore_core::model::{CodeSignInStep, E2eeAnswer, ShowCodeStep};
 use semaphore_e2ee::DeviceNote;
 
 const LINK: &str =
@@ -24,13 +24,13 @@ fn link_status(status: &str, note: Option<&str>) -> Value {
 }
 
 /// A device signing in with the code, and what it sent with its claim.
-struct Joining {
-    phone: Phone,
-    note: Option<String>,
+pub(super) struct Joining {
+    pub(super) phone: Phone,
+    pub(super) note: Option<String>,
 }
 
 /// Scans the code and waits to be approved. `store` may hold what an earlier sign-in left.
-async fn scans(server: &Arc<Server>, store: &Store) -> Joining {
+pub(super) async fn scans(server: &Arc<Server>, store: &Store) -> Joining {
     let rig = Rig::new();
     *rig.backend.e2ee.server.lock().unwrap() = Some(server.clone());
     *rig.backend.e2ee.session.lock().unwrap() = Some(session(USER, SID2));
@@ -72,7 +72,7 @@ async fn scans(server: &Arc<Server>, store: &Store) -> Joining {
 
 impl Joining {
     /// The other device approved: the sign-in ends.
-    async fn signs_in(&self) {
+    pub(super) async fn signs_in(&self) {
         self.phone
             .rig
             .backend
@@ -89,14 +89,14 @@ impl Joining {
 }
 
 /// The listed device with its code on screen, up to the question about `note`.
-async fn shows(server: &Arc<Server>, note: Option<&str>) -> Phone {
+pub(super) async fn shows(server: &Arc<Server>, note: Option<&str>) -> Phone {
     let a = Phone::start(server, &Store::new(server), SID).await;
     a.phase(E2eePhase::Listed).await;
     question_about(&a, note).await;
     a
 }
 
-async fn question_about(a: &Phone, note: Option<&str>) {
+pub(super) async fn question_about(a: &Phone, note: Option<&str>) {
     let w3 = &a.rig.backend.w3;
     w3.answer(
         "sign_in_methods",
@@ -251,23 +251,16 @@ async fn closing_the_code_takes_the_approval_back() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn closing_too_late_leaves_the_approval() {
+async fn closing_too_late_asks_as_usual() {
     let server = server();
     let b = scans(&server, &Store::new(&server)).await;
     let a = shows(&server, b.note.as_deref()).await;
     a.rig.core.approve_show_code(false).await.unwrap();
-    a.rig.backend.w3.fail_next(
-        "link_refuse",
-        api_error(
-            409,
-            semaphore_wire::enums::ErrorCode::Unknown(String::new()),
-            "in",
-        ),
-    );
+    a.rig.backend.w3.fail_next("link_refuse", too_late());
     a.rig.core.close_show_code().await.unwrap();
     b.signs_in().await;
     turns_up(&a, &b).await;
-    assert_eq!(actives(&server), 2);
+    asks_as_usual(&server, &a);
 }
 
 #[tokio::test(start_paused = true)]
@@ -369,6 +362,15 @@ async fn keys_made_for_the_claim_are_dropped_where_keys_are_already() {
     assert_ne!(registered_sign(&server), sign_of(&note));
 }
 
+/// The device has signed in: the code can't be closed any more.
+fn too_late() -> semaphore_core::backend::BackendError {
+    api_error(
+        409,
+        semaphore_wire::enums::ErrorCode::Unknown(String::new()),
+        "in",
+    )
+}
+
 fn offline() -> semaphore_core::backend::BackendError {
     unparsed_error(0, "no answer")
 }
@@ -390,4 +392,176 @@ async fn the_note_is_the_one_from_the_answer_that_put_up_the_question() {
     b.signs_in().await;
     turns_up(&a, &b).await;
     asks_as_usual(&server, &a);
+}
+
+/// Approves, lets the device turn up while the sessions can't be read, so that the question
+/// comes, and returns the device asked about.
+async fn asked_with_the_sessions_unread(a: &Phone, b: &Joining) -> String {
+    b.signs_in().await;
+    b.phone.phase(E2eePhase::Waiting).await;
+    a.nudge();
+    until("asked", || a.rig.core.e2ee().question.is_some()).await;
+    a.rig.core.e2ee().question.unwrap().device
+}
+
+/// The device said no to is not on the list, and the no is remembered.
+#[track_caller]
+fn kept_out(server: &Server, a: &Phone, device: &str) {
+    assert_eq!(actives(server), 1);
+    assert_eq!(state_of(&a.store)["own"]["refused"], json!([device]));
+    assert_eq!(notes(server), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_no_stands_when_the_sessions_are_read_after_it() {
+    for ending in [None, Some(503)] {
+        let server = server();
+        let b = scans(&server, &Store::new(&server)).await;
+        server.refuse("sessions", 503, "BUSY");
+        let a = shows(&server, b.note.as_deref()).await;
+        a.rig.core.approve_show_code(false).await.unwrap();
+        let id = asked_with_the_sessions_unread(&a, &b).await;
+        if let Some(status) = ending {
+            server.refuse("end_session", status, "BUSY");
+        }
+        assert_eq!(a.rig.core.e2ee_no(id.clone()).await, E2eeAnswer::Taken);
+        server.allow("sessions");
+        a.nudge();
+        hours().await;
+        kept_out(&server, &a, &id);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_approval_given_after_a_no_lets_nothing_in() {
+    let server = server();
+    let b = scans(&server, &Store::new(&server)).await;
+    server.refuse("sessions", 503, "BUSY");
+    let a = shows(&server, b.note.as_deref()).await;
+    a.rig
+        .backend
+        .w3
+        .fail_next("link_approve", unparsed_error(0, "no answer"));
+    a.rig.core.approve_show_code(false).await.unwrap();
+    let id = asked_with_the_sessions_unread(&a, &b).await;
+    server.refuse("end_session", 503, "BUSY");
+    assert_eq!(a.rig.core.e2ee_no(id.clone()).await, E2eeAnswer::Taken);
+    a.rig.core.approve_show_code(false).await.unwrap();
+    server.allow("sessions");
+    a.nudge();
+    hours().await;
+    kept_out(&server, &a, &id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_no_stands_when_closing_the_code_was_too_late() {
+    let server = server();
+    let b = scans(&server, &Store::new(&server)).await;
+    let a = shows(&server, b.note.as_deref()).await;
+    a.rig.core.approve_show_code(false).await.unwrap();
+    server.hold("link_refuse");
+    a.rig.backend.w3.fail_next("link_refuse", too_late());
+    let core = a.rig.core.clone();
+    let closing = tokio::spawn(async move { core.close_show_code().await });
+    let id = asked_with_the_sessions_unread(&a, &b).await;
+    server.refuse("end_session", 503, "BUSY");
+    assert_eq!(a.rig.core.e2ee_no(id.clone()).await, E2eeAnswer::Taken);
+    server.release("link_refuse");
+    closing.await.unwrap().unwrap();
+    hours().await;
+    kept_out(&server, &a, &id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn approve_does_nothing_while_the_code_is_closing() {
+    let server = server();
+    let b = scans(&server, &Store::new(&server)).await;
+    let a = shows(&server, b.note.as_deref()).await;
+    a.rig
+        .backend
+        .w3
+        .fail_next("link_approve", unparsed_error(0, "no answer"));
+    a.rig.core.approve_show_code(false).await.unwrap();
+    server.hold("link_refuse");
+    let core = a.rig.core.clone();
+    let closing = tokio::spawn(async move { core.close_show_code().await });
+    sleep(Duration::from_millis(10)).await;
+    a.rig.core.approve_show_code(false).await.unwrap();
+    server.release("link_refuse");
+    closing.await.unwrap().unwrap();
+    b.signs_in().await;
+    turns_up(&a, &b).await;
+    asks_as_usual(&server, &a);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_approval_the_server_refuses_is_not_kept() {
+    for status in [400, 403, 429] {
+        let server = server();
+        let b = scans(&server, &Store::new(&server)).await;
+        let a = shows(&server, b.note.as_deref()).await;
+        let refused = api_error(
+            status,
+            semaphore_wire::enums::ErrorCode::Unknown(String::new()),
+            "no",
+        );
+        a.rig.backend.w3.fail_next("link_approve", refused);
+        a.rig.core.approve_show_code(false).await.unwrap();
+        b.signs_in().await;
+        turns_up(&a, &b).await;
+        asks_as_usual(&server, &a);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_ten_minutes_pass_on_the_wall_clock_while_the_computer_sleeps() {
+    for (ms, added) in [(590_000, true), (601_000, false)] {
+        let server = server();
+        let b = scans(&server, &Store::new(&server)).await;
+        let a = shows(&server, b.note.as_deref()).await;
+        a.rig.core.approve_show_code(false).await.unwrap();
+        a.rig.clock.advance(ms);
+        b.signs_in().await;
+        turns_up(&a, &b).await;
+        if added {
+            assert_eq!(actives(&server), 2);
+        } else {
+            asks_as_usual(&server, &a);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn keys_of_a_sign_in_replaced_at_the_last_moment_are_dropped() {
+    let server = server();
+    let b = scans(&server, &Store::new(&server)).await;
+    let note = b.note.clone().unwrap();
+    let core = b.phone.rig.core.clone();
+    // Asked for as the keys are handed over, before the sign-in is stored.
+    *b.phone.rig.backend.e2ee.on_session_read.lock().unwrap() =
+        Some(Box::new(move || core.cancel_code_sign_in()));
+    b.phone
+        .rig
+        .backend
+        .w3
+        .answer("link_poll", json!({ "status": "approved" }));
+    until("replaced", || {
+        b.phone
+            .rig
+            .backend
+            .e2ee
+            .on_session_read
+            .lock()
+            .unwrap()
+            .is_none()
+    })
+    .await;
+    hours().await;
+    let core = &b.phone.rig.core;
+    core.sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    until("keys", || b.phone.store.keys_made() == 1).await;
+    hours().await;
+    assert_ne!(registered_sign(&server), sign_of(&note));
 }

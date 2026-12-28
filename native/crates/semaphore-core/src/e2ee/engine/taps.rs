@@ -12,7 +12,7 @@ use tokio::time::{Instant, timeout};
 use zeroize::Zeroizing;
 
 use super::devices::{removal, row_of, sessions_of};
-use super::{Run, device_todo, finished, newest_own, read_lists, user_id};
+use super::{RetryKey, Run, device_todo, finished, newest_own, read_lists, user_id};
 use crate::backend::E2eeCallError;
 use crate::e2ee::tap::{Claim, Tap, Tapped};
 use crate::e2ee::{account, words};
@@ -314,6 +314,17 @@ impl Run<'_> {
         if device == own {
             return (E2eeAnswer::Stale, plain);
         }
+        // An approval of a code for this device ends with the no.
+        if let Some(waiting) = row_of(&self.waiting, &device) {
+            let (who, now) = (&self.who, self.core.now_ms());
+            self.core
+                .read(|state| state.e2ee.take_expected_for(who, &waiting.row, now));
+        }
+        // An entry for it may be on its way.
+        let adding = self
+            .device
+            .as_ref()
+            .is_some_and(|held| held.state.own().adding.contains_key(&device));
         let event = Event::TapNo {
             device: device.clone(),
         };
@@ -321,8 +332,13 @@ impl Run<'_> {
             return (E2eeAnswer::Failed, plain);
         }
         let read = self.read_me(TAP_CALL).await.is_ok();
+        if adding && read && !self.named(&device) {
+            // Read again in a moment: what was sent may land after this reading.
+            self.need_sync = true;
+            self.retries.fail(RetryKey::Sync);
+        }
         if !self.on_list(&device) {
-            let unlisted = read && !self.named(&device);
+            let unlisted = read && !adding && !self.named(&device);
             let said = if unlisted { words::DENIED_BODY } else { plain };
             return (E2eeAnswer::Taken, said);
         }
@@ -345,6 +361,15 @@ impl Run<'_> {
             .as_ref()
             .and_then(|held| newest_own(&held.state))
             .is_some_and(|list| list.entries.iter().any(|entry| entry.device == device))
+    }
+
+    /// A device that got a no, or is being taken off the list: it is sent nothing.
+    pub(super) fn unwanted(&self, device: &str) -> bool {
+        self.is_removing(device)
+            || self
+                .device
+                .as_ref()
+                .is_some_and(|held| held.state.own().refused.iter().any(|id| id == device))
     }
 
     fn is_removing(&self, device: &str) -> bool {

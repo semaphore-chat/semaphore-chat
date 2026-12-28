@@ -294,27 +294,31 @@ impl Run<'_> {
         if !self.keys_usable() || self.status() != Some(Status::Listed) {
             return false;
         }
-        let Some(expected) = self.core.read(|state| state.e2ee.expected(&self.who)) else {
-            return false;
-        };
-        let Some(waiting) = self.waiting.iter().find(|w| expected.is_for(&w.row)) else {
-            return false;
-        };
         // Until its session is known to be signed in, it is not let in.
-        let signed_in = waiting
-            .row
-            .session_id
-            .as_deref()
-            .is_some_and(|id| self.live.as_ref().is_some_and(|live| live.contains_key(id)));
-        if !signed_in {
+        let signed_in = |id: &Option<String>| {
+            id.as_deref()
+                .is_some_and(|id| self.live.as_ref().is_some_and(|live| live.contains_key(id)))
+        };
+        let now = self.core.now_ms();
+        let found = self.core.read(|state| {
+            self.waiting
+                .iter()
+                .filter(|waiting| signed_in(&waiting.row.session_id))
+                .find_map(|waiting| {
+                    let expected = state.e2ee.take_expected_for(&self.who, &waiting.row, now)?;
+                    Some((waiting, expected))
+                })
+        });
+        let Some((waiting, expected)) = found else {
             return false;
-        }
+        };
         let device = waiting.row.id.clone();
         let (consent_for, consent) = (waiting.fact.clone(), waiting.consent.clone());
-        self.core.read(|state| state.e2ee.take_expected());
         let ask = self
             .device
             .as_ref()
+            // A no outlasts an approval.
+            .filter(|held| !held.state.own().refused.contains(&device))
             .map(|held| held.state.ask_about(&device, &consent_for));
         if ask != Some(Ask::Ask) {
             return false;
@@ -507,7 +511,7 @@ impl Run<'_> {
 
     pub(super) async fn note(&mut self, task: u64, device: &str, me: wire::EeMeResponseDto) {
         // The rules drop the task for a device that is off the list by now.
-        if !self.synced(me).await || !self.has_task(task) {
+        if !self.synced(me).await || !self.has_task(task) || self.unwanted(device) {
             return;
         }
         if self.own_list().is_none() {

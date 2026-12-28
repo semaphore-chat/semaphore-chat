@@ -949,3 +949,59 @@ async fn the_view_names_devices_and_says_where_it_stands() {
     assert_eq!(a.rig.core.e2ee().devices[1].name, "Signed-out device");
     assert_eq!(devices[1].last_used_at_ms, Some(1_767_225_600_000));
 }
+
+#[tokio::test(start_paused = true)]
+async fn no_note_is_written_for_a_device_that_got_a_no() {
+    for refusal in [None, Some((503, "BUSY")), Some((400, "BAD_REQUEST"))] {
+        let server = server();
+        let (a, _b) = two(&server).await;
+        let asked = waiting(&a).await;
+        server.hold("add_entries");
+        assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+        until("sent", || server.count("add_entries") == 1).await;
+        // The entry lands and its answer does not come.
+        server.refuse("me", 503, "BUSY");
+        server.lose("add_entries", 1);
+        server.release("add_entries");
+        sleep(Duration::from_millis(10)).await;
+        assert_eq!(
+            a.rig.core.e2ee_no(asked.id.clone()).await,
+            E2eeAnswer::Taken
+        );
+        if let Some((status, code)) = refusal {
+            server.refuse("add_entries", status, code);
+        }
+        server.allow("me");
+        a.nudge();
+        hours().await;
+        assert_eq!(server.count("put_note"), 0, "{refusal:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_no_while_the_entry_is_on_its_way_reads_again_and_promises_nothing() {
+    let server = server();
+    let (a, _b) = two(&server).await;
+    let asked = waiting(&a).await;
+    server.hold("add_entries");
+    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+    until("sent", || server.count("add_entries") == 1).await;
+    assert_eq!(
+        a.rig.core.e2ee_no(asked.id.clone()).await,
+        E2eeAnswer::Taken
+    );
+    server.release("add_entries");
+    // No event from the server: the list is read again all the same.
+    hours().await;
+    assert_eq!(actives(&server), 1);
+    let note = a
+        .rig
+        .core
+        .e2ee()
+        .question
+        .and_then(|question| question.note);
+    assert_eq!(
+        note.as_deref(),
+        Some(semaphore_core::e2ee::words::DENIED_PLAIN)
+    );
+}
