@@ -309,8 +309,21 @@ const Action = styled('span')(({ theme }) => ({
 /** A row's first line with its action at the end. */
 const NameLine = styled('span')({ display: 'flex', alignItems: 'center', gap: `${tokens.space.sm}px`, minWidth: 0 });
 
-/** A row's note keeps to one line, so the row keeps its height. */
-const NoteLine = styled(FileDetail)({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
+/**
+ * A row's note may take two lines: it takes the room of the row's padding for the second, so the row is as tall as
+ * without a note.
+ */
+const NoteRow = styled(FileButton)({
+  height: `${tokens.space.sm * 2 + tokens.text.body.line + tokens.text.small.line}px`,
+  paddingBlock: 0,
+});
+
+const NoteLine = styled(FileDetail)({
+  display: '-webkit-box',
+  WebkitBoxOrient: 'vertical',
+  WebkitLineClamp: 2,
+  overflow: 'hidden',
+});
 
 /**
  * A file sent with a message (`MessageRow`'s `attachments`), or one on its way: queued in the composer's tray
@@ -425,7 +438,7 @@ function Tile({
       );
     }
     return (
-      <FileButton {...role} aria-label={label} $on={on}>
+      <NoteRow {...role} aria-label={label} $on={on}>
         <Icon name={kind === 'audio' ? 'Music' : 'Paperclip'} size="md" tone="secondary" />
         <FileText aria-hidden="true">
           <NameLine>
@@ -434,7 +447,7 @@ function Tile({
           </NameLine>
           <NoteLine>{note}</NoteLine>
         </FileText>
-      </FileButton>
+      </NoteRow>
     );
   }
   if (!pressable) {

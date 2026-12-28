@@ -223,3 +223,18 @@ export const PressToPlay = () => (
     <PlayHarness />
   </OnPalette>
 );
+
+/** Words in place of what a tile would show: asked for, loading, failed and gone, in a box and in a row. */
+export const Notes = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <ChatColumn width={390}>
+      <Stack gap="sm" align="start">
+        <AttachmentTile kind="image" name="panorama.png" width={1600} height={900} note="panorama.png · 30 MB" action="Tap to load" onOpen={noop} />
+        <AttachmentTile kind="video" name="clip.mp4" width={1280} height={720} note="Loading… 40%" busy onOpen={noop} />
+        <AttachmentTile kind="image" name="strip.png" width={4000} height={10} note="Couldn't load this file." action="Try again" onOpen={noop} />
+        <AttachmentTile kind="file" name="friday-plan.pdf" note="This file is damaged and can't be opened." action="Try again" onOpen={noop} />
+        <AttachmentTile kind="audio" name="voice-note.wav" note="This file is no longer available." />
+      </Stack>
+    </ChatColumn>
+  </OnPalette>
+);
