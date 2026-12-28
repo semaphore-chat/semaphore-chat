@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { abortAllAttachmentSends } from "./attachmentSend";
+import { clearOpened } from "../e2ee/chat/opener";
 import { clearSlowmode } from "../data/slowmode";
 import { cancelNotificationsRefetch } from "../socket-hub/handlers/notificationsRefetch";
 import { cancelListsRefetch } from "../socket-hub/handlers/listsRefetch";
@@ -17,6 +18,8 @@ import { cancelListsRefetch } from "../socket-hub/handlers/listsRefetch";
  * Pending attachment uploads are aborted and dropped too.
  */
 export function clearSessionCaches(queryClient: QueryClient): void {
+  // Opened text and sending keys, and whatever is still being opened.
+  clearOpened();
   queryClient.clear();
   // A refetch still waiting for its burst to end belongs to the account too.
   cancelNotificationsRefetch(queryClient);

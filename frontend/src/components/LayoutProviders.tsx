@@ -8,6 +8,7 @@ import { useFriendRequestAlerts } from "../hooks/useFriendRequestAlerts";
 import { useVoicePresenceSounds } from "../hooks/useVoicePresenceSounds";
 import { useDmCallRingFeed } from "../data/dmCallRing";
 import { useE2eeEngine } from "../hooks/useE2eeEngine";
+import { useE2eeOpening } from "../hooks/useE2eeOpening";
 
 /** Inner component that uses hooks requiring SocketHubProvider context */
 const LayoutHooksBridge: React.FC = () => {
@@ -28,6 +29,8 @@ const LayoutHooksBridge: React.FC = () => {
 
   // This browser's keys and device list for encrypted DMs, while the server has them on.
   useE2eeEngine();
+  // Encrypted messages already loaded are opened once that can be done.
+  useE2eeOpening();
 
   return null;
 };

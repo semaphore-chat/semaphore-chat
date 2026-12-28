@@ -172,9 +172,12 @@ type Tap =
 /** What a tab only tells the one that does the work; told again until it was heard. */
 type ChatNote =
   | { what: 'open_chat'; chat: string; with: string }
-  | { what: 'headers'; chat: string; with: string; headers: readonly string[] };
+  | { what: 'headers'; chat: string; with: string; headers: readonly string[] }
+  /** A tab could not open the seal made for this device. */
+  | { what: 'bad_seal'; key: string; seal: string };
 
-const isNote = (tap: Tap): tap is ChatNote => tap.what === 'open_chat' || tap.what === 'headers';
+const isNote = (tap: Tap): tap is ChatNote =>
+  tap.what === 'open_chat' || tap.what === 'headers' || tap.what === 'bad_seal';
 
 /** What this code can carry out; another tab may run newer code, and gets no answer for the rest. */
 const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
@@ -190,6 +193,7 @@ const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
   write_readable: true,
   open_chat: true,
   headers: true,
+  bad_seal: true,
 };
 
 /** The tasks that post to a chat: their pauses are by kind and chat, not by task. */
@@ -354,6 +358,8 @@ export class DeviceEngine {
   /** The newest generation the server showed of each person. */
   private served = new Map<string, number>();
   private headerQueue: TabHeader[] = [];
+  /** Seals already counted: several tabs see the same one. */
+  private badSeals = new Set<string>();
   private readonly tab = crypto.randomUUID();
   /** The tab whose snapshots this one follows. */
   private leader: string | undefined;
@@ -564,6 +570,10 @@ export class DeviceEngine {
     if (headers.length > 0) this.note({ what: 'headers', chat, with: withUser, headers });
   }
 
+  badSeal(key: string, seal: string): void {
+    this.note({ what: 'bad_seal', key, seal });
+  }
+
   /**
    * A new connection. In the tab that does the work, what was read of chats is read again; another
    * tab only says which chats it has open.
@@ -634,7 +644,15 @@ export class DeviceEngine {
   }
 
   private takeNote(note: ChatNote): void {
-    if (note.what === 'headers') {
+    if (note.what === 'bad_seal') {
+      const seen = `${note.key} ${note.seal}`;
+      if (this.badSeals.has(seen)) return;
+      this.badSeals.add(seen);
+      this.commands.push(async () => {
+        // Not looked at: the next report of it is
+        if (!(await this.checkBadSeal(note.key, note.seal))) this.badSeals.delete(seen);
+      });
+    } else if (note.what === 'headers') {
       const { chat, with: withUser } = note;
       this.headerQueue.push(...note.headers.map((header) => ({ chat, with: withUser, header })));
       for (const dropped of this.headerQueue.splice(0, this.headerQueue.length - MAX_HEADERS)) {
@@ -1396,6 +1414,29 @@ export class DeviceEngine {
       if (!again || !(await this.reload())) return null;
     }
     throw new Error('the stored state keeps changing');
+  }
+
+  /**
+   * A tab's report of a seal it could not open is only a hint: the key is read here, and counted if the server's
+   * seal for this device is those very bytes and does not open. False if it could not be looked at.
+   */
+  private async checkBadSeal(ref: string, seal: string): Promise<boolean> {
+    const keys = this.keys;
+    if (keys === null || this.state === null) return false;
+    const reply = await this.api.keys([ref]);
+    if (!reply.ok) return false;
+    const key = reply.value.find((row) => row.ref === ref);
+    const me = uuidText(keys.sign.deviceId);
+    if (key?.seals.find((one) => one.device === me)?.sealed !== seal) return true;
+    const bytes = e2ee.base64UrlToBytes(key.header);
+    const sealed = e2ee.base64UrlToBytes(seal);
+    if (!bytes || !sealed) return true;
+    const header = await e2ee.readHeaderOuter(bytes);
+    if ('outcome' in header || b64(header.keyRef) !== ref) return true;
+    const opened = await openSeal(sealed, header, keys.sign.deviceId, keys.seal);
+    if (!('outcome' in opened) || opened.outcome === 'tooNew') return true;
+    await this.change({ type: 'bad_seal', key: ref });
+    return true;
   }
 
   // Reading the server

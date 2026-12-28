@@ -187,6 +187,11 @@ export function e2eeHeaders(chat: string, withUser: string, headers: readonly st
   engine?.headers(chat, withUser, headers);
 }
 
+/** The seal of a key made for this device does not open; `seal` are its bytes. */
+export function e2eeBadSeal(keyRef: string, seal: string): void {
+  engine?.badSeal(keyRef, seal);
+}
+
 export function e2eeReconnected(): void {
   engine?.reconnected();
 }

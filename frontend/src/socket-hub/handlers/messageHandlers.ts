@@ -34,14 +34,56 @@ import type { SocketEventHandler } from './types';
 import { applyToMessage, replacedBy, writeFromEvent } from '../messageSync';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import { byOperation } from '../../utils/operationKey';
+import { inDmOrder } from '../../e2ee/chat/eventQueue';
+import { needsOpener, openerGeneration, openMessages } from '../../e2ee/chat/opener';
+import { dropOpened } from '../../e2ee/chat/openedStore';
+import { unopened } from '../../e2ee/chat/rows';
+import type { Message } from '../../types/message.type';
+
+/**
+ * A write into a DM's caches, after those of the events before it. With nothing waiting to be opened it happens
+ * at once, as in a channel.
+ */
+async function ordered(dm: string | null | undefined, write: () => Promise<void>): Promise<void> {
+  let written: Promise<void> | undefined;
+  const run = () => {
+    written = write();
+  };
+  if (!dm) run();
+  else {
+    const turn = inDmOrder(dm, run);
+    if (turn) await turn;
+  }
+  await written;
+}
+
+/**
+ * The same for an event that carries a message: an encrypted one is opened first. The opening starts as the event
+ * arrives, so that the waits of several run side by side; only the write takes its turn.
+ */
+async function orderedMessage(message: Message, write: (message: Message) => Promise<void>): Promise<void> {
+  const dm = message.directMessageGroupId;
+  if (!dm || !needsOpener(message)) return ordered(dm, () => write(message));
+  const asked = openerGeneration();
+  const opening = openMessages(dm, [message]);
+  let written: Promise<void> | undefined;
+  await inDmOrder(dm, async () => {
+    const [opened] = await opening;
+    // Signed out meanwhile: nothing is written
+    if (asked === openerGeneration()) written = write(opened);
+  });
+  await written;
+}
 
 // Registered for both NEW_MESSAGE and NEW_DM (they share the same payload shape).
 export const handleNewMessage: SocketEventHandler<
   typeof ServerEvents.NEW_MESSAGE | typeof ServerEvents.NEW_DM
 > = async (
-  { message }: NewMessagePayload,
+  { message: received }: NewMessagePayload,
   queryClient: QueryClient,
 ) => {
+  // An encrypted message goes to its DM and nowhere else
+  const message = unopened(received);
   const queryKey = messageQueryKeyForContext(message);
   if (!queryKey) return;
   const contextId = message.channelId || message.directMessageGroupId;
@@ -54,15 +96,19 @@ export const handleNewMessage: SocketEventHandler<
 
   // Read before the cache write: the new row itself moves the list
   const seen = isNewMessageSeen(message);
+  const session = openerGeneration();
 
   if (!detached) {
     // Reconciles in place with a matching optimistic (pending/failed) row
     // from the same author if the echo beats the sender's own ack — see
     // prependOrReconcileOptimistic (PR-13).
-    await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) =>
-      prependOrReconcileOptimistic(old, message),
+    await orderedMessage(message, (row) =>
+      writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) => prependOrReconcileOptimistic(old, row)),
     );
   }
+
+  // Signed out while it was opened: the lists and counts are another account's now
+  if (session !== openerGeneration()) return;
 
   // Invalidate DM groups list so sidebar preview updates
   if (message.directMessageGroupId) {
@@ -128,7 +174,7 @@ export const handleUpdateMessage: SocketEventHandler<typeof ServerEvents.UPDATE_
   { message }: UpdateMessagePayload,
   queryClient: QueryClient,
 ) => {
-  await applyToMessage(queryClient, message, replacedBy(message));
+  await orderedMessage(unopened(message), (row) => applyToMessage(queryClient, row, replacedBy(row)));
 };
 
 export const handleDeleteMessage: SocketEventHandler<typeof ServerEvents.DELETE_MESSAGE> = async (
@@ -141,30 +187,37 @@ export const handleDeleteMessage: SocketEventHandler<typeof ServerEvents.DELETE_
   queryClient.removeQueries({
     queryKey: byOperation('threadsControllerGetReplies', { path: { parentMessageId: messageId } }),
   });
-  await applyToMessage(queryClient, { id: messageId, channelId, directMessageGroupId }, null);
+  await ordered(directMessageGroupId, () => {
+    dropOpened(messageId);
+    return applyToMessage(queryClient, { id: messageId, channelId, directMessageGroupId }, null);
+  });
 };
 
 export const handleReactionAdded: SocketEventHandler<typeof ServerEvents.REACTION_ADDED> = async (
   { messageId, reaction, channelId, directMessageGroupId, parentMessageId }: ReactionAddedPayload,
   queryClient: QueryClient,
 ) => {
-  await applyToMessage(queryClient, { id: messageId, channelId, directMessageGroupId, parentMessageId }, (message) => {
-    const reactions = [...(message.reactions || [])];
-    const index = reactions.findIndex((r) => r.emoji === reaction.emoji);
-    if (index >= 0) reactions[index] = reaction;
-    else reactions.push(reaction);
-    return { ...message, reactions };
-  });
+  await ordered(directMessageGroupId, () =>
+    applyToMessage(queryClient, { id: messageId, channelId, directMessageGroupId, parentMessageId }, (message) => {
+      const reactions = [...(message.reactions || [])];
+      const index = reactions.findIndex((r) => r.emoji === reaction.emoji);
+      if (index >= 0) reactions[index] = reaction;
+      else reactions.push(reaction);
+      return { ...message, reactions };
+    }),
+  );
 };
 
 export const handleReactionRemoved: SocketEventHandler<typeof ServerEvents.REACTION_REMOVED> = async (
   { messageId, reactions, channelId, directMessageGroupId, parentMessageId }: ReactionRemovedPayload,
   queryClient: QueryClient,
 ) => {
-  await applyToMessage(queryClient, { id: messageId, channelId, directMessageGroupId, parentMessageId }, (message) => ({
-    ...message,
-    reactions,
-  }));
+  await ordered(directMessageGroupId, () =>
+    applyToMessage(queryClient, { id: messageId, channelId, directMessageGroupId, parentMessageId }, (message) => ({
+      ...message,
+      reactions,
+    })),
+  );
 };
 
 export const handleMessagePinned: SocketEventHandler<typeof ServerEvents.MESSAGE_PINNED> = async (
@@ -201,11 +254,13 @@ export const handleThreadReplyCountUpdated: SocketEventHandler<typeof ServerEven
   { parentMessageId, replyCount, lastReplyAt, channelId, directMessageGroupId }: ThreadReplyCountUpdatedPayload,
   queryClient: QueryClient,
 ) => {
-  await applyToMessage(queryClient, { id: parentMessageId, channelId, directMessageGroupId }, (message) => ({
-    ...message,
-    replyCount,
-    lastReplyAt,
-  }));
+  await ordered(directMessageGroupId, () =>
+    applyToMessage(queryClient, { id: parentMessageId, channelId, directMessageGroupId }, (message) => ({
+      ...message,
+      replyCount,
+      lastReplyAt,
+    })),
+  );
 };
 
 export const handleReadReceiptUpdated: SocketEventHandler<typeof ServerEvents.READ_RECEIPT_UPDATED> = (

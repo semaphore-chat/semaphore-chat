@@ -14,6 +14,7 @@ import {
 } from "../utils/messageQueryKeys";
 import type { Message } from "../types/message.type";
 import type { MessageDto } from "../api-client";
+import { openMessages } from "../e2ee/chat/opener";
 
 type PageParam =
   | { type: "around"; messageId: string }
@@ -21,7 +22,7 @@ type PageParam =
   | { type: "newer"; token: string };
 
 interface AnchoredPage {
-  messages: MessageDto[];
+  messages: (MessageDto | Message)[];
   olderContinuationToken?: string;
   newerContinuationToken?: string;
 }
@@ -69,7 +70,7 @@ export const useAnchoredMessages = (
             throwOnError: true,
             signal,
           });
-          return data;
+          return { ...data, messages: await openMessages(id!, data.messages, signal) };
         }
       }
 
@@ -100,7 +101,7 @@ export const useAnchoredMessages = (
           signal,
         });
         return {
-          messages: data.messages,
+          messages: await openMessages(id!, data.messages, signal),
           olderContinuationToken:
             direction === "older" ? data.continuationToken : undefined,
           newerContinuationToken:
