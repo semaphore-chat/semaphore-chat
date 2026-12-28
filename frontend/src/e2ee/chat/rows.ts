@@ -46,7 +46,7 @@ export const FIELD_SOURCE = {
   clientNonce: 'held',
   channelId: 'none',
   parentMessageId: 'none',
-  attachments: 'none',
+  attachments: 'seal',
   pendingAttachments: 'none',
   linkPreviews: 'none',
   webhook: 'none',
@@ -61,6 +61,7 @@ export const nothingUnsealed = (): Partial<Message> => ({
   channelId: null,
   parentMessageId: null,
   attachments: [],
+  sealedFiles: undefined,
   pendingAttachments: 0,
   linkPreviews: null,
   webhook: null,
@@ -128,6 +129,8 @@ export function mergeRow(old: Message | undefined, next: Message): Message {
     return {
       ...fromServer(old, incoming),
       spans: [],
+      attachments: [],
+      sealedFiles: undefined,
       sealed: undefined,
       revision: undefined,
       pendingSealed: undefined,
@@ -155,6 +158,8 @@ export function mergeRow(old: Message | undefined, next: Message): Message {
   return {
     ...fromServer(old, incoming),
     spans: incoming.spans,
+    attachments: incoming.attachments,
+    sealedFiles: incoming.sealedFiles,
     sealed: incoming.sealed,
     revision: after,
     editedAt: incoming.editedAt,
@@ -182,6 +187,8 @@ export function applyOpened(row: Message, opened: Message): Message {
   return {
     ...row,
     spans: opened.spans,
+    attachments: opened.attachments,
+    sealedFiles: opened.sealedFiles,
     sealed: opened.sealed,
     revision: opened.revision,
     sealedState: opened.sealedState,

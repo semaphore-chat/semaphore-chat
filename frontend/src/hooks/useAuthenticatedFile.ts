@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useFileCache } from "../contexts/AvatarCacheContext";
+import { isSealedFileId } from "../e2ee/chat/files";
 import { getAccessToken } from "../utils/tokenService";
 import { fetchWithSession } from "../utils/authenticatedFetch";
 import { getApiUrl } from "../config/env";
@@ -136,7 +137,7 @@ export const useAuthenticatedFile = (
         }
 
         // Fetch metadata if requested
-        if (fetchMetadata) {
+        if (fetchMetadata && !isSealedFileId(fileId)) {
           if (!getAccessToken()) {
             throw new Error("No authentication token found");
           }

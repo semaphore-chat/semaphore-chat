@@ -83,6 +83,19 @@ export const NO_NEW_REACTIONS = "Reactions can't be added in encrypted chats yet
 export const FORKED_HINT = 'This can happen after the server was restored, or if someone has a device you removed.';
 export const STARTED_OVER_ELSEWHERE = 'Your encrypted chats were started over on another device.';
 
+// Files. `TRY_AGAIN` stands with what failed.
+export const TAP_TO_LOAD = 'Tap to load';
+export const CLICK_TO_LOAD = 'Click to load';
+export const LOADING = 'Loading…';
+export const FILE_DAMAGED = "This file is damaged and can't be opened.";
+export const FILE_NOT_LOADED = "Couldn't load this file.";
+export const FILE_GONE = 'This file is no longer available.';
+export const SAVE = 'Save';
+export const TAP_SAVE_AGAIN = 'Ready. Tap Save again.';
+export const SENT_AN_ATTACHMENT = 'Sent an attachment';
+export const ATTACHMENT = 'Attachment';
+export const RELOAD_TO_SAVE = "Couldn't save. Reload and try again.";
+
 // Marks on a row
 export const NOT_ENCRYPTED = 'Not encrypted';
 export const NOT_ENCRYPTED_DETAIL = "Not encrypted · we can't check who wrote this";

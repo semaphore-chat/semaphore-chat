@@ -101,6 +101,11 @@ describe('the quote of an encrypted message', () => {
     expect(toQuoteView(replyTo, original)).toMatchObject({ line: 'lunch?', authorId: 'them' });
   });
 
+  it('names a quoted message that is only files "Attachment"', () => {
+    const original = row('q', 1, { sealedState: { state: 'open' }, spans: [], attachments: [{ id: 'f' }] });
+    expect(toQuoteView(replyTo, original)!.line).toBe(words.ATTACHMENT);
+  });
+
   it.each([['not loaded', undefined], ['not open', row('q', 1, { sealedState: { state: 'waiting' } })]])(
     'says "Encrypted message" for one that is %s',
     (_name, original) => {
@@ -134,6 +139,14 @@ describe('the inbox', () => {
   ])('shows the words of an encrypted chat only where opened (%#)', (spans, preview) => {
     const shown = toDmConversation(group, { ...context, encryption: () => ({ encrypted: true, spans: spans as never }) });
     expect(shown).toMatchObject({ preview, encrypted: true });
+  });
+
+  it('says an attachment was sent where the opened message has no text', () => {
+    const shown = toDmConversation(group, {
+      ...context,
+      encryption: () => ({ encrypted: true, spans: [], files: true }),
+    });
+    expect(shown.preview).toBe(words.SENT_AN_ATTACHMENT);
   });
 
   it('gives a sealed message’s notification the app’s words', () => {

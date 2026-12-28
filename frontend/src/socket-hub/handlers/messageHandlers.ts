@@ -36,6 +36,7 @@ import type { ServerEvents } from '@semaphore-chat/shared';
 import { byOperation } from '../../utils/operationKey';
 import { inDmOrder } from '../../e2ee/chat/eventQueue';
 import { needsOpener, openerGeneration, openMessages } from '../../e2ee/chat/opener';
+import { forgetFiles } from '../../e2ee/chat/files';
 import { dropOpened } from '../../e2ee/chat/openedStore';
 import { unopened } from '../../e2ee/chat/rows';
 import type { Message } from '../../types/message.type';
@@ -189,6 +190,7 @@ export const handleDeleteMessage: SocketEventHandler<typeof ServerEvents.DELETE_
   });
   await ordered(directMessageGroupId, () => {
     dropOpened(messageId);
+    forgetFiles(messageId);
     return applyToMessage(queryClient, { id: messageId, channelId, directMessageGroupId }, null);
   });
 };

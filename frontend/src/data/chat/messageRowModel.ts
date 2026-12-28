@@ -11,7 +11,7 @@ import { formatClockTime, formatFullTimestamp, formatMessageTime } from '../../u
 import { formatFileSize } from '../../utils/format';
 import { isOptimisticMessageId } from '../../utils/messageCacheUpdaters';
 import { isUserMentioned } from './messageUtils';
-import { ENCRYPTED_MESSAGE } from './encryptionWords';
+import { ATTACHMENT, ENCRYPTED_MESSAGE } from './encryptionWords';
 
 /** The author as the row names them. */
 export interface RowAuthor {
@@ -157,7 +157,7 @@ export function toQuoteView(replyTo: Message['replyTo'], original?: Message): Qu
       authorId: original?.authorId ?? null,
       webhookName: null,
       app: false,
-      line: stripBidiOverrides(words ?? '') || 'Message',
+      line: stripBidiOverrides(words ?? '') || (open && original.attachments.length > 0 ? ATTACHMENT : 'Message'),
       deleted: !!original?.deletedAt,
     };
   }

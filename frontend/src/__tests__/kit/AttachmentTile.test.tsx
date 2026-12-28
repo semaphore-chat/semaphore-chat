@@ -30,6 +30,29 @@ describe('imageBox', () => {
 });
 
 describe('AttachmentTile', () => {
+  it.each(['image', 'video', 'audio', 'file'] as const)('says its note instead of the %s, and presses through', (kind) => {
+    const onOpen = vi.fn();
+    const { rerender } = renderWithKit(
+      <AttachmentTile kind={kind} name="a.png" width={300} height={200} note="Couldn't load this file." action="Try again" onOpen={onOpen} />,
+    );
+    const button = screen.getByRole('button', { name: "a.png, Couldn't load this file., Try again" });
+    button.focus();
+    fireEvent.click(button);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    // Busy: the same element, so focus stays, and presses are ignored
+    rerender(<AttachmentTile kind={kind} name="a.png" width={300} height={200} note="Loading… 4%" busy onOpen={onOpen} />);
+    expect(screen.getByRole('button')).toBe(button);
+    expect(button).toHaveFocus();
+    fireEvent.click(button);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('with a note and nothing to press it is no button', () => {
+    renderWithKit(<AttachmentTile kind="image" name="a.png" note="This file is no longer available." />);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByRole('group', { name: 'a.png, This file is no longer available.' })).toBeInTheDocument();
+  });
+
   it('an image is a button that opens it, its box sized before the picture arrives', () => {
     const onOpen = vi.fn();
     renderWithKit(<AttachmentTile kind="image" name="sunset.png" width={1600} height={900} onOpen={onOpen} />);

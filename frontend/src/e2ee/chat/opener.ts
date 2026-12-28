@@ -15,6 +15,7 @@ import { ListBook } from '../device/lists';
 import { DeviceStore, type Loaded } from '../device/store';
 import { chat as chatOf, opening, type Seals, type State } from '../rules';
 import { clearDmOrder } from './eventQueue';
+import { clearFiles, forgetFiles, rememberFiles } from './files';
 import { clearKeys, fetchKey, keepKey, openKeyOf, type OpenKey } from './keyCache';
 import { clearOpenedStore, dropOpened, keepOpened, openedOf, type Opened } from './openedStore';
 import { needsOpening, nothingUnsealed, sealedQuote, unopened } from './rows';
@@ -113,6 +114,7 @@ export function clearOpened(): void {
   openingKeys.clear();
   clearKeys();
   clearOpenedStore();
+  clearFiles();
   clearDmOrder();
   setRemoved(new Set());
 }
@@ -267,6 +269,8 @@ const toSpan = (span: e2ee.MessageSpan): Span => ({
 const filled = (blank: Message, opened: Opened): Message => ({
   ...blank,
   ...nothingUnsealed(),
+  attachments: rememberFiles(blank.id, opened.files ?? []),
+  sealedFiles: opened.files ?? [],
   directMessageGroupId: opened.chat,
   authorId: blank.authorId === null ? null : opened.author,
   spans: opened.spans,
@@ -365,7 +369,10 @@ export async function openMessages(
   if (!rows.some(needsOpener)) return rows as Message[];
   const asked = generation;
   const blank = rows.map((row) => {
-    if (row.deletedAt) dropOpened(row.id);
+    if (row.deletedAt) {
+      dropOpened(row.id);
+      forgetFiles(row.id);
+    }
     const known = row.sealed || row.deletedAt ? undefined : openedOf(row.id);
     return known?.chat === dm ? filled(unopened(row), known) : unopened(row);
   });
