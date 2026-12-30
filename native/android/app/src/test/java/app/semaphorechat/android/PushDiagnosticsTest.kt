@@ -75,8 +75,18 @@ class PushDiagnosticsTest {
         // The server could not be asked: not "no push", only not finished.
         assertEquals(
             DeliveryStatus.Background(BackgroundReason.NotFinished),
-            deliveryStatus(pushOn.copy(pushEnabled = null)),
+            deliveryStatus(pushOn.copy(pushEnabled = null, accepted = false)),
         )
+    }
+
+    @Test
+    fun aServerThatCannotBeAskedLeavesAcceptedPushOn() {
+        val unknown = pushOn.copy(pushEnabled = null)
+        assertEquals(PushMode.Push, unknown.mode)
+        assertEquals(deliveryStatus(pushOn), deliveryStatus(unknown))
+        // Push that can't work any more is still not push.
+        assertEquals(PushMode.Socket, unknown.copy(saved = null).mode)
+        assertEquals(PushMode.Socket, pushOn.copy(pushEnabled = false).mode)
     }
 
     @Test
@@ -137,8 +147,11 @@ class PushDiagnosticsTest {
         sources.key = { throw CoreException.Server("BAD_GATEWAY", 502u, "proxy", false, null) }
         val gateway = gatherPushFacts(sources)
         assertNull(gateway.pushEnabled)
-        assertEquals(PushMode.Socket, gateway.mode)
-        assertEquals(DeliveryStatus.Background(BackgroundReason.NotFinished), deliveryStatus(gateway))
+        // Push the server accepted before goes on; without that, the app's own connection.
+        assertEquals(PushMode.Push, gateway.mode)
+        val notAccepted = gateway.copy(accepted = false)
+        assertEquals(PushMode.Socket, notAccepted.mode)
+        assertEquals(DeliveryStatus.Background(BackgroundReason.NotFinished), deliveryStatus(notAccepted))
         assertTrue(pushChecks(gateway, null).of(PushCheckId.ServerPush).detail.startsWith("Couldn't reach"))
 
         sources.key = { throw CoreException.Server("CLIENT_UNREACHABLE", 0u, "offline", false, null) }

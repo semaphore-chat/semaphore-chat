@@ -11,6 +11,9 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.SharedPreferences
 import java.net.URI
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -21,6 +24,7 @@ import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
+import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.CallCancelReason
 import uniffi.semaphore.PushPayload
@@ -703,6 +707,18 @@ object PushController {
     }
 
     /**
+     * [session]'s server is reachable again: while the background connection stands in for its
+     * push, the decision runs once more, so a registration that failed doesn't wait for the app to
+     * be opened. It starts no service: this can run in the background.
+     */
+    suspend fun reconnected(context: Context, session: ServerSession) = lock.withLock {
+        // Under the lock: a decision still running may be the one that needs the connection.
+        val instance = session.pushInstance ?: return@withLock
+        val server = session.model.server ?: return@withLock
+        if (ConnectionDemand.needed(instance)) evaluate(context, session, server, instance, mayStart = false)
+    }
+
+    /**
      * The switch on this phone. Off takes its push and background connection away at once and on
      * brings them back; nothing is saved on the server, so it works offline.
      */
@@ -823,7 +839,7 @@ object PushController {
         if (first != null) first.scope.launch { work() } else runBlocking { work() }
     }
 
-    private suspend fun evaluate(context: Context, session: ServerSession, server: String, instance: String) {
+    private suspend fun evaluate(context: Context, session: ServerSession, server: String, instance: String, mayStart: Boolean = true) {
         val core = session.host.core()
         if (core.session() !is SessionState.SignedIn || !notificationsAllowed(context)) {
             ConnectionDemand.release(context, instance)
@@ -834,7 +850,7 @@ object PushController {
             // The same facts the notification screens show: one gatherer, so they cannot disagree.
             gather = { gatherPushFacts(AndroidPushSources(context.applicationContext, activity = null, session = session)) },
             signedIn = { core.session() is SessionState.SignedIn },
-            start = { ConnectionDemand.need(context, instance, server) },
+            start = { if (mayStart) ConnectionDemand.need(context, instance, server) },
             stop = { ConnectionDemand.release(context, instance) },
             register = { registrar(context, instance).register(push, server) },
             mute = { registrar(context, instance).mute(push, server) },
@@ -852,6 +868,10 @@ object PushController {
     private fun notificationsAllowed(context: Context): Boolean =
         context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
 }
+
+/** Runs [retry] each time core's connection comes up. */
+internal suspend fun onEachConnect(connection: Flow<ConnectionState>, retry: suspend () -> Unit) =
+    connection.distinctUntilChanged().filter { it == ConnectionState.CONNECTED }.collect { retry() }
 
 /** Applies what [gather] found: the background connection, push registration, or neither. */
 internal suspend fun applyDelivery(

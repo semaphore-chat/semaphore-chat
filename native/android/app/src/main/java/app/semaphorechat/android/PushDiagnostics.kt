@@ -52,7 +52,8 @@ data class PushFacts(
             savedDistributorInstalled = saved != null,
             anyDistributorInstalled = installed.isNotEmpty(),
             registrationAccepted = accepted,
-            pushEnabled = pushEnabled == true,
+            // Couldn't ask: a subscription the server accepted still delivers.
+            pushEnabled = pushEnabled ?: accepted,
             phoneOff = phoneOff,
         )
 

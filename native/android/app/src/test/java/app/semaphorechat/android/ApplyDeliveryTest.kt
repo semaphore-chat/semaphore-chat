@@ -8,9 +8,11 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.DistributorOption
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import uniffi.semaphore.ConnectionState
 
 /** [applyDelivery]: what the delivery decision does with facts that took a network read. */
 class ApplyDeliveryTest {
@@ -48,5 +50,31 @@ class ApplyDeliveryTest {
     @Test
     fun aSignOutDuringTheReadDoesNotStartItAgain() {
         assertEquals(listOf("stop"), run(signsOutMeanwhile = true))
+    }
+
+    @Test
+    fun aServerThatCannotBeAskedStartsNoConnectionBesideAcceptedPush() = runBlocking {
+        val log = mutableListOf<String>()
+        val ntfy = DistributorOption("io.heckel.ntfy", "ntfy")
+        applyDelivery(
+            gather = { facts(signedIn = true).copy(installed = listOf(ntfy), saved = ntfy.packageName, accepted = true) },
+            signedIn = { true },
+            start = { log += "start" },
+            stop = { log += "stop" },
+            register = { log += "register" },
+        )
+        assertEquals(listOf("stop", "register"), log)
+    }
+
+    @Test
+    fun pushIsTriedAgainEachTimeTheConnectionComesUp() = runBlocking {
+        var tries = 0
+        onEachConnect(
+            flowOf(
+                ConnectionState.DISCONNECTED, ConnectionState.CONNECTED, ConnectionState.CONNECTED,
+                ConnectionState.OFFLINE, ConnectionState.CONNECTED,
+            ),
+        ) { tries++ }
+        assertEquals(2, tries)
     }
 }
