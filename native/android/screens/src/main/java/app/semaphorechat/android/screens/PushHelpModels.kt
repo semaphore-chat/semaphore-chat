@@ -222,6 +222,7 @@ object PushHelpText {
     const val SERVER_NO_PUSH = "Your server doesn't support push. Ask its admin to set up push (VAPID keys)."
     const val SERVER_UNREACHABLE = "Couldn't reach your server. Check your connection and run the checks again."
     const val REGISTERED = "The server sends this phone's notifications through push."
+    const val REGISTRATION_UNKNOWN = "Couldn't check: your server didn't answer."
     const val NOT_REGISTERED = "The server hasn't accepted this phone's push registration."
     const val NEEDS_SWITCH = "Turn notifications on first."
     const val NEEDS_PUSH_SETUP = "Needs a push app and a server with push first."

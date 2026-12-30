@@ -236,8 +236,15 @@ class PushRegistrarJvmTest {
             // posts the accepted endpoint again, and a re-delivered same endpoint is posted too.
             control("push_clear", "{}")
             assertFalse("the server forgot the endpoint", subscribed(third.url))
-            runBlocking { registrar.register(push, server!!) }
+            assertTrue("the server took it again", runBlocking { registrar.register(push, server!!) })
             assertTrue("register re-posted the accepted endpoint", subscribed(third.url))
+            // One the server couldn't be told about is not confirmed, and not forgotten either.
+            val offline = object : PushCore by push {
+                override suspend fun subscribe(endpoint: PushEndpointKeys, userAgent: String) =
+                    throw CoreException.Server("CLIENT_UNREACHABLE", 0u, "offline", false, null)
+            }
+            assertFalse("not confirmed", runBlocking { registrar.register(offline, server!!) })
+            assertEquals(third.url, store.endpoint)
             control("push_clear", "{}")
             assertFalse("the server forgot it again", subscribed(third.url))
             runBlocking { registrar.onEndpoint(third, push, server!!) }
@@ -541,7 +548,7 @@ class PushRegistrarJvmTest {
         assertEquals(SetupStage.PhoneOff, setupStage(facts))
         val calls = mutableListOf<String>()
         runBlocking {
-            applyDelivery({ facts }, { true }, { calls += "start" }, { calls += "stop" }, { calls += "register" }, { calls += "mute" })
+            applyDelivery({ facts }, { true }, { calls += "start" }, { calls += "stop" }, { calls += "register"; true }, { calls += "mute" })
         }
         assertEquals(listOf("stop", "mute"), calls)
     }

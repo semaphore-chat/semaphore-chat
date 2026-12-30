@@ -52,7 +52,8 @@ data class PushFacts(
             savedDistributorInstalled = saved != null,
             anyDistributorInstalled = installed.isNotEmpty(),
             registrationAccepted = accepted,
-            pushEnabled = pushEnabled == true,
+            // Couldn't ask: a subscription the server accepted still delivers.
+            pushEnabled = pushEnabled ?: accepted,
             phoneOff = phoneOff,
         )
 
@@ -232,6 +233,8 @@ fun pushChecks(facts: PushFacts, test: TestOutcome?): List<PushCheck> {
 
     val registered = when {
         facts.phoneOff -> PushCheck(PushCheckId.Registered, CheckStatus.NotRun, PushHelpText.NEEDS_SWITCH)
+        facts.saved != null && facts.pushEnabled == null ->
+            PushCheck(PushCheckId.Registered, CheckStatus.NotRun, PushHelpText.REGISTRATION_UNKNOWN)
         facts.saved == null || facts.pushEnabled != true ->
             PushCheck(PushCheckId.Registered, CheckStatus.NotRun, PushHelpText.NEEDS_PUSH_SETUP)
         facts.accepted -> PushCheck(PushCheckId.Registered, CheckStatus.Passed, PushHelpText.REGISTERED)

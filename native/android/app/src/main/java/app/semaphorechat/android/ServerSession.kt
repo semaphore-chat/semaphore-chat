@@ -139,6 +139,7 @@ class ServerSession private constructor(
             if (SemaphoreHost.inForeground) uploads.returned() else uploads.left()
             events.outgoing.collect { uploads.changed() }
         }
+        scope.launch { onEachConnect(model.store.connection) { PushController.reconnected(device.app, this@ServerSession) } }
     }
 
     /**
