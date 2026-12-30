@@ -35,5 +35,8 @@ object ConnectionDemand {
     }
 
     @Synchronized
+    fun needed(instance: String): Boolean = instance in wanted
+
+    @Synchronized
     fun resetForTest() = wanted.clear()
 }

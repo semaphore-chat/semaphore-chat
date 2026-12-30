@@ -30,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
+import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.FriendRequestAlert
 import uniffi.semaphore.MessageLink
@@ -246,6 +247,33 @@ class ServerSessionIdentityTest {
         val identity = ServerIdentity(app, session.host.core()) { urlA }
         assertEquals(before.single().id, identity.ref()?.id)
         assertEquals(before, Servers.all(app))
+    }
+
+    private fun started() = generateSequence { shadowOf(app).nextStartedService }.toList()
+
+    @Test(timeout = 90_000)
+    fun aReconnectLooksAtPushAgainAndStartsNoService() {
+        ConnectionDemand.resetForTest()
+        ConnectionService.resetForTest()
+        val session = device().open()
+        session.signIn()
+        val instance = checkNotNull(session.pushInstance)
+        until("connected") { session.model.store.connection.value == ConnectionState.CONNECTED }
+        // As when the app was opened with no push to rely on.
+        ConnectionDemand.need(app, instance, url)
+        assertEquals(1, started().size)
+
+        runBlocking(Dispatchers.Default) { PushController.reconnected(app, session) }
+        assertEquals("no start from the background", emptyList<Any>(), started())
+        assertTrue("still needed", ConnectionDemand.needed(instance))
+
+        // What the next reconnect finds, without a push app to register with: nothing to deliver.
+        PrefsPushStore(app, instance).phoneOff = true
+        session.host.core().suspend()
+        until("down") { session.model.store.connection.value != ConnectionState.CONNECTED }
+        assertTrue(ConnectionDemand.needed(instance))
+        session.host.core().resume()
+        until("looked again") { !ConnectionDemand.needed(instance) }
     }
 
     @Test
