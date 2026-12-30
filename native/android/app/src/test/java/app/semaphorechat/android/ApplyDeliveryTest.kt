@@ -8,8 +8,13 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.DistributorOption
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import uniffi.semaphore.ConnectionState
@@ -37,7 +42,7 @@ class ApplyDeliveryTest {
             signedIn = { signedIn },
             start = { log += "start" },
             stop = { log += "stop" },
-            register = { log += "register" },
+            register = { log += "register"; true },
         )
         log
     }
@@ -61,7 +66,7 @@ class ApplyDeliveryTest {
             signedIn = { true },
             start = { log += "start" },
             stop = { log += "stop" },
-            register = { log += "register" },
+            register = { log += "register"; true },
         )
         assertEquals(listOf("stop", "register"), log)
     }
@@ -76,5 +81,46 @@ class ApplyDeliveryTest {
             ),
         ) { tries++ }
         assertEquals(2, tries)
+    }
+
+    private fun onReconnect(taken: Boolean): List<String> = runBlocking {
+        val log = mutableListOf<String>()
+        val ntfy = DistributorOption("io.heckel.ntfy", "ntfy")
+        applyDelivery(
+            gather = {
+                facts(signedIn = true)
+                    .copy(installed = listOf(ntfy), saved = ntfy.packageName, accepted = true, pushEnabled = true)
+            },
+            signedIn = { true },
+            start = { log += "start" },
+            stop = { log += "stop" },
+            register = { log += "register"; taken },
+            confirmFirst = true,
+        )
+        log
+    }
+
+    @Test
+    fun aReconnectKeepsTheConnectionUntilTheServerTookThePushEndpointAgain() {
+        assertEquals(listOf("register", "stop"), onReconnect(taken = true))
+        assertEquals(listOf("register"), onReconnect(taken = false))
+    }
+
+    @Test
+    fun aReconnectDuringARetryIsTriedToo() = runBlocking {
+        val connection = MutableStateFlow(ConnectionState.CONNECTED)
+        val tries = Channel<Unit>(Channel.UNLIMITED)
+        val answer = Channel<Unit>()
+        val watch = launch { onEachConnect(connection) { tries.send(Unit); answer.receive() } }
+        withTimeout(10_000) {
+            tries.receive()
+            connection.value = ConnectionState.OFFLINE
+            repeat(5) { yield() }
+            connection.value = ConnectionState.CONNECTED
+            repeat(5) { yield() }
+            answer.send(Unit)
+            tries.receive()
+        }
+        watch.cancel()
     }
 }

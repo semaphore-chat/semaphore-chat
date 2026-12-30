@@ -15,6 +15,7 @@ import app.semaphorechat.android.screens.DeliveryStatus
 import app.semaphorechat.android.screens.DistributorOption
 import app.semaphorechat.android.screens.PushCheck
 import app.semaphorechat.android.screens.PushCheckId
+import app.semaphorechat.android.screens.PushHelpText
 import app.semaphorechat.android.screens.SetupStage
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -149,6 +150,7 @@ class PushDiagnosticsTest {
         assertNull(gateway.pushEnabled)
         // Push the server accepted before goes on; without that, the app's own connection.
         assertEquals(PushMode.Push, gateway.mode)
+        assertEquals(PushHelpText.REGISTRATION_UNKNOWN, pushChecks(gateway, null).of(PushCheckId.Registered).detail)
         val notAccepted = gateway.copy(accepted = false)
         assertEquals(PushMode.Socket, notAccepted.mode)
         assertEquals(DeliveryStatus.Background(BackgroundReason.NotFinished), deliveryStatus(notAccepted))

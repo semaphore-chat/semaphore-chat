@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import java.net.URI
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -378,17 +379,17 @@ class PushRegistrar(
      * distributor uninstalled since last time is noticed), then posts the accepted endpoint again
      * (the server may have forgotten it: a cleanup, another device's sign-out, or a changed user)
      * and subscribes the pending endpoint, if any. A server with no VAPID key has push disabled,
-     * and registering would throw.
+     * and registering would throw. True when the server took the accepted endpoint again.
      */
-    suspend fun register(core: PushCore, server: String) = lock.withLock {
+    suspend fun register(core: PushCore, server: String): Boolean = lock.withLock {
         val vapid = try {
             core.vapidKey()
         } catch (failed: Exception) {
             log("no VAPID key: ${failed.javaClass.simpleName}")
             null
-        } ?: return@withLock
+        } ?: return@withLock false
         // Switched off while the key was fetched: [mute] follows.
-        if (store.phoneOff) return@withLock
+        if (store.phoneOff) return@withLock false
         renewFor(server)
         flushStale(core, server, keep = store.endpoint)
         if (distributors.saved() == null) {
@@ -396,7 +397,7 @@ class PushRegistrar(
             val distributor = distributorToSave(installed)
             if (distributor == null) {
                 log(if (installed.isEmpty()) "no distributor to register with" else "several distributors installed")
-                return@withLock
+                return@withLock false
             }
             distributors.save(distributor)
             log("using distributor $distributor")
@@ -409,10 +410,11 @@ class PushRegistrar(
         } catch (failed: RuntimeException) {
             // The connector refuses a VAPID key that is not an 87-character base64url P-256 point.
             log("registration failed: ${failed.javaClass.simpleName}")
-            return@withLock
+            return@withLock false
         }
-        repostAccepted(core)
+        val confirmed = repostAccepted(core)
         subscribePending(core, server)
+        confirmed
     }
 
     /**
@@ -583,13 +585,14 @@ class PushRegistrar(
      * endpoint is not acceptable (gone, or not this session's), and the app falls back to the
      * socket; anything else (a network error, a 5xx) leaves it for the next foreground.
      */
-    private suspend fun repostAccepted(core: PushCore) {
-        val endpoint = store.endpoint ?: return
-        val pubKey = store.endpointPubKey ?: return
-        val auth = store.endpointAuth ?: return
+    private suspend fun repostAccepted(core: PushCore): Boolean {
+        val endpoint = store.endpoint ?: return false
+        val pubKey = store.endpointPubKey ?: return false
+        val auth = store.endpointAuth ?: return false
         try {
             core.subscribe(PushEndpointKeys(endpoint, pubKey, auth), userAgent)
             log("re-subscribed at ${endpointHost(endpoint)}")
+            return true
         } catch (failed: Exception) {
             val status = httpStatus(failed)
             if (status != null && status in 400..499) {
@@ -599,6 +602,7 @@ class PushRegistrar(
                 log("re-subscribe failed at ${endpointHost(endpoint)}: ${failed.javaClass.simpleName}")
             }
         }
+        return false
     }
 
     private fun clearAccepted() {
@@ -854,6 +858,8 @@ object PushController {
             stop = { ConnectionDemand.release(context, instance) },
             register = { registrar(context, instance).register(push, server) },
             mute = { registrar(context, instance).mute(push, server) },
+            // In the background nothing would bring a connection back that was stopped too soon.
+            confirmFirst = !mayStart,
         )
     }
 
@@ -869,9 +875,9 @@ object PushController {
         context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
 }
 
-/** Runs [retry] each time core's connection comes up. */
+/** Runs [retry] each time core's connection comes up; one that comes up during a retry runs it once more. */
 internal suspend fun onEachConnect(connection: Flow<ConnectionState>, retry: suspend () -> Unit) =
-    connection.distinctUntilChanged().filter { it == ConnectionState.CONNECTED }.collect { retry() }
+    connection.distinctUntilChanged().filter { it == ConnectionState.CONNECTED }.conflate().collect { retry() }
 
 /** Applies what [gather] found: the background connection, push registration, or neither. */
 internal suspend fun applyDelivery(
@@ -879,8 +885,11 @@ internal suspend fun applyDelivery(
     signedIn: () -> Boolean,
     start: () -> Unit,
     stop: () -> Unit,
-    register: suspend () -> Unit,
+    /** True when the server took the accepted endpoint again. */
+    register: suspend () -> Boolean,
     mute: suspend () -> Unit = {},
+    /** Keep the background connection until the server has taken the accepted endpoint again. */
+    confirmFirst: Boolean = false,
 ) {
     val facts = gather()
     // Reading them waits on the network: a sign-out meanwhile has stopped the connection already.
@@ -889,7 +898,9 @@ internal suspend fun applyDelivery(
         return
     }
     when (facts.mode) {
-        PushMode.Push -> {
+        PushMode.Push -> if (confirmFirst) {
+            if (register()) stop()
+        } else {
             // Accepted already: there is no gap to bridge.
             stop()
             register()
