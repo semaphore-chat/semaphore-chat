@@ -139,11 +139,17 @@ export function noteDmSend(chat: string, nonce: string): void {
   watch();
 }
 
-/** Calls `then` once the chat has to go sealed (or is being turned so). Returns the way to stop watching. */
+/**
+ * Calls `then` once the chat has to go sealed (or is being turned so), also where it already does. Returns the way to
+ * stop watching.
+ */
 export function watchSealing(chat: string, then: () => void): () => void {
-  return subscribeE2ee(() => {
+  const look = () => {
     if (sealingNow(chat) !== null) then();
-  });
+  };
+  const stop = subscribeE2ee(look);
+  look();
+  return stop;
 }
 
 /** Whether this browser can seal a message, as far as is known now or can be learned. */
