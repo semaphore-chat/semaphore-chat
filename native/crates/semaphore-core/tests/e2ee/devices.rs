@@ -446,6 +446,8 @@ async fn older_messages_still_to_be_sent_ask_first() {
     let server = server();
     let (a, b) = two(&server).await;
     let asked = waiting(&a).await;
+    // The server does not give the keys that are missing, so they stay to be sent.
+    server.refuse("missing", 503, "BUSY");
     assert_eq!(yes(&a, &asked, true).await, E2eeAnswer::Taken);
     b.nudge();
     b.phase(E2eePhase::Listed).await;
