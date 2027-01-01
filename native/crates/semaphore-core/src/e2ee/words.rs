@@ -70,7 +70,7 @@ pub const OLDER_COMING: &str = "Bringing your older messages back…";
 pub const OLDER_TYPE_AGAIN: &str =
     "Some older messages aren't here yet. Type your recovery key again to get them.";
 pub const OLDER_BACK: &str =
-    "Your older messages are back. Remove devices you no longer have in Settings, Sessions.";
+    "Your older messages are back. Remove devices you no longer have from the list below.";
 pub const OLDER_SOME_MISSING: &str = "Some messages couldn't be opened.";
 
 pub const NEW_DEVICE: &str = "A new device";
