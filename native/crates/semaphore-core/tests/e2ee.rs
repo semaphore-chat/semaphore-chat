@@ -7,6 +7,8 @@ mod common;
 mod devices;
 #[path = "e2ee/edges.rs"]
 mod edges;
+#[path = "e2ee/history.rs"]
+mod history;
 #[path = "e2ee/limits.rs"]
 mod limits;
 #[path = "e2ee/scan.rs"]

@@ -310,7 +310,8 @@ impl Run<'_> {
         if !self.keys_usable() {
             return E2eeAnswer::Failed;
         }
-        if self.hand_over(&device).is_none() {
+        let own = self.device.as_ref().map(|held| &held.state.own().device);
+        if own == Some(&device) || self.hand_over(&device).is_none() {
             return E2eeAnswer::Stale;
         }
         let event = Event::TapSendHistory {

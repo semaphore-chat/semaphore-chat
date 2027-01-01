@@ -144,7 +144,11 @@ impl Run<'_> {
 
     /// Starts the next request, if there is one to make. True if something was done at once.
     pub(super) fn send_older(&mut self) -> bool {
-        if self.history.wait.is_some_and(|until| until > Instant::now()) {
+        if self
+            .history
+            .wait
+            .is_some_and(|until| until > Instant::now())
+        {
             return false;
         }
         // A task that is gone, waits for its pause or may not be served now is let go of.
@@ -156,9 +160,10 @@ impl Run<'_> {
         });
         if !stays {
             self.history.work = self.next_goal().map(|goal| {
-                let mark = self.device.as_ref().and_then(|device| {
-                    device.history_mark(&goal.target, goal.task?)
-                });
+                let mark = self
+                    .device
+                    .as_ref()
+                    .and_then(|device| device.history_mark(&goal.target, goal.task?));
                 Work {
                     goal,
                     before: mark,
@@ -236,8 +241,20 @@ impl Run<'_> {
             Brought::Sealed(Ok(_)) => self.page_done().await,
             Brought::Missing(Err(error)) => {
                 // The key the last page ended at is gone: from the newest again.
-                let marked = self.history.work.as_ref().is_some_and(|w| w.before.is_some());
-                if marked && matches!(error, E2eeCallError::Failed { status: Some(400), .. }) {
+                let marked = self
+                    .history
+                    .work
+                    .as_ref()
+                    .is_some_and(|w| w.before.is_some());
+                if marked
+                    && matches!(
+                        error,
+                        E2eeCallError::Failed {
+                            status: Some(400),
+                            ..
+                        }
+                    )
+                {
                     if let Some(work) = &mut self.history.work {
                         work.before = None;
                     }
@@ -250,7 +267,13 @@ impl Run<'_> {
             Brought::Sealed(Err(error)) => {
                 // A chat was deleted meanwhile, and nothing was stored. The page is listed
                 // again, without it; if that finds a chat gone too, the page is passed over.
-                if matches!(error, E2eeCallError::Failed { status: Some(404), .. }) {
+                if matches!(
+                    error,
+                    E2eeCallError::Failed {
+                        status: Some(404),
+                        ..
+                    }
+                ) {
                     let again = self.history.work.as_ref().is_some_and(|work| work.gone);
                     if again {
                         self.page_done().await;
@@ -299,7 +322,12 @@ impl Run<'_> {
         }
         let read = page.read + asked.len();
         drop(keys);
-        let Some(page) = self.history.work.as_mut().and_then(|work| work.page.as_mut()) else {
+        let Some(page) = self
+            .history
+            .work
+            .as_mut()
+            .and_then(|work| work.page.as_mut())
+        else {
             return;
         };
         page.read = read;
@@ -359,8 +387,7 @@ impl Run<'_> {
             let sealed = from_base64url(&seal.sealed)?;
             semaphore_e2ee::open_outer(&sealed, &header, device_id(device)?, secret).ok()
         })?;
-        let mut random =
-            |out: &mut [u8]| getrandom::fill(out).expect("the system's random source");
+        let mut random = |out: &mut [u8]| getrandom::fill(out).expect("the system's random source");
         let sealed =
             semaphore_e2ee::seal_outer(&mut random, &header, &opened, list, device_id(target)?)
                 .ok()?;
@@ -436,7 +463,13 @@ impl Run<'_> {
             Refusal::Retry => self.retries.fail_after(key, asked),
             // The list moved while the server took the seals.
             Refusal::Failed(_)
-                if matches!(error, E2eeCallError::Failed { status: Some(409), .. }) =>
+                if matches!(
+                    error,
+                    E2eeCallError::Failed {
+                        status: Some(409),
+                        ..
+                    }
+                ) =>
             {
                 self.need_sync = true;
                 self.retries.fail(key);

@@ -1,0 +1,499 @@
+//! Older messages: what another of my devices lacks is sealed to it, a page at a time.
+
+use super::devices::*;
+use super::*;
+use crate::common::e2ee::{FakeKey, PASSWORD};
+use semaphore_core::model::{E2eeAnswer, E2eeDevice, E2eeSignOut};
+use semaphore_e2ee::{
+    ChatId, DeviceId, Hash, Head, Header, Member, SealSecret, SigningKey as Writer, UserId,
+    base64url,
+};
+use tokio::time::Instant;
+
+const PAGE: usize = 300;
+
+fn device_id(id: &str) -> DeviceId {
+    DeviceId::new(uuid::Uuid::parse_str(id).unwrap().into_bytes())
+}
+
+fn id(phone: &Phone) -> String {
+    phone.rig.core.e2ee().device_id.unwrap()
+}
+
+/// Adds `count` keys of a friend's, sealed to the device `to`. `head`: the head of my list their
+/// headers name, the newest if `None`.
+fn add_keys(server: &Server, to: &str, count: usize, head: Option<Head>) -> Vec<String> {
+    let list = server.list(USER).unwrap();
+    let head = head.unwrap_or_else(|| list.head());
+    let user = crate::common::e2ee::user_bytes(USER);
+    let friend = crate::common::e2ee::user_bytes(OTHER_USER);
+    let mut rows = server.rows.lock().unwrap();
+    let mut refs = Vec::new();
+    for _ in 0..count {
+        let seed = u32::try_from(rows.keys.len()).unwrap();
+        // Each key and its one-time seal keys from another run of bytes.
+        let mut step = 0u8;
+        let mut random = move |out: &mut [u8]| {
+            step = step.wrapping_add(1);
+            out.fill(step);
+            out[..4].copy_from_slice(&seed.to_be_bytes());
+        };
+        let member = |user: UserId| Member {
+            user,
+            head: head.clone(),
+        };
+        let (key, header) = Header::create(
+            &mut random,
+            &Writer::from_seed(&[9; 32]),
+            friend,
+            ChatId::new([3; 16]),
+            (1, Hash([7; 32])),
+            [member(user), member(friend)],
+            &[],
+        )
+        .unwrap();
+        let outer = Header::read_outer(&header).unwrap();
+        let sealed =
+            semaphore_e2ee::seal_outer(&mut random, &outer, &key, &list, device_id(to)).unwrap();
+        let key_ref = base64url(outer.key_ref().as_bytes());
+        rows.keys.push(FakeKey {
+            key_ref: key_ref.clone(),
+            header: base64url(&header),
+            seals: HashMap::from([(to.to_owned(), base64url(&sealed))]),
+        });
+        refs.push(key_ref);
+    }
+    refs
+}
+
+/// The seal key in a device's secret store.
+fn seal_secret(store: &Store) -> SealSecret {
+    let secret = store.secret().unwrap();
+    let both = from_base64url(secret.split(';').nth(2).unwrap()).unwrap();
+    SealSecret::from_bytes(&both[32..].try_into().unwrap())
+}
+
+/// How many of the keys `b` has a seal of that its own seal key opens.
+fn opened_by(server: &Server, b: &Phone) -> usize {
+    let (own, secret) = (id(b), seal_secret(&b.store));
+    let rows = server.rows.lock().unwrap();
+    rows.keys
+        .iter()
+        .filter_map(|key| {
+            let header = Header::read_outer(&from_base64url(&key.header).unwrap()).unwrap();
+            let sealed = from_base64url(key.seals.get(&own)?).unwrap();
+            let opened = semaphore_e2ee::open_outer(&sealed, &header, device_id(&own), &secret);
+            Some(opened.expect("a seal it can open"))
+        })
+        .count()
+}
+
+/// The refs of every post, in order.
+fn posted(server: &Server) -> Vec<Vec<String>> {
+    let rows = server.rows.lock().unwrap();
+    rows.sealed_posts
+        .iter()
+        .map(|post| post.1.clone())
+        .collect()
+}
+
+fn todo(store: &Store) -> bool {
+    let state = state_of(store);
+    let todo = state["todo"].to_string();
+    todo.contains("seal_history") || todo.contains("SealHistory")
+}
+
+fn row(phone: &Phone, device: &str) -> E2eeDevice {
+    let devices = phone.rig.core.e2ee().devices;
+    devices.into_iter().find(|d| d.id == device).unwrap()
+}
+
+/// A listed device with `count` keys of its own, and one that waits.
+async fn older(server: &Arc<Server>, count: usize) -> (Phone, Phone, Vec<String>) {
+    let (a, b) = two(server).await;
+    let refs = add_keys(server, &id(&a), count, None);
+    (a, b, refs)
+}
+
+async fn let_in(a: &Phone, b: &Phone, older: bool) {
+    let asked = waiting(a).await;
+    assert_eq!(yes(a, &asked, older).await, E2eeAnswer::Taken);
+    b.nudge();
+    b.phase(E2eePhase::Listed).await;
+}
+
+/// Everything is sent, and nothing more is asked.
+async fn all_sent(server: &Server, a: &Phone, b: &Phone, count: usize) {
+    until("every key", || opened_by(server, b) == count).await;
+    until("the task is done", || !todo(&a.store)).await;
+    hours().await;
+    assert!(a.store.file().unwrap().get("history").is_none());
+    let calls = server.calls();
+    hours().await;
+    assert_eq!(server.calls(), calls);
+}
+
+#[tokio::test(start_paused = true)]
+async fn three_thousand_keys_arrive_newest_first_a_page_at_a_time() {
+    let server = server();
+    let (a, b, refs) = older(&server, 3000).await;
+    let_in(&a, &b, true).await;
+    all_sent(&server, &a, &b, 3000).await;
+    let posts = posted(&server);
+    assert!(posts.iter().all(|post| post.len() == PAGE), "no page twice");
+    let newest_first: Vec<String> = refs.into_iter().rev().collect();
+    assert_eq!(posts.concat(), newest_first);
+    // Ten full pages and the look that finds nothing more.
+    let asked = ["missing", "keys", "seals"].map(|op| server.count(op));
+    assert_eq!(asked, [11, 30, 10]);
+    assert_eq!(server.rows.lock().unwrap().most_read, 100);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_switch_off_sends_nothing() {
+    let server = server();
+    let (a, b, _) = older(&server, 3).await;
+    let_in(&a, &b, false).await;
+    hours().await;
+    a.nudge();
+    b.nudge();
+    hours().await;
+    for op in ["missing", "keys", "seals"] {
+        assert_eq!(server.count(op), 0, "{op}");
+    }
+    assert_eq!(opened_by(&server, &b), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_question_offers_the_switch_and_the_row_the_button() {
+    let server = server();
+    let (a, b, _) = older(&server, PAGE + 5).await;
+    let asked = waiting(&a).await;
+    assert_eq!(
+        a.rig.core.e2ee_ask(asked.id.clone()).await,
+        E2eeAnswer::Taken
+    );
+    let question = a.rig.core.e2ee().question.unwrap();
+    assert_eq!(
+        question.older_label.as_deref(),
+        Some("Show older messages too")
+    );
+    assert_eq!(
+        question.older_hint.as_deref(),
+        Some("Your encrypted messages from before today")
+    );
+    let_in(&a, &b, false).await;
+    hours().await;
+
+    let (own, other) = (id(&a), id(&b));
+    assert!(!row(&a, &own).can_send_older && !row(&a, &own).sending_older);
+    assert!(row(&a, &other).can_send_older && !row(&a, &other).sending_older);
+    assert_eq!(
+        a.rig.core.e2ee_send_older(own.clone()).await,
+        E2eeAnswer::Stale
+    );
+    assert_eq!(
+        a.rig.core.e2ee_send_older("nobody".into()).await,
+        E2eeAnswer::Stale
+    );
+    server.hold("keys");
+    assert_eq!(
+        a.rig.core.e2ee_send_older(other.clone()).await,
+        E2eeAnswer::Taken
+    );
+    until("under way", || server.count("keys") == 1).await;
+    assert!(row(&a, &other).sending_older && !row(&a, &other).can_send_older);
+    assert_eq!(
+        sign_out(&a, E2eeSignOut::Ask).await,
+        E2eeAnswer::SendingHistory
+    );
+    server.release("keys");
+    all_sent(&server, &a, &b, PAGE + 5).await;
+    assert!(row(&a, &other).can_send_older && !row(&a, &other).sending_older);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_closed_at_any_point_goes_on_and_repeats_at_most_a_page() {
+    // Listed and not read; read and sealed and not posted; posted and the answer lost; the
+    // page's end stored.
+    for point in ["looked", "sealed", "posted", "marked"] {
+        let server = server();
+        let count = 2 * PAGE + 7;
+        let (a, b, _) = older(&server, count).await;
+        let op = match point {
+            "looked" => "keys",
+            "sealed" => "seals",
+            "posted" => {
+                server.lose("seals", 100);
+                "seals"
+            }
+            _ => "missing",
+        };
+        match point {
+            "marked" => server.hold_after(op, 1),
+            "posted" => {}
+            _ => server.hold(op),
+        }
+        let_in(&a, &b, true).await;
+        let calls = if point == "marked" { 2 } else { 1 };
+        until("the point", || server.count(op) >= calls).await;
+        let store = a.store.clone();
+        a.stop().await;
+        if point == "marked" {
+            assert!(store.file().unwrap()["history"][&id(&b)]["before"].is_string());
+        }
+        server.release(op);
+        server.lose(op, 0);
+        let a = Phone::start(&server, &store, SID).await;
+        all_sent(&server, &a, &b, count).await;
+        let sent: usize = posted(&server).iter().map(Vec::len).sum();
+        assert!(sent <= count + PAGE, "{point}: {sent}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_during_a_page_is_answered_first() {
+    let server = server();
+    let (a, b, _) = older(&server, PAGE + 5).await;
+    server.hold("keys");
+    let_in(&a, &b, true).await;
+    until("a page is under way", || server.count("keys") == 1).await;
+    let c = Phone::start(&server, &Store::new(&server), SID3).await;
+    c.phase(E2eePhase::Waiting).await;
+    let asked = waiting(&a).await;
+    let before = server.count("add_entries");
+    let pressed = Instant::now();
+    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+    assert!(pressed.elapsed() < Duration::from_secs(1));
+    // The new device does not wait for the page either, and it goes on after.
+    until("added", || server.count("add_entries") > before).await;
+    assert!(posted(&server).is_empty());
+    server.release("keys");
+    all_sent(&server, &a, &b, PAGE + 5).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_target_that_leaves_half_way_gets_nothing_more() {
+    let server = server();
+    let (a, b, _) = older(&server, 2 * PAGE).await;
+    server.hold_after("seals", 1);
+    let_in(&a, &b, true).await;
+    until("the second page", || server.count("seals") == 2).await;
+    assert_eq!(sign_out(&b, E2eeSignOut::Ask).await, E2eeAnswer::Taken);
+    a.nudge();
+    server.release("seals");
+    hours().await;
+    // The one held was refused by the server; no other was made.
+    assert_eq!(posted(&server).len(), 1);
+    assert_eq!(server.count("seals"), 2);
+    assert!(!todo(&a.store));
+    assert!(a.store.file().unwrap().get("history").is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_no_stops_the_sending_before_the_removal_is_through() {
+    let server = server();
+    let (a, b, _) = older(&server, PAGE + 5).await;
+    server.hold("keys");
+    let_in(&a, &b, true).await;
+    until("a page is under way", || server.count("keys") == 1).await;
+    // The removal can't be sent yet.
+    server.refuse("add_entries", 503, "BUSY");
+    server.refuse("end_session", 503, "BUSY");
+    let asked = server.count("keys") + server.count("missing");
+    assert_eq!(a.rig.core.e2ee_no(id(&b)).await, E2eeAnswer::Taken);
+    server.release("keys");
+    hours().await;
+    assert!(posted(&server).is_empty());
+    assert_eq!(server.count("keys") + server.count("missing"), asked);
+}
+
+#[tokio::test(start_paused = true)]
+async fn seals_made_on_a_list_that_moved_are_not_sent() {
+    let server = server();
+    let (a, b, _) = older(&server, 5).await;
+    server.hold("keys");
+    let_in(&a, &b, true).await;
+    until("a page is under way", || server.count("keys") == 1).await;
+    // B takes itself off while the keys are on their way.
+    assert_eq!(sign_out(&b, E2eeSignOut::Ask).await, E2eeAnswer::Taken);
+    a.nudge();
+    server.release("keys");
+    hours().await;
+    assert_eq!(server.count("seals"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_is_sealed_again_when_the_list_moves_under_it() {
+    let server = server();
+    let (a, b, _) = older(&server, 5).await;
+    server.hold("seals");
+    let_in(&a, &b, true).await;
+    until("posting", || server.count("seals") == 1).await;
+    let c = Phone::start(&server, &Store::new(&server), SID3).await;
+    c.phase(E2eePhase::Waiting).await;
+    let asked = waiting(&a).await;
+    // The tap gives the post up; the list has a new head by the time it would be made again.
+    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+    c.nudge();
+    c.phase(E2eePhase::Listed).await;
+    server.release("seals");
+    all_sent(&server, &a, &b, 5).await;
+    assert_eq!(server.count("keys"), 2, "read and sealed again");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_that_names_a_head_i_never_had_is_not_sealed() {
+    let server = server();
+    let (a, b) = two(&server).await;
+    let own = id(&a);
+    let mut ahead = server.list(USER).unwrap().head();
+    ahead.number += 5;
+    ahead.hash = Hash([1; 32]);
+    add_keys(&server, &own, 2, Some(ahead));
+    add_keys(&server, &own, 3, None);
+    let_in(&a, &b, true).await;
+    all_sent(&server, &a, &b, 3).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_that_can_not_be_opened_does_not_stop_the_older_ones() {
+    let server = server();
+    let (a, b) = two(&server).await;
+    let own = id(&a);
+    add_keys(&server, &own, 5, None);
+    let bad = add_keys(&server, &own, PAGE, None);
+    for key in &mut server.rows.lock().unwrap().keys {
+        if bad.contains(&key.key_ref) {
+            key.seals.insert(own.clone(), base64url(&[1; 81]));
+        }
+    }
+    let_in(&a, &b, true).await;
+    all_sent(&server, &a, &b, 5).await;
+    assert_eq!(posted(&server).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn keys_of_an_earlier_device_of_this_one_are_sent() {
+    let server = server();
+    let (a, b) = two(&server).await;
+    let before = id(&a);
+    add_keys(&server, &before, 4, None);
+    // Started over by the other device, and then by this one, which keeps its earlier keys.
+    assert_eq!(start_over(&b, PASSWORD).await, E2eeAnswer::Taken);
+    let sessions = vec![SID.to_owned(), SID2.to_owned()];
+    server.rows.lock().unwrap().sessions = sessions;
+    a.nudge();
+    a.phase(E2eePhase::Stopped(E2eeStopped::StartedOver)).await;
+    assert_eq!(start_over(&a, PASSWORD).await, E2eeAnswer::Taken);
+    let own = id(&a);
+    assert_ne!(own, before);
+    // The server lists a key only while an active device has a seal of it.
+    for key in &mut server.rows.lock().unwrap().keys {
+        key.seals.insert(own.clone(), base64url(&[1; 81]));
+    }
+    // The fake would end this session for the device it replaced in it.
+    let gone = |row: &Value| row["id"] == before.as_str();
+    server.rows.lock().unwrap().devices.retain(|row| !gone(row));
+    let c = Phone::start(&server, &Store::new(&server), SID3).await;
+    c.phase(E2eePhase::Waiting).await;
+    let_in(&a, &c, true).await;
+    all_sent(&server, &a, &c, 4).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_chat_that_is_gone_ends_the_work() {
+    // Each seal answered `unknown`, and the whole post answered 404 from then on.
+    for not_found in [false, true] {
+        let server = server();
+        let (a, b, refs) = older(&server, PAGE + 5).await;
+        if not_found {
+            server.refuse("seals", 404, "NOT_FOUND");
+        } else {
+            server.rows.lock().unwrap().gone_chats = refs.into_iter().collect();
+        }
+        let_in(&a, &b, true).await;
+        until("the end", || server.count("seals") > 0 && !todo(&a.store)).await;
+        let calls = server.calls();
+        hours().await;
+        assert_eq!(server.calls(), calls);
+        assert_eq!(opened_by(&server, &b), 0);
+        // A post that found a chat gone is tried once on a fresh look.
+        let posts = if not_found { 4 } else { 2 };
+        assert_eq!(server.count("seals"), posts);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_conflict_is_tried_again() {
+    let server = server();
+    let (a, b, _) = older(&server, 5).await;
+    server.fail_next("seals", 2, 409, None);
+    let_in(&a, &b, true).await;
+    all_sent(&server, &a, &b, 5).await;
+    assert_eq!(server.count("seals"), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wait_the_server_asks_for_is_kept() {
+    for op in ["missing", "keys", "seals"] {
+        let server = server();
+        let (a, b, _) = older(&server, 5).await;
+        server.fail_next(op, 1, 429, Some(40_000));
+        let_in(&a, &b, true).await;
+        until("refused", || server.count(op) == 1).await;
+        let refused = Instant::now();
+        // Something new does not shorten it.
+        a.nudge();
+        until("asked again", || server.count(op) == 2).await;
+        assert!(refused.elapsed() >= Duration::from_secs(39), "{op}");
+        all_sent(&server, &a, &b, 5).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn asked_to_wait_again_and_again_it_does_not_give_up() {
+    let server = server();
+    let (a, b, _) = older(&server, 5).await;
+    server.fail_next("seals", 10, 429, Some(1_000));
+    let_in(&a, &b, true).await;
+    all_sent(&server, &a, &b, 5).await;
+    assert_eq!(server.count("seals"), 11);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_mark_starts_again_from_the_newest() {
+    let server = server();
+    let count = 2 * PAGE;
+    let (a, b, _) = older(&server, count).await;
+    server.hold_after("missing", 1);
+    let_in(&a, &b, true).await;
+    until("the second look", || server.count("missing") == 2).await;
+    let mark = a.store.file().unwrap()["history"][&id(&b)]["before"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    server
+        .rows
+        .lock()
+        .unwrap()
+        .keys
+        .retain(|key| key.key_ref != mark);
+    server.release("missing");
+    all_sent(&server, &a, &b, count - 1).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refusal_waits_for_something_new() {
+    let server = server();
+    let (a, b, _) = older(&server, 5).await;
+    server.refuse("missing", 400, "BAD_REQUEST");
+    let_in(&a, &b, true).await;
+    until("asked", || server.count("missing") == 1).await;
+    hours().await;
+    assert_eq!(server.count("missing"), 1);
+    assert!(todo(&a.store), "the task stays");
+    server.allow("missing");
+    a.nudge();
+    all_sent(&server, &a, &b, 5).await;
+}

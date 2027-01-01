@@ -904,3 +904,42 @@ async fn setting_up_again_needs_no_read_of_the_secret() {
         assert!(mem.get().file.is_none() && mem.get().secret.is_none());
     }
 }
+
+#[tokio::test]
+async fn the_marks_of_older_keys_are_read_both_ways_round() {
+    /// The file as a build without the marks reads it.
+    #[derive(serde::Deserialize)]
+    #[allow(dead_code)]
+    struct Before {
+        v: u64,
+        saves: u64,
+        address: String,
+        user: String,
+        registered: Option<Registered>,
+        old: Vec<String>,
+        state: String,
+    }
+
+    let mem = Mem::default();
+    first(&mem, 1).await;
+    // Without marks the file is the one written before there were any.
+    let text = mem.get().file.unwrap();
+    assert!(!text.contains("history"));
+    let mut file: serde_json::Value = serde_json::from_str(&text).unwrap();
+    file["history"] = serde_json::json!({ "someone": { "task": 4, "before": "ref" } });
+    let marked = file.to_string();
+    let _: Before = serde_json::from_str(&marked).unwrap();
+
+    let read = read_file(&who(), Ok(Some(marked))).unwrap().unwrap();
+    let secret = mem.get().secret;
+    let Opening::Open(plan) = open(&who(), Some(read), Ok(secret)) else {
+        panic!("it opens");
+    };
+    let mut device = plan.then.unwrap();
+    assert_eq!(device.history_mark("someone", 4).as_deref(), Some("ref"));
+    assert_eq!(device.history_mark("someone", 5), None);
+    // No such task is to be done, so the next write leaves the mark out.
+    device.set_history_mark("other", 7, Some("ref".into()));
+    execute(&mem, save(device)).await.unwrap();
+    assert!(!mem.get().file.unwrap().contains("history"));
+}

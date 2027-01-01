@@ -201,9 +201,16 @@ mod tests {
             (send_older_to("${device}"), "SEND_OLDER"),
             (sending_older_to("${device}"), "SENDING_OLDER"),
         ] {
-            let said = if name == "SEND_OLDER" { SEND_OLDER } else { SENDING_OLDER };
+            let said = if name == "SEND_OLDER" {
+                SEND_OLDER
+            } else {
+                SENDING_OLDER
+            };
             assert_eq!(made, format!("{said}: ${{device}}"));
-            assert!(web.contains(&format!("`${{{name}}}: ${{device}}`")), "{name}");
+            assert!(
+                web.contains(&format!("`${{{name}}}: ${{device}}`")),
+                "{name}"
+            );
         }
         let listed = DENIED_LISTED.replace("this device can", "this browser can");
         assert!(web.contains(&format!("\"{listed}\"")), "{listed}");
