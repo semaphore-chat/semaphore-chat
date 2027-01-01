@@ -1,6 +1,9 @@
-//! RUSTSEC-2026-0724: zbus before 6.9.0 cut the connection off when it received a header field with
-//! a code it didn't know. `third_party/vendor/zbus` and `zbus-4` carry the fix; these fail without
-//! it. The peer is our own end of a socket pair, never a bus.
+//! Two fixes, each tested for both majors in the lock: zbus 5 and zvariant 5 as released, zbus 4 and
+//! zvariant 4 as patched in `third_party/vendor`. The `v4` tests fail without the patches.
+//!
+//! - RUSTSEC-2026-0724: a header field with a code zbus didn't know cut the connection off. The peer
+//!   is our own end of a socket pair, never a bus.
+//! - RUSTSEC-2026-0741: a structure with too few fields for its tuple panicked.
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Write};
@@ -189,6 +192,21 @@ macro_rules! suite {
                     let error = messages[1].header();
                     assert_eq!(error.error_name().unwrap().as_str(), "a.b.Error.No");
                 });
+            }
+
+            /// RUSTSEC-2026-0741: a peer decides how many fields a structure has, and converting
+            /// one with too few to a tuple panicked.
+            #[test]
+            fn a_structure_with_too_few_fields_is_an_error() {
+                use $zbus::zvariant::{Error, OwnedValue, Structure, Value};
+                let one = || Structure::from((7u32,));
+                let short = <(u32, u32)>::try_from(one());
+                assert_eq!(short, Err(Error::IncorrectType));
+                let short = <(u32, u32)>::try_from(Value::from(one()));
+                assert_eq!(short, Err(Error::IncorrectType));
+                let owned = OwnedValue::try_from(Value::from(one())).unwrap();
+                assert_eq!(<(u32, u32)>::try_from(owned), Err(Error::IncorrectType));
+                assert_eq!(<(u32,)>::try_from(one()), Ok((7,)));
             }
 
             #[test]

@@ -135,16 +135,28 @@ PY
 expect "webrtc prebuilt pins: the tests catch a check that accepts anything" 'test result: FAILED' fail \
   env CARGO_TARGET_DIR="$TMP/wsb-target" cargo test -q --manifest-path "$TMP/wsb-unchecked/Cargo.toml" --lib pin_tests
 
-# --- zbus: the guard of the patched copies (RUSTSEC-2026-0724) must reject a lock that lost one.
-zbus_lock() { # <name> <lines of one lock entry after the name>
-  printf '[[package]]\nname = "zbus"\n%b\n' "$2" >"$TMP/$1.lock"
+# --- zbus and zvariant: the guard of the patched copies and fixed versions must reject a lock that
+# lost one.
+zbus_lock() { # <file> <crate> <version> [source]
+  printf '[[package]]\nname = "%s"\nversion = "%s"\n%b' "$2" "$3" "${4:+source = \"$4\"\n}" >"$TMP/$1.lock"
   echo "$TMP/$1.lock"
 }
-expect "zbus guard rejects an unpatched copy from crates.io" 'lacks the RUSTSEC-2026-0724 fix' fail \
-  scripts/check-zbus-patched.sh "$(zbus_lock bumped 'version = "5.20.0"\nsource = "registry+x"')"
-expect "zbus guard rejects a copy nothing uses" 'delete the copy' fail \
-  scripts/check-zbus-patched.sh <(printf '[[patch.unused]]\nname = "zbus"\nversion = "4.4.0"\n')
-expect "zbus guard accepts the real lock" 'is a patched copy' pass scripts/check-zbus-patched.sh
+for old in 'zbus 4.4.0 0724' 'zbus 5.19.0 0724' 'zbus 6.8.0 0724' 'zvariant 4.2.0 0741' 'zvariant 5.15.1 0741'; do
+  read -r crate version advisory <<<"$old"
+  expect "zbus guard rejects $crate $version from crates.io" "lacks the RUSTSEC-2026-$advisory fix" fail \
+    scripts/check-zbus-patched.sh "$(zbus_lock old "$crate" "$version" registry+x)"
+done
+for fixed in 'zbus 5.19.1' 'zbus 6.9.0' 'zvariant 5.15.2' 'zvariant 6.0.0'; do
+  read -r crate version <<<"$fixed"
+  expect "zbus guard accepts $crate $version from crates.io" 'has its fix' pass \
+    scripts/check-zbus-patched.sh "$(zbus_lock fixed "$crate" "$version" registry+x)"
+done
+for copy in 'zbus 4.4.0' 'zvariant 4.2.0'; do
+  read -r crate version <<<"$copy"
+  expect "zbus guard rejects a $crate copy nothing uses" 'delete the copy' fail \
+    scripts/check-zbus-patched.sh <(printf '[[patch.unused]]\nname = "%s"\nversion = "%s"\n' "$crate" "$version")
+done
+expect "zbus guard accepts the real lock" 'has its fix' pass scripts/check-zbus-patched.sh
 
 # --- Results: the validator must reject a result the schema forbids.
 if [ -n "${RESULT_SCHEMA:-}" ]; then
