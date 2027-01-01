@@ -11,6 +11,8 @@ mod edges;
 mod history;
 #[path = "e2ee/limits.rs"]
 mod limits;
+#[path = "e2ee/recovery.rs"]
+mod recovery_make;
 #[path = "e2ee/scan.rs"]
 mod scan;
 
@@ -825,19 +827,25 @@ impl log::Log for Captured {
         true
     }
     fn log(&self, record: &log::Record<'_>) {
-        if record.args().to_string().contains("e2ee") {
-            self.0.lock().unwrap().push(record.args().to_string());
-        }
+        self.0.lock().unwrap().push(record.args().to_string());
     }
     fn flush(&self) {}
 }
 
 static LOGGED: Captured = Captured(Mutex::new(Vec::new()));
 
+/// Every line logged by any test from here on.
+fn capture_log() {
+    static SET: std::sync::Once = std::sync::Once::new();
+    SET.call_once(|| {
+        log::set_logger(&LOGGED).unwrap();
+        log::set_max_level(log::LevelFilter::Trace);
+    });
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_log_names_no_key_id_or_user() {
-    log::set_logger(&LOGGED).unwrap();
-    log::set_max_level(log::LevelFilter::Trace);
+    capture_log();
     let server = server();
     server.refuse("register", 409, "CONFLICT");
     let store = Store::new(&server);
@@ -845,7 +853,8 @@ async fn the_log_names_no_key_id_or_user() {
     let phone = Phone::start(&server, &store, SID).await;
     until("the refusal", || server.count("register") >= 1).await;
     hours().await;
-    let lines = LOGGED.0.lock().unwrap().clone();
+    let mut lines = LOGGED.0.lock().unwrap().clone();
+    lines.retain(|line| line.contains("e2ee"));
     assert!(!lines.is_empty());
     let secret = store.secret().unwrap();
     let pair = secret.split(';').nth(2).unwrap();

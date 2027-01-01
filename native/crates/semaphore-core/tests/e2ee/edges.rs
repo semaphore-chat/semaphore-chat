@@ -2,6 +2,7 @@
 
 use super::devices::*;
 use super::*;
+use semaphore_core::model::E2eeRecovery;
 use semaphore_core::model::{E2eeAnswer, E2eeSignOut};
 use semaphore_core::realtime::RealtimeEvent;
 use zeroize::Zeroizing;
@@ -23,7 +24,7 @@ fn signing_key(store: &Store) -> SigningKey {
 }
 
 /// Changes the stored state while no engine runs.
-fn edit_state(store: &Store, edit: impl FnOnce(&mut Value)) {
+pub(super) fn edit_state(store: &Store, edit: impl FnOnce(&mut Value)) {
     if let Some(text) = store.disk().files.values_mut().next() {
         let mut file: Value = serde_json::from_str(text).unwrap();
         let mut state: Value = serde_json::from_str(file["state"].as_str().unwrap()).unwrap();
@@ -34,7 +35,7 @@ fn edit_state(store: &Store, edit: impl FnOnce(&mut Value)) {
 }
 
 /// A list made by hand, which `phone` waits on and is then added to.
-async fn listed_by_helper(server: &Arc<Server>) -> (Phone, List) {
+pub(super) async fn listed_by_helper(server: &Arc<Server>) -> (Phone, List) {
     let mut list = List::start(user_bytes(USER), 5, &helper(), &helper_seal(), &[]).unwrap();
     server.put_list(USER, &list);
     let phone = Phone::start(server, &Store::new(server), SID).await;
@@ -113,6 +114,12 @@ async fn a_recovery_key_is_no_other_device() {
             "signKey": "", "sealKey": "", "consent": null, "status": "listed",
         }));
     }
+    // It is not drawn as a device either.
+    a.nudge();
+    hours().await;
+    let view = a.rig.core.e2ee();
+    assert!(view.devices.iter().all(|device| device.id != id));
+    assert_eq!(view.recovery, E2eeRecovery::On { id });
     assert_eq!(sign_out(&a, E2eeSignOut::Ask).await, E2eeAnswer::LastDevice);
     assert!(a.store.secret().is_some());
 }

@@ -22,7 +22,7 @@ fn id(phone: &Phone) -> String {
 
 /// Adds `count` keys of a friend's, sealed to the device `to`. `head`: the head of my list their
 /// headers name, the newest if `None`.
-fn add_keys(server: &Server, to: &str, count: usize, head: Option<Head>) -> Vec<String> {
+pub(super) fn add_keys(server: &Server, to: &str, count: usize, head: Option<Head>) -> Vec<String> {
     let list = server.list(USER).unwrap();
     let head = head.unwrap_or_else(|| list.head());
     let user = crate::common::e2ee::user_bytes(USER);
