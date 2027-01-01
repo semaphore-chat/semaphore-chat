@@ -604,6 +604,10 @@ impl Run<'_> {
         }
         // Where the server can be reached, the key named is checked against the list of now.
         let _ = self.read_me(TAP_CALL).await;
+        // The key stays the list's while its messages are arriving.
+        if self.arriving() {
+            return E2eeAnswer::Underway;
+        }
         if self.recovery_on_list().as_ref() != Some(&id) {
             return E2eeAnswer::Stale;
         }

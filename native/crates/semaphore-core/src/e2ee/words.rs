@@ -131,6 +131,7 @@ pub const SET_UP_AGAIN_DELETES: &str =
 pub const START_OVER_IN_BROWSER: &str =
     "Start over in your browser, then say yes to this device there.";
 pub const OLDER_MOVING: &str = "Older messages are still being moved to this device's new keys.";
+pub const OLDER_MOVE_WAITS: &str = "This is this device before it was set up again. It still holds older messages, so choose another one.";
 pub const RECOVERY_NOT_READY: &str =
     "Your recovery key isn't ready yet. Some older messages would be lost.";
 

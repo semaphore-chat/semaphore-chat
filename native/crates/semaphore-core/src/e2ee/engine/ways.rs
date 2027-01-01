@@ -14,6 +14,7 @@ use super::{RetryKey, Run, finished};
 use crate::e2ee::account::{self, NotSetUp, Pair, Plan, Write};
 use crate::e2ee::store::StoreError;
 use crate::e2ee::tap::Claim;
+use crate::e2ee::words;
 use crate::model::{E2eeAnswer, E2eeOlder, E2eePhase, E2eeStopped, E2eeUnavailable, E2eeWayOut};
 
 use super::taps::TAP_KEYS;
@@ -130,8 +131,18 @@ impl Run<'_> {
             && self.on_list(device)
     }
 
+    /// What to say about an entry that [`Self::moving_from`] keeps. A device that waits moves
+    /// nothing yet.
+    pub(super) fn moving_words(&self) -> &'static str {
+        if self.status() == Some(Status::Waiting) {
+            words::OLDER_MOVE_WAITS
+        } else {
+            words::OLDER_MOVING
+        }
+    }
+
     /// With no earlier device of this one left on my list, there is nothing the server would
-    /// give to be moved.
+    /// give to be moved, and what had not moved is said to be missing.
     pub(super) async fn drop_stale_move(&mut self) {
         let vouched = (self.device.as_ref()).is_some_and(|held| held.state.vouches());
         if self.bad_list || !vouched || self.own_list().is_none() || self.old_entry_on_list() {
@@ -142,6 +153,7 @@ impl Run<'_> {
         };
         if next.reseal_old() {
             next.set_reseal_old(false);
+            next.set_own_older(true);
             self.commit(account::save(next)).await;
         }
     }
@@ -165,8 +177,7 @@ impl Run<'_> {
             self.retries.fail(RetryKey::Old);
             return;
         }
-        let own = next.state.own().device.clone();
-        next.set_older_missing(&own, missing);
+        next.set_own_older(missing);
         next.set_reseal_old(false);
         if self.commit(account::save(next)).await {
             self.retries.done(RetryKey::Open);

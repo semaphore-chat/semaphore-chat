@@ -47,6 +47,10 @@ struct Disk {
     /// Saves of a removed state still to work before one fails.
     fail_removed_after: Option<u32>,
     locked: bool,
+    /// Reading the stored secret fails for good, until it is deleted.
+    broken: bool,
+    /// Reading the file fails.
+    unreadable_file: bool,
     opened: u32,
     /// Secret deletes that are still to fail, and to never answer.
     fail_deletes: u32,
@@ -149,6 +153,9 @@ fn status_of(text: &str) -> String {
 #[async_trait]
 impl E2eeAccountStore for Opened {
     async fn read_file(&self) -> Result<Option<String>, StoreError> {
+        if self.store.disk().unreadable_file {
+            return Err(StoreError::Failed);
+        }
         Ok(self.store.disk().files.get(&self.name).cloned())
     }
 
@@ -207,6 +214,9 @@ impl E2eeAccountStore for Opened {
         if disk.locked {
             return Err(StoreError::Locked);
         }
+        if disk.broken && disk.secrets.contains_key(&self.key) {
+            return Err(StoreError::Failed);
+        }
         Ok(disk.secrets.get(&self.key).cloned())
     }
 
@@ -244,7 +254,11 @@ impl E2eeAccountStore for Opened {
             std::future::pending::<()>().await;
         }
         sleep(Duration::from_millis(slow)).await;
-        self.store.disk().secrets.remove(&self.key);
+        {
+            let mut disk = self.store.disk();
+            disk.secrets.remove(&self.key);
+            disk.broken = false;
+        }
         self.store.log("secret.delete");
         Ok(())
     }

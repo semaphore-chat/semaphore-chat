@@ -324,6 +324,7 @@ pub struct E2eeWords {
     pub set_up_again_deletes: String,
     pub start_over_in_browser: String,
     pub older_moving: String,
+    pub older_move_waits: String,
     pub recovery_not_ready: String,
 }
 
@@ -393,6 +394,7 @@ pub fn e2ee_words() -> E2eeWords {
         set_up_again_deletes: words::SET_UP_AGAIN_DELETES.to_owned(),
         start_over_in_browser: words::START_OVER_IN_BROWSER.to_owned(),
         older_moving: words::OLDER_MOVING.to_owned(),
+        older_move_waits: words::OLDER_MOVE_WAITS.to_owned(),
         recovery_not_ready: words::RECOVERY_NOT_READY.to_owned(),
     }
 }
@@ -521,6 +523,12 @@ impl SemaphoreCore {
 
     pub async fn e2ee_recovery_remove(&self, id: String) -> E2eeAnswer {
         self.run(move |core| async move { core.e2ee_recovery_remove(id).await })
+            .await
+    }
+
+    /// Closes what is said once older messages are back.
+    pub async fn e2ee_older_seen(&self) -> E2eeAnswer {
+        self.run(move |core| async move { core.e2ee_older_seen().await })
             .await
     }
 

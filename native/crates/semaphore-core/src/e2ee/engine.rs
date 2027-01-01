@@ -538,6 +538,8 @@ struct Run<'a> {
     history: history::History,
     /// The typed recovery key, while older messages are brought back with it.
     recovering: Option<recover::Recovering>,
+    /// The entry id of the recovery key being typed, while the list is read for it.
+    typed: Option<String>,
     /// Until when the server asked not to be sent a recovery key again.
     recovery_wait: Option<Instant>,
     secret: Option<Pending<Kept>>,
@@ -1753,7 +1755,7 @@ impl Run<'_> {
         }
         for device in devices.iter_mut().filter(|device| !device.this_device) {
             if self.moving_from(&device.id) {
-                device.note = Some(words::OLDER_MOVING.to_owned());
+                device.note = Some(self.moving_words().to_owned());
             }
         }
         let ways_out = self.ways_out(phase);
@@ -2080,6 +2082,7 @@ impl Core {
             server: None,
             history: history::History::default(),
             recovering: None,
+            typed: None,
             recovery_wait: None,
             secret: None,
         }

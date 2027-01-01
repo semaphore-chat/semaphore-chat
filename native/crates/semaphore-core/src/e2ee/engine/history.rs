@@ -340,7 +340,7 @@ impl Run<'_> {
         match result {
             Ok(keys) if keys.is_empty() => {
                 if self.recovering.is_none() {
-                    self.recovered(false).await;
+                    self.recovered(None).await;
                 }
             }
             Ok(_) => {
@@ -671,7 +671,7 @@ impl Run<'_> {
             return;
         };
         match (task, work.goal.opener) {
-            (_, Opener::Recovery) => return self.recovered(work.missing).await,
+            (_, Opener::Recovery) => return self.recovered(Some(work.missing)).await,
             (None, Opener::Mine) => return self.moved(work.missing).await,
             (Some(_), Opener::Mine) => {}
         }
@@ -681,7 +681,9 @@ impl Run<'_> {
         if !self.has_task(task) {
             return;
         }
-        next.set_older_missing(&work.goal.target, work.missing);
+        // What this device lacks itself it could not pass on.
+        let missing = work.missing || next.own_older_missing();
+        next.set_older_missing(&work.goal.target, missing);
         // The mark goes with the task.
         let _ = next.apply(Event::Did { id: task });
         if self.commit(account::save(next)).await {

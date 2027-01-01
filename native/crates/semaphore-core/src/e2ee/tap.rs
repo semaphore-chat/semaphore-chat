@@ -106,6 +106,7 @@ pub(crate) enum Tap {
     RecoveryRemove {
         id: String,
     },
+    OlderSeen,
     ThatWasMe,
     UseServerDevices {
         doubt: String,
@@ -286,7 +287,8 @@ impl Core {
     }
 
     /// Takes my recovery key off the list, after the person said so. `id` is the one the view
-    /// names; [`E2eeAnswer::Stale`] for anything else.
+    /// names; [`E2eeAnswer::Stale`] for anything else. While older messages are arriving with
+    /// the key: [`E2eeAnswer::Underway`], and nothing changes.
     ///
     /// While [`E2eeView::older`](crate::model::E2eeView::older) is
     /// [`E2eeOlder::NeedsRecoveryKey`](crate::model::E2eeOlder::NeedsRecoveryKey), the screen
@@ -295,6 +297,14 @@ impl Core {
     pub async fn e2ee_recovery_remove(&self, id: String) -> E2eeAnswer {
         self.e2ee_tap(Tap::RecoveryRemove { id }, E2eeAnswer::Failed)
             .await
+    }
+
+    /// Closes what is said once older messages are back ([`E2eeOlder::Back`]); a later run says
+    /// it again. [`E2eeAnswer::Stale`] if that is not what shows.
+    ///
+    /// [`E2eeOlder::Back`]: crate::model::E2eeOlder::Back
+    pub async fn e2ee_older_seen(&self) -> E2eeAnswer {
+        self.e2ee_tap(Tap::OlderSeen, E2eeAnswer::Failed).await
     }
 
     /// "That was me", on a device stopped because its list was started over: it gets new keys,

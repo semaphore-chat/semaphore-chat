@@ -69,7 +69,9 @@ pub enum E2eeOlder {
     ComingBack,
     /// They are being moved from this device's earlier keys to its new ones, by itself.
     Moving,
-    /// They are here, but for the ones that could not be opened if `some_missing`.
+    /// They are here, but for the ones that could not be opened, or did not arrive before what
+    /// held them was taken off the list, if `some_missing`. Shown until
+    /// [`Core::e2ee_older_seen`](crate::Core::e2ee_older_seen) closes it.
     Back { some_missing: bool },
 }
 
@@ -258,7 +260,7 @@ pub enum E2eeAnswer {
     /// yes to this device there.
     StartOverInBrowser,
     /// That entry stays until the older messages its keys open are moved to this device's new
-    /// ones. Nothing changed.
+    /// ones, which starts once it is on the list. Nothing changed.
     StillMoving,
 }
 

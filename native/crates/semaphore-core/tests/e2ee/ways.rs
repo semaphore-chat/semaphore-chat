@@ -3,6 +3,7 @@
 use super::devices::*;
 use super::history::{add_keys, id, opened_by};
 use super::recovery_make::{alone, entry_of, made};
+use super::recovery_use::add_device;
 use super::*;
 use crate::common::e2ee::user_bytes;
 use semaphore_core::e2ee::words;
@@ -378,7 +379,7 @@ async fn an_old_entry_taken_off_elsewhere_ends_the_moving() {
     server.release("keys");
     b.nudge();
     hours().await;
-    assert_eq!(older(&b), None);
+    assert_eq!(older(&b), Some(E2eeOlder::Back { some_missing: true }));
     assert_eq!(b.store.file().unwrap().get("reseal_old"), None);
 }
 
@@ -394,4 +395,191 @@ async fn an_entry_still_being_moved_from_is_not_taken_off_to_make_room() {
     let typed = Zeroizing::new(key);
     let answer = b.rig.core.e2ee_recover(typed, Some(before)).await;
     assert_eq!(answer, E2eeAnswer::StillMoving);
+}
+
+/// A second device that lost its file and set itself up again, and waits: its earlier entry is
+/// still on the list. With my recovery key.
+async fn set_up_and_waiting(server: &Arc<Server>) -> (Phone, Phone, String, String) {
+    let (a, b) = pair(server).await;
+    let key = made(&a).await;
+    hours().await;
+    let before = id(&b);
+    let store = b.store.clone();
+    b.stop().await;
+    store.disk().files.clear();
+    let b = Phone::start(server, &store, SID2).await;
+    b.phase(E2eePhase::Unavailable(E2eeUnavailable::StateMissing))
+        .await;
+    assert_eq!(b.rig.core.e2ee_set_up_again().await, E2eeAnswer::Taken);
+    b.phase(E2eePhase::Waiting).await;
+    hours().await;
+    (a, b, before, key)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_waiting_device_says_why_its_earlier_entry_stays() {
+    let server = server();
+    let (_a, b, before, key) = set_up_and_waiting(&server).await;
+    let row = super::history::row(&b, &before);
+    assert_eq!(row.note.as_deref(), Some(words::OLDER_MOVE_WAITS));
+    let removed = b.rig.core.e2ee_no(before.clone()).await;
+    assert_eq!(removed, E2eeAnswer::StillMoving);
+    let typed = Zeroizing::new(key);
+    let answer = b.rig.core.e2ee_recover(typed, Some(before)).await;
+    assert_eq!(answer, E2eeAnswer::StillMoving);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_old_entry_taken_off_while_this_device_waits_is_said_once_let_in() {
+    let server = server();
+    let (a, b, before, _) = set_up_and_waiting(&server).await;
+    a.nudge();
+    hours().await;
+    assert_eq!(a.rig.core.e2ee_no(before).await, E2eeAnswer::Taken);
+    hours().await;
+    b.nudge();
+    hours().await;
+    let asked = waiting(&a).await;
+    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+    b.nudge();
+    b.phase(E2eePhase::Listed).await;
+    hours().await;
+    assert_eq!(older(&b), Some(E2eeOlder::Back { some_missing: true }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn keys_that_fail_for_good_beside_a_damaged_file_are_offered_in_the_end() {
+    let server = server();
+    let store = stopped_app(&server).await;
+    damage_file(&store);
+    store.disk().broken = true;
+    let secret = store.secret();
+    let a = open_at(&server, &store, E2eeUnavailable::StateDamaged).await;
+    assert_eq!(a.rig.core.e2ee_set_up_again().await, E2eeAnswer::Taken);
+    a.phase(E2eePhase::Unavailable(E2eeUnavailable::KeysUnreadable))
+        .await;
+    assert_eq!(store.secret(), secret);
+    a.rig.core.e2ee_retry();
+    until("offered", || ways(&a) == [DELETE_AND_SET_UP]).await;
+    assert_eq!(a.rig.core.e2ee_set_up_again().await, E2eeAnswer::Taken);
+    a.phase(E2eePhase::Waiting).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_that_ends_after_taking_the_servers_devices_goes_on_to_wait() {
+    // The new keys could not be stored before the app ended.
+    let server = server();
+    let a = alone(&server).await;
+    forked(&server, &a).await;
+    let seen = a.rig.core.e2ee().doubt.expect("what is shown");
+    a.store.slow_write.send_replace(true);
+    let taken = a.rig.core.e2ee_use_server_devices(seen).await;
+    assert_eq!(taken, E2eeAnswer::Taken);
+    let store = a.store.clone();
+    let before = id(&a);
+    a.stop().await;
+    store.slow_write.send_replace(false);
+    let a = Phone::start(&server, &store, SID).await;
+    a.phase(E2eePhase::Waiting).await;
+    hours().await;
+    assert_ne!(id(&a), before);
+    assert_eq!(old_ids(&store), [before]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_in_doubt_does_not_end_the_moving() {
+    let server = server();
+    let (_a, b, _) = set_up_and_let_in(&server, "keys").await;
+    // The list no longer names the earlier entry, and this device does not go by it.
+    started_over(&server, &b).await;
+    assert_eq!(b.store.file().unwrap()["reseal_old"], true);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_moving_is_not_called_done_on_a_list_in_doubt() {
+    let server = server();
+    let (a, b, _) = set_up_and_let_in(&server, "keys").await;
+    let secret = a.store.secret().unwrap();
+    let both = from_base64url(secret.split(';').nth(2).unwrap()).unwrap();
+    let signer = SigningKey::from_seed(both[..32].try_into().unwrap());
+    // Two lists that go on from the same one in different ways.
+    let branch = |seed| {
+        let mut list = server.list(USER).unwrap();
+        add_device(&mut list, &signer, seed);
+        list
+    };
+    let (mine, other) = (branch(77), branch(78));
+    server.put_list(USER, &mine);
+    server.hold("seals");
+    let posts = server.count("seals");
+    server.release("keys");
+    b.nudge();
+    until("posting", || server.count("seals") > posts).await;
+    // The list that is read once the last seals are in does not agree with the one held.
+    server.put_list(USER, &other);
+    server.release("seals");
+    b.phase(E2eePhase::Stopped(E2eeStopped::Forked)).await;
+    hours().await;
+    assert_eq!(b.store.file().unwrap()["reseal_old"], true);
+}
+
+#[tokio::test(start_paused = true)]
+async fn that_was_me_replaces_nothing_without_room_for_the_old_key() {
+    let server = server();
+    let store = stopped_app(&server).await;
+    let mut secret = store.secret().unwrap();
+    let mut ids = Vec::new();
+    for n in 1..=16u8 {
+        secret.push(';');
+        secret.push_str(&semaphore_e2ee::base64url(&[n; 16]));
+        secret.push_str(&semaphore_e2ee::base64url(&[n; 32]));
+        ids.push(uuid::Uuid::from_bytes([n; 16]).to_string());
+    }
+    set_secret(&store, &secret);
+    for text in store.disk().files.values_mut() {
+        let mut file: Value = serde_json::from_str(text).unwrap();
+        file["old"] = json!(ids);
+        *text = file.to_string();
+    }
+    let a = Phone::start(&server, &store, SID).await;
+    a.phase(E2eePhase::Listed).await;
+    hours().await;
+    started_over(&server, &a).await;
+    assert_eq!(a.rig.core.e2ee_that_was_me().await, E2eeAnswer::Failed);
+    hours().await;
+    assert_eq!(ways(&a), [E2eeWayOut::ThatWasMe, E2eeWayOut::StartOver]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_set_up_again_while_the_secret_store_is_writing() {
+    let server = server();
+    let a = alone(&server).await;
+    started_over(&server, &a).await;
+    a.store.slow_write.send_replace(true);
+    assert_eq!(a.rig.core.e2ee_that_was_me().await, E2eeAnswer::Taken);
+    assert_eq!(a.rig.core.e2ee_set_up_again().await, E2eeAnswer::Failed);
+    a.store.slow_write.send_replace(false);
+    a.phase(E2eePhase::Waiting).await;
+    hours().await;
+    assert_eq!(a.store.keys_made(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_that_cannot_be_read_starts_the_count_of_failed_reads_again() {
+    let server = server();
+    let store = stopped_app(&server).await;
+    set_secret(&store, "1;nothing");
+    let a = open_at(&server, &store, E2eeUnavailable::KeysUnreadable).await;
+    a.rig.core.e2ee_retry();
+    until("offered", || ways(&a) == [DELETE_AND_SET_UP]).await;
+    let reads = store.disk().secret_reads;
+    store.disk().unreadable_file = true;
+    a.rig.core.e2ee_retry();
+    hours().await;
+    assert_eq!(store.disk().secret_reads, reads);
+    store.disk().unreadable_file = false;
+    a.nudge();
+    until("read again", || store.disk().secret_reads > reads).await;
+    hours().await;
+    assert!(ways(&a).is_empty(), "{:?}", ways(&a));
 }

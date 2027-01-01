@@ -128,7 +128,13 @@ impl Run<'_> {
         remove: Option<String>,
         claim: &Claim,
     ) -> E2eeAnswer {
-        if !self.keys_usable() || self.read_me(TAP_CALL).await.is_err() {
+        if !self.keys_usable() {
+            return E2eeAnswer::Failed;
+        }
+        self.typed = user_id(self.who.user()).map(|user| id_text(&key.signing_key(user).public()));
+        let read = self.read_me(TAP_CALL).await;
+        self.typed = None;
+        if read.is_err() {
             return E2eeAnswer::Failed;
         }
         // A new key that was sent is settled first.
@@ -256,7 +262,9 @@ impl Run<'_> {
     }
 
     /// The file's mark names a key that is not on my list (anymore): there is nothing to type
-    /// for it, so it goes. A list that names it again is not waited for.
+    /// for it, so it goes, and what had not come is said to be missing. A list that names it
+    /// again is not waited for. While the key on the list is being typed the mark stays, to be
+    /// moved to it.
     pub(super) async fn drop_stale_mark(&mut self) {
         if self.bad_list
             || !matches!(self.status(), Some(Status::Waiting | Status::Listed))
@@ -265,6 +273,9 @@ impl Run<'_> {
             return;
         }
         let on_list = self.recovery_on_list();
+        if self.typed.is_some() && self.typed == on_list {
+            return;
+        }
         let Some(mut next) = self.device.clone() else {
             return;
         };
@@ -275,13 +286,16 @@ impl Run<'_> {
             return;
         }
         next.set_reseal(None);
+        next.set_own_older(true);
         self.commit(account::save(next)).await;
     }
 
-    /// Nothing is missing: the file no longer says so, what was left out is kept, and a typed
-    /// key is dropped. Only on a list read now that still names the key, as a list without it
+    /// The wait for the recovery key is over: the file no longer says so, what was left out is
+    /// kept, and a typed key is dropped. `finished`: whether a run that ended left some out;
+    /// `None` where the server only listed nothing as lacking, which says nothing about what
+    /// no device holds anymore. Only on a list read now that still names the key, as a list without it
     /// would leave keys out of what the server calls missing.
-    pub(super) async fn recovered(&mut self, missing: bool) {
+    pub(super) async fn recovered(&mut self, finished: Option<bool>) {
         if self.read_me(TAP_CALL).await.is_err() {
             self.retries.fail(RetryKey::Reseal);
             return;
@@ -302,8 +316,7 @@ impl Run<'_> {
             self.retries.fail(RetryKey::Reseal);
             return;
         }
-        let own = next.state.own().device.clone();
-        next.set_older_missing(&own, missing);
+        next.set_own_older(finished.unwrap_or_else(|| next.own_older_missing()));
         next.set_reseal(None);
         if self.commit(account::save(next)).await {
             self.recovering = None;
@@ -330,12 +343,34 @@ impl Run<'_> {
         if listed && device.reseal_old() {
             return Some(E2eeOlder::Moving);
         }
-        if mark.is_some() {
+        if mark.is_some() || device.older_seen() {
             return None;
         }
         let missing = self.older_missing(&device.state.own().device);
         let some_missing = missing.filter(|_| listed)?;
         Some(E2eeOlder::Back { some_missing })
+    }
+
+    /// Closes what is said once the older messages are back.
+    pub(super) async fn older_seen(&mut self, claim: &Claim) -> E2eeAnswer {
+        let shown = self.keys_usable()
+            && self.status() == Some(Status::Listed)
+            && matches!(
+                self.older_view(E2eePhase::Listed),
+                Some(E2eeOlder::Back { .. })
+            );
+        let Some(mut next) = self.device.clone().filter(|_| shown) else {
+            return E2eeAnswer::Stale;
+        };
+        if !claim.claim() {
+            return E2eeAnswer::Failed;
+        }
+        next.set_older_seen();
+        if self.commit(account::save(next)).await {
+            E2eeAnswer::Taken
+        } else {
+            E2eeAnswer::Failed
+        }
     }
 
     /// Whether older messages are coming in with a typed key. Held work goes on only when the

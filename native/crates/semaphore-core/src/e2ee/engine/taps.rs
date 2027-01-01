@@ -132,6 +132,7 @@ impl Run<'_> {
             Tap::Recover { key, remove } => self.recover(key, remove, &claim).await,
             Tap::RecoveryLater => self.recovery_later(&claim).await,
             Tap::RecoveryRemove { id } => self.recovery_remove(id, &claim).await,
+            Tap::OlderSeen => self.older_seen(&claim).await,
             Tap::ThatWasMe => self.that_was_me(&claim).await,
             Tap::UseServerDevices { doubt } => self.use_server_devices(doubt, &claim).await,
             Tap::SetUpAgain => self.set_up_again(&claim).await,
@@ -362,7 +363,7 @@ impl Run<'_> {
             return (E2eeAnswer::Stale, plain);
         }
         if self.moving_from(&device) {
-            return (E2eeAnswer::StillMoving, words::OLDER_MOVING);
+            return (E2eeAnswer::StillMoving, self.moving_words());
         }
         // An approval of a code for this device ends with the no.
         if let Some(waiting) = row_of(&self.waiting, &device) {

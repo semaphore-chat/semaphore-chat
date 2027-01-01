@@ -6,7 +6,10 @@ use super::history::{add_keys, id, opened_by, posted};
 use super::recovery_make::{alone, confirm, ending, entry_of, key_bytes, made, make, on_server};
 use super::*;
 use crate::common::e2ee::{PASSWORD, user_bytes};
-use semaphore_core::model::{E2eeAnswer, E2eeOlder, E2eeRecoveryMade, E2eeSignOut};
+use semaphore_core::e2ee::words;
+use semaphore_core::model::{
+    E2eeAnswer, E2eeOlder, E2eeRecovery, E2eeRecoveryMade, E2eeRecoveryOlder, E2eeSignOut,
+};
 use semaphore_e2ee::RecoveryKey;
 use semaphore_e2ee::rules::{Event, ListFact, State};
 use zeroize::Zeroizing;
@@ -26,6 +29,7 @@ fn older(phone: &Phone) -> Option<E2eeOlder> {
 const BACK: Option<E2eeOlder> = Some(E2eeOlder::Back {
     some_missing: false,
 });
+const SOME: Option<E2eeOlder> = Some(E2eeOlder::Back { some_missing: true });
 const NEEDS_KEY: Option<E2eeOlder> = Some(E2eeOlder::NeedsRecoveryKey);
 
 /// Whether the file says older messages are still to come.
@@ -108,7 +112,7 @@ fn started_over(server: &Server, theirs: &RecoveryKey) {
 }
 
 /// Adds an app device with made-up keys to `list`, signed by `signer`.
-fn add_device(list: &mut List, signer: &SigningKey, seed: u8) {
+pub(super) fn add_device(list: &mut List, signer: &SigningKey, seed: u8) {
     let user = user_bytes(USER);
     let device = SigningKey::from_seed(&[seed; 32]);
     let seal = semaphore_e2ee::SealSecret::from_bytes(&[seed; 32]).public();
@@ -435,8 +439,7 @@ async fn a_seal_that_does_not_open_is_left_out_and_said() {
         .insert(recovery, bad);
     let b = fresh(&server).await;
     assert_eq!(recover(&b, &key, None).await, E2eeAnswer::Taken);
-    let some = Some(E2eeOlder::Back { some_missing: true });
-    until("done", || older(&b) == some).await;
+    until("done", || older(&b) == SOME).await;
     assert_eq!(opened_by(&server, &b), 3);
     assert!(!resealing(&b.store));
 }
@@ -532,7 +535,7 @@ async fn a_key_replaced_while_in_use_ends_it_and_the_new_one_goes_on() {
     hours().await;
     assert_eq!(sealed_to(&server, &own), 0);
     // The mark goes with the key it names.
-    assert_eq!(older(&b), None);
+    assert_eq!(older(&b), SOME);
     assert!(!resealing(&b.store));
     assert_eq!(recover(&b, &key, None).await, E2eeAnswer::Replaced);
     assert_eq!(recover(&b, &second, None).await, E2eeAnswer::Taken);
@@ -554,10 +557,10 @@ async fn a_key_removed_during_the_last_page_is_not_said_to_be_done() {
     server.release("seals");
     b.nudge();
     hours().await;
-    assert_eq!(older(&b), None);
+    assert_eq!(older(&b), SOME);
     assert!(!resealing(&b.store));
     let own = id(&b);
-    assert!(b.store.file().unwrap()["older"][&own].is_null());
+    assert_eq!(b.store.file().unwrap()["older"][&own], true);
 }
 
 #[tokio::test(start_paused = true)]
@@ -666,19 +669,34 @@ async fn a_key_taken_off_before_the_entry_arrives_lets_nothing_in() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_key_is_not_taken_off_while_it_brings_older_messages_back() {
+    let server = server();
+    let (_a, b, key, _) = coming(&server).await;
+    let removed = b.rig.core.e2ee_recovery_remove(entry_of(&key)).await;
+    assert_eq!(removed, E2eeAnswer::Underway);
+    server.release("keys");
+    back(&server, &b, 3).await;
+    assert_eq!(on_server(&server), [entry_of(&key)]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn taking_the_key_off_here_ends_its_use_before_it_is_off_the_list() {
     let server = server();
-    let (_a, b, key, own) = coming(&server).await;
+    let (_a, b, key) = listed_without(&server, 3).await;
+    server.refuse("keys", 400, "BAD_REQUEST");
+    assert_eq!(recover(&b, &key, None).await, E2eeAnswer::Taken);
+    until("held", || older(&b) == NEEDS_KEY).await;
     server.hold("add_entries");
     assert_eq!(
         b.rig.core.e2ee_recovery_remove(entry_of(&key)).await,
         E2eeAnswer::Taken
     );
-    server.release("keys");
+    server.allow("keys");
+    assert_eq!(recover(&b, &key, None).await, E2eeAnswer::Replaced);
+    b.nudge();
     hours().await;
     assert_eq!(on_server(&server), [entry_of(&key)]);
-    assert_eq!(sealed_to(&server, &own), 0);
-    assert_eq!(recover(&b, &key, None).await, E2eeAnswer::Replaced);
+    assert_eq!(sealed_to(&server, &id(&b)), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -841,10 +859,10 @@ async fn nothing_lacking_is_not_believed_once_the_key_is_off_the_list() {
     server.put_list(USER, &list);
     server.release("missing");
     hours().await;
-    assert_eq!(older(&b), None);
+    assert_eq!(older(&b), SOME);
     assert!(!resealing(&b.store));
     let own = id(&b);
-    assert!(b.store.file().unwrap()["older"][&own].is_null());
+    assert_eq!(b.store.file().unwrap()["older"][&own], true);
 }
 
 #[tokio::test(start_paused = true)]
@@ -859,7 +877,7 @@ async fn while_the_key_is_asked_for_a_new_one_can_be_made_and_ends_the_mark() {
         E2eeAnswer::Taken
     );
     hours().await;
-    assert_eq!(older(&b), None);
+    assert_eq!(older(&b), SOME);
     assert!(!resealing(&b.store));
 }
 
@@ -872,7 +890,7 @@ async fn while_the_key_is_asked_for_it_can_be_removed() {
         E2eeAnswer::Taken
     );
     hours().await;
-    assert_eq!(older(&b), None);
+    assert_eq!(older(&b), SOME);
     assert!(!resealing(&b.store));
 }
 
@@ -892,7 +910,7 @@ async fn held_work_does_not_keep_a_new_key_from_being_made() {
         E2eeAnswer::Taken
     );
     hours().await;
-    assert_eq!(older(&b), None);
+    assert_eq!(older(&b), SOME);
     assert_eq!(sealed_to(&server, &id(&b)), 0);
 }
 
@@ -950,4 +968,132 @@ async fn a_device_added_and_taken_off_before_it_read_so_does_not_add_itself_agai
     assert_eq!(adds(&server), sent + 1);
     assert_eq!(b.rig.core.e2ee().phase, E2eePhase::Waiting);
     assert_ne!(b.rig.core.e2ee().device_id.unwrap(), first);
+}
+
+/// What the file says this device's own older messages came to.
+fn own_missing(phone: &Phone) -> Value {
+    phone.store.file().unwrap()["older"][&id(phone)].clone()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_key_is_not_called_complete_after_messages_did_not_arrive() {
+    let server = server();
+    let (a, b, _) = marked(&server).await;
+    assert_eq!(b.rig.core.e2ee_no(id(&a)).await, E2eeAnswer::Taken);
+    hours().await;
+    let (draft, second, _) = make(&b).await;
+    assert_eq!(
+        confirm(&b, draft, &ending(&second)).await,
+        E2eeAnswer::Taken
+    );
+    hours().await;
+    assert_eq!(older(&b), SOME);
+    let recovery = b.rig.core.e2ee().recovery;
+    assert!(
+        matches!(
+            recovery,
+            E2eeRecovery::On {
+                older: E2eeRecoveryOlder::SomeMissing,
+                ..
+            }
+        ),
+        "{recovery:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_device_is_sent_what_there_is_and_it_is_not_called_all() {
+    let server = server();
+    let (a, b, key) = marked(&server).await;
+    let typed = b.rig.core.e2ee_recovery_remove(entry_of(&key)).await;
+    assert_eq!(typed, E2eeAnswer::Taken);
+    hours().await;
+    assert_eq!(b.rig.core.e2ee_send_older(id(&a)).await, E2eeAnswer::Taken);
+    hours().await;
+    let row = super::history::row(&b, &id(&a));
+    assert_eq!(row.note.as_deref(), Some(words::SOME_NOT_SENT));
+}
+
+#[tokio::test(start_paused = true)]
+async fn finding_nothing_lacking_does_not_say_that_all_is_here() {
+    let server = server();
+    let (a, b, _) = marked(&server).await;
+    let store = b.store.clone();
+    let own = id(&b);
+    b.stop().await;
+    for text in store.disk().files.values_mut() {
+        let mut file: Value = serde_json::from_str(text).unwrap();
+        file["older"][&own] = json!(true);
+        *text = file.to_string();
+    }
+    let b = Phone::start(&server, &store, SID2).await;
+    b.phase(E2eePhase::Listed).await;
+    hours().await;
+    assert_eq!(a.rig.core.e2ee_send_older(id(&b)).await, E2eeAnswer::Taken);
+    hours().await;
+    b.nudge();
+    until("nothing is lacking", || !resealing(&b.store)).await;
+    assert_eq!(older(&b), SOME);
+    assert_eq!(own_missing(&b), true);
+}
+
+#[tokio::test(start_paused = true)]
+async fn typing_the_key_that_replaced_mine_says_nothing_is_missing_yet() {
+    let server = server();
+    let (a, b, _) = marked(&server).await;
+    let (draft, second, _) = make(&a).await;
+    assert_eq!(
+        confirm(&a, draft, &ending(&second)).await,
+        E2eeAnswer::Taken
+    );
+    hours().await;
+    server.hold("keys");
+    assert_eq!(recover(&b, &second, None).await, E2eeAnswer::Taken);
+    assert!(own_missing(&b).is_null());
+}
+
+#[tokio::test(start_paused = true)]
+async fn older_messages_are_said_to_be_back_until_that_is_closed() {
+    let server = server();
+    let (_a, b, key) = listed_without(&server, 3).await;
+    assert_eq!(b.rig.core.e2ee_older_seen().await, E2eeAnswer::Stale);
+    assert_eq!(recover(&b, &key, None).await, E2eeAnswer::Taken);
+    back(&server, &b, 3).await;
+    assert_eq!(b.rig.core.e2ee_older_seen().await, E2eeAnswer::Taken);
+    assert_eq!(older(&b), None);
+    let b = again(&server, b).await;
+    b.phase(E2eePhase::Listed).await;
+    hours().await;
+    assert_eq!(older(&b), None);
+    assert_eq!(own_missing(&b), false);
+    // A later run says it again.
+    assert_eq!(recover(&b, &key, None).await, E2eeAnswer::Taken);
+    until("back again", || older(&b) == BACK).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_taken_off_while_this_device_waits_is_still_said_once_let_in() {
+    let server = server();
+    let a = alone(&server).await;
+    add_keys(&server, &id(&a), 3, None);
+    let key = made(&a).await;
+    let b = fresh(&server).await;
+    server.refuse("add_entries", 400, "BAD_REQUEST");
+    assert_eq!(recover(&b, &key, None).await, E2eeAnswer::Failed);
+    assert!(resealing(&b.store));
+    server.allow("add_entries");
+    assert_eq!(
+        a.rig.core.e2ee_recovery_remove(entry_of(&key)).await,
+        E2eeAnswer::Taken
+    );
+    hours().await;
+    b.nudge();
+    hours().await;
+    assert!(!resealing(&b.store));
+    let asked = waiting(&a).await;
+    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+    b.nudge();
+    b.phase(E2eePhase::Listed).await;
+    hours().await;
+    assert_eq!(older(&b), SOME);
 }
