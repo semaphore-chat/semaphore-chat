@@ -4,7 +4,9 @@
  */
 import { useEffect, useState, type JSX } from 'react';
 import { http, HttpResponse, type HttpHandler } from 'msw';
+import { useToasts } from '../../kit';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
+import { CANT_REACT, TOO_MANY_REACTIONS } from '../../data/chat/encryptionWords';
 import { E2eeSourceContext } from '../../data/e2eeDevices';
 import type { ChatView, E2eeSnapshot } from '../../e2ee/device';
 import { EditConflict } from '../../shell/lounge/screens/chat/ChatRow';
@@ -359,6 +361,22 @@ export const DetailsTurningOff = story({ view: { ...encrypted, turning: 'off' },
 export const TooLongToSend = story({ view: encrypted, draft: 'a long one '.repeat(20000) });
 export const Inbox = story({ view: encrypted, path: INBOX_PATH });
 
+const set = (userId: string, ...emoji: string[]) => ({ userId, revision: 0, emoji, state: 'open' as const });
+const reactions = (over: Record<number, object>) => ({ view: encrypted, rows: { over } });
+
+export const SealedReactions = story(reactions({ 3: { openedReactions: [set(THEM, '👍', '🎉'), set('me', '👍')] } }));
+export const SealedAndReadableReactions = story(
+  reactions({ 4: { reactions: [{ emoji: '👍', userIds: [THEM] }], openedReactions: [set('me', '👍', '❤️')] } }),
+);
+/** On a message from before the chat was turned on. */
+export const ReactionsOnAReadableMessage = story(
+  reactions({ 1: { reactions: [{ emoji: '😂', userIds: ['me'] }], openedReactions: [set(THEM, '😂', '❤️')] } }),
+);
+/** No reaction is offered: the readable ones show, and can't be pressed. */
+export const ReactionsOnAMessageNotOpen = story(
+  reactions({ 4: { ...sealedRow('waiting'), reactions: [{ emoji: '👍', userIds: [THEM] }] } }),
+);
+
 const Conflicts = () => (
   <KitFrameStage mode="dark">
     <div style={{ display: 'grid', gap: 32, padding: 16, maxWidth: 560 }}>
@@ -368,3 +386,18 @@ const Conflicts = () => (
   </KitFrameStage>
 );
 export const EditedElsewhere = () => <Conflicts />;
+
+/** What a refused reaction says. */
+const Refused = () => {
+  const toasts = useToasts();
+  useEffect(() => {
+    toasts.show({ tone: 'danger', message: CANT_REACT });
+    toasts.show({ tone: 'danger', message: TOO_MANY_REACTIONS });
+  }, [toasts]);
+  return null;
+};
+export const RefusedReaction = () => (
+  <KitFrameStage mode="dark">
+    <Refused />
+  </KitFrameStage>
+);
