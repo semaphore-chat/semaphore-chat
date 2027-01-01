@@ -4,13 +4,19 @@
 //! person has typed its last two groups back, and then the old key's removal and the new one's
 //! entry go in one request. The rules take the list from there, and have older messages sealed to
 //! the new key. Only the draft's public parts leave this module, and the key once, to be shown.
+//!
+//! A draft that was sent stays, and is tried again, until the list shows where it stands: it can
+//! be dropped or replaced only before it is sent, or once the server has refused it for good and
+//! the list read after that doesn't have it.
 
 use std::fmt;
+use std::time::Duration;
 
 use semaphore_e2ee::rules::{Action, Answer, Event, Status};
 use semaphore_e2ee::{DeviceId, RecoveryKey, Role, SigningKey, Subject, UserId};
 use semaphore_wire::types as wire;
 use tokio::sync::oneshot;
+use tokio::time::Instant;
 use zeroize::Zeroizing;
 
 use super::devices::{entries_from, id_text};
@@ -19,7 +25,7 @@ use super::{Answered, Refusal, RetryKey, Run, answered, newest_own, refusal, use
 use crate::backend::E2eeCallError;
 use crate::e2ee::account;
 use crate::e2ee::tap::{Claim, Shown};
-use crate::model::{E2eeAnswer, E2eePhase, E2eeRecovery, RecoveryText};
+use crate::model::{E2eeAnswer, E2eePhase, E2eeRecovery, E2eeRecoveryOlder, RecoveryText};
 
 /// The characters of the last two groups.
 const CHECKED: usize = 8;
@@ -31,8 +37,10 @@ struct Draft {
     replaces: Option<String>,
     /// The device id of the new key's entry.
     id: String,
-    /// Typed back, so it is sent until the list shows it.
-    confirmed: bool,
+    /// A request with it was made, so it is sent until the list shows where it stands.
+    sent: bool,
+    /// The server refused it for good; the next reading of the list decides.
+    refused: bool,
 }
 
 /// The recovery key being made. At most one.
@@ -41,8 +49,8 @@ pub(in crate::e2ee) struct Drafts {
     /// How many were made: a draft's number is never used again.
     made: u64,
     draft: Option<Box<Draft>>,
-    /// The draft whose key was last seen on the list.
-    on: Option<u64>,
+    /// The draft whose key was last seen on the list, and its entry's device id.
+    on: Option<(u64, String)>,
 }
 
 impl fmt::Debug for Drafts {
@@ -58,25 +66,45 @@ impl Drafts {
             .filter(|draft| draft.number == number)
     }
 
-    fn confirmed(&self) -> Option<u64> {
-        let draft = self.draft.as_ref().filter(|draft| draft.confirmed)?;
+    /// The draft that was sent and is not settled.
+    fn sent(&self) -> Option<u64> {
+        let draft = self.draft.as_ref().filter(|draft| draft.sent)?;
         Some(draft.number)
     }
 
-    fn set_confirmed(&mut self, number: u64, confirmed: bool) {
+    /// Marks the draft as sent, right before its request. False if it is not there anymore.
+    fn send(&mut self, number: u64) -> bool {
+        let Some(draft) = self.get(number) else {
+            return false;
+        };
+        draft.sent = true;
+        draft.refused = false;
+        true
+    }
+
+    /// Nothing of it is on the server: it waits for the person again.
+    fn unsend(&mut self, number: u64) {
         if let Some(draft) = self.get(number) {
-            draft.confirmed = confirmed;
+            draft.sent = false;
+            draft.refused = false;
         }
     }
 
-    pub(in crate::e2ee) fn cancel(&mut self, number: u64) {
-        if self.get(number).is_some() {
-            self.draft = None;
+    /// Drops a draft that was not sent. [`E2eeAnswer::Underway`] for one that was: it stays.
+    pub(in crate::e2ee) fn cancel(&mut self, number: u64) -> E2eeAnswer {
+        match self.get(number).map(|draft| draft.sent) {
+            None => E2eeAnswer::Stale,
+            Some(true) => E2eeAnswer::Underway,
+            Some(false) => {
+                self.draft = None;
+                E2eeAnswer::Taken
+            }
         }
     }
 
     pub(in crate::e2ee) fn clear(&mut self) {
         self.draft = None;
+        self.on = None;
     }
 }
 
@@ -159,7 +187,7 @@ impl Run<'_> {
         }
         if self
             .core
-            .read(|state| state.e2ee.recovery().confirmed().is_some())
+            .read(|state| state.e2ee.recovery().sent().is_some())
         {
             return E2eeRecovery::TurningOn;
         }
@@ -172,9 +200,18 @@ impl Run<'_> {
             .task_where(|a| matches!(a, Action::SealHistory { device } if *device == id))
             .is_some();
         if saving {
-            E2eeRecovery::Saving { id }
-        } else {
-            E2eeRecovery::On { id }
+            return E2eeRecovery::Saving { id };
+        }
+        let older = match self.older_missing(&id) {
+            Some(false) => E2eeRecoveryOlder::All,
+            Some(true) => E2eeRecoveryOlder::SomeMissing,
+            None => E2eeRecoveryOlder::Unknown,
+        };
+        let can_add_older = older != E2eeRecoveryOlder::All && self.hand_over(&id).is_some();
+        E2eeRecovery::On {
+            id,
+            older,
+            can_add_older,
         }
     }
 
@@ -203,7 +240,15 @@ impl Run<'_> {
         shown: oneshot::Sender<Shown>,
         claim: &Claim,
     ) -> E2eeAnswer {
-        if !self.keys_usable() || self.read_me(TAP_CALL).await.is_err() {
+        let read = self.keys_usable() && self.read_me(TAP_CALL).await.is_ok();
+        // One that was sent is settled first.
+        if self
+            .core
+            .read(|state| state.e2ee.recovery().sent().is_some())
+        {
+            return E2eeAnswer::Underway;
+        }
+        if !read {
             return E2eeAnswer::Failed;
         }
         if self.status() != Some(Status::Listed) {
@@ -233,7 +278,8 @@ impl Run<'_> {
                 key,
                 replaces,
                 id,
-                confirmed: false,
+                sent: false,
+                refused: false,
             }));
             number
         });
@@ -243,7 +289,9 @@ impl Run<'_> {
             replaces: replacing,
         });
         if sent.is_err() {
-            self.core.read(|state| state.e2ee.recovery().cancel(draft));
+            self.core.read(|state| {
+                state.e2ee.recovery().cancel(draft);
+            });
         }
         E2eeAnswer::Taken
     }
@@ -255,33 +303,38 @@ impl Run<'_> {
         claim: &Claim,
     ) -> E2eeAnswer {
         // Seen on the list since it was last pressed.
-        if self
-            .core
-            .read(|state| state.e2ee.recovery().on == Some(number))
-        {
-            return E2eeAnswer::Taken;
+        let on = self.core.read(|state| state.e2ee.recovery().on.clone());
+        if let Some((_, id)) = on.filter(|(on, _)| *on == number) {
+            let still = self.recovery_on_list().as_ref() == Some(&id) && !self.is_removing(&id);
+            return if still {
+                E2eeAnswer::Taken
+            } else {
+                E2eeAnswer::Stale
+            };
         }
-        let checked = self.core.read(|state| {
+        let matches = self.core.read(|state| {
             let mut drafts = state.e2ee.recovery();
             let draft = drafts.get(number)?;
-            let matches = last_groups_match(&draft.key.shown(), &typed);
-            Some((matches, draft.confirmed))
+            Some(last_groups_match(&draft.key.shown(), &typed))
         });
         drop(typed);
-        let Some((matches, sent_before)) = checked else {
-            return E2eeAnswer::Stale;
-        };
-        if !matches {
-            return E2eeAnswer::Mismatch;
+        match matches {
+            None => return E2eeAnswer::Stale,
+            Some(false) => return E2eeAnswer::Mismatch,
+            Some(true) => {}
         }
+        let read = self.keys_usable() && self.read_me(TAP_CALL).await.is_ok();
         // A post with no answer may be stored.
-        let mut unknown = sent_before;
-        if !self.keys_usable() || self.read_me(TAP_CALL).await.is_err() {
+        let mut unknown = self
+            .core
+            .read(|state| state.e2ee.recovery().sent() == Some(number));
+        if !read {
             return not_done(unknown);
         }
         if !claim.claim() {
             return E2eeAnswer::Failed;
         }
+        let mut asked_wait = None;
         let (mut conflicts, mut lost) = (0, 0);
         loop {
             match self.settle_recovery(number) {
@@ -298,14 +351,19 @@ impl Run<'_> {
                     return answer;
                 }
             };
-            self.core
-                .read(|state| state.e2ee.recovery().set_confirmed(number, true));
-            self.publish();
             let user = self.who.user().to_owned();
+            // The last thing before the request: a cancel before this stops it.
+            if !self.core.read(|state| state.e2ee.recovery().send(number)) {
+                return E2eeAnswer::Stale;
+            }
+            self.publish();
             let call = self
                 .backend
                 .e2ee_controller_add_entries(&self.key.session, user, body);
             let sent = within(TAP_CALL, call).await;
+            if let Err(error) = &sent {
+                asked_wait = self.keep_recovery_wait(error).or(asked_wait);
+            }
             let read = self.read_me(TAP_CALL).await.is_ok();
             if read {
                 match self.settle_recovery(number) {
@@ -339,7 +397,7 @@ impl Run<'_> {
         if unknown {
             // Tried again by itself, after the list was read.
             self.need_sync = true;
-            self.retries.fail(RetryKey::Recovery);
+            self.retries.fail_after(RetryKey::Recovery, asked_wait);
         } else {
             self.give_up_sending(number);
         }
@@ -348,16 +406,31 @@ impl Run<'_> {
 
     /// Nothing of it can be on the server: it waits for the person to press again.
     fn give_up_sending(&self, number: u64) {
-        self.core
-            .read(|state| state.e2ee.recovery().set_confirmed(number, false));
+        self.core.read(|state| state.e2ee.recovery().unsend(number));
+    }
+
+    /// How long the server asked to be left alone before a key is sent again.
+    fn keep_recovery_wait(&mut self, error: &E2eeCallError) -> Option<Duration> {
+        let E2eeCallError::Failed { retry_after_ms, .. } = error else {
+            return None;
+        };
+        let asked = retry_after_ms.map(Duration::from_millis)?;
+        self.recovery_wait = Some(Instant::now() + asked);
+        Some(asked)
     }
 
     fn settle_recovery(&self, number: u64) -> Stands {
         let on_list = self.recovery_on_list();
         self.core.read(|state| {
             let mut drafts = state.e2ee.recovery();
-            if drafts.on == Some(number) {
-                return Stands::On;
+            if let Some((on, id)) = &drafts.on
+                && *on == number
+            {
+                return if on_list.as_ref() == Some(id) {
+                    Stands::On
+                } else {
+                    Stands::Gone
+                };
             }
             let Some(draft) = drafts.get(number) else {
                 return Stands::Gone;
@@ -369,22 +442,32 @@ impl Run<'_> {
             } else {
                 return Stands::Open;
             };
-            if matches!(stands, Stands::On) {
-                drafts.on = Some(number);
-            }
+            let on = matches!(stands, Stands::On).then(|| (number, draft.id.clone()));
             drafts.clear();
+            drafts.on = on;
             stands
         })
     }
 
     /// After my list was read: a key that is being sent may be on it, or may not go anymore.
     pub(super) fn settle_pending_recovery(&mut self) {
-        let pending = self.core.read(|state| state.e2ee.recovery().confirmed());
-        if let Some(number) = pending
-            && !matches!(self.settle_recovery(number), Stands::Open)
-        {
-            self.retries.done(RetryKey::Recovery);
+        let Some(number) = self.core.read(|state| state.e2ee.recovery().sent()) else {
+            return;
+        };
+        if matches!(self.settle_recovery(number), Stands::Open) {
+            let unsent = self.core.read(|state| {
+                let mut drafts = state.e2ee.recovery();
+                let refused = drafts.get(number).is_some_and(|draft| draft.refused);
+                if refused {
+                    drafts.unsend(number);
+                }
+                refused
+            });
+            if !unsent {
+                return;
+            }
         }
+        self.retries.done(RetryKey::Recovery);
     }
 
     /// The request that takes the old recovery key off and puts the draft's on, as the rules
@@ -435,10 +518,13 @@ impl Run<'_> {
 
     /// Sends a key again whose post has no known outcome; the list was read since.
     pub(super) fn post_recovery(&mut self) {
-        if !self.keys_usable() || !self.retries.due(RetryKey::Recovery) {
+        let waiting = self
+            .recovery_wait
+            .is_some_and(|until| until > Instant::now());
+        if waiting || !self.keys_usable() || !self.retries.due(RetryKey::Recovery) {
             return;
         }
-        let Some(number) = self.core.read(|state| state.e2ee.recovery().confirmed()) else {
+        let Some(number) = self.core.read(|state| state.e2ee.recovery().sent()) else {
             return;
         };
         let body = match self.recovery_body(number) {
@@ -459,6 +545,10 @@ impl Run<'_> {
     /// What the server stored is what the list says: it is read before anything else.
     pub(super) async fn recovery_posted(&mut self, result: Result<(), E2eeCallError>) {
         self.need_sync = true;
+        let asked = result
+            .as_ref()
+            .err()
+            .and_then(|error| self.keep_recovery_wait(error));
         match result.as_ref().err().map(refusal) {
             Some(Refusal::Off) => self.off = true,
             Some(Refusal::NotOnDevice) => {
@@ -468,9 +558,17 @@ impl Run<'_> {
             // Refused for good: it waits for something new.
             Some(Refusal::Failed(code)) if code != "CONFLICT" => {
                 log::warn!("e2ee: a recovery key was refused ({code})");
+                self.core.read(|state| {
+                    let mut drafts = state.e2ee.recovery();
+                    if let Some(number) = drafts.sent()
+                        && let Some(draft) = drafts.get(number)
+                    {
+                        draft.refused = true;
+                    }
+                });
                 self.retries.hold(RetryKey::Recovery);
             }
-            _ => self.retries.fail(RetryKey::Recovery),
+            _ => self.retries.fail_after(RetryKey::Recovery, asked),
         }
     }
 
@@ -507,5 +605,25 @@ impl Run<'_> {
             Some(Answer::None) if self.is_removing(&id) => E2eeAnswer::Taken,
             _ => E2eeAnswer::Failed,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_text_says_nothing_of_the_draft() {
+        let key = RecoveryKey::new(&mut |out: &mut [u8]| out.fill(7));
+        let mut drafts = Drafts::default();
+        drafts.draft = Some(Box::new(Draft {
+            number: 1,
+            key,
+            replaces: Some("old".into()),
+            id: "new".into(),
+            sent: true,
+            refused: false,
+        }));
+        assert_eq!(format!("{drafts:?}"), "Recovery(..)");
     }
 }

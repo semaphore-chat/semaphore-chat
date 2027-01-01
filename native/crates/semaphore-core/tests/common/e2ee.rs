@@ -53,6 +53,12 @@ pub struct Rows {
     pub gone_chats: std::collections::HashSet<String>,
     /// The most refs one read of keys asked for.
     pub most_read: usize,
+    /// A look for missing keys pays no heed to where it should start.
+    pub same_page: bool,
+    /// A look that starts after a key is answered 400.
+    pub forget_before: bool,
+    /// Keys a read gives beside those asked for.
+    pub unasked: Vec<String>,
 }
 
 /// One sending key: its ref, its header and a seal by device.
@@ -621,7 +627,10 @@ impl E2eeBackend for FakeBackend {
                 if !active.contains(&device) {
                     return Err(bad());
                 }
-                let end = match &before {
+                if rows.forget_before && before.is_some() {
+                    return Err(bad());
+                }
+                let end = match before.as_ref().filter(|_| !rows.same_page) {
                     None => rows.keys.len(),
                     Some(before) => rows
                         .keys
@@ -658,6 +667,7 @@ impl E2eeBackend for FakeBackend {
                     .collect();
                 Ok(refs
                     .iter()
+                    .chain(&rows.unasked)
                     .filter_map(|key_ref| by_ref.get(key_ref.as_str()))
                     .map(|key| {
                         let seals: Vec<Value> = key

@@ -33,18 +33,30 @@ pub enum E2eeRecovery {
     #[default]
     Unavailable,
     /// `offer`: ask for one now.
-    None {
-        offer: bool,
-    },
+    None { offer: bool },
     /// Typed back, and not on the list yet.
     TurningOn,
     /// On; older messages are still being added to it.
-    Saving {
-        id: String,
-    },
+    Saving { id: String },
     On {
         id: String,
+        /// How much of the older messages this device put into it.
+        older: E2eeRecoveryOlder,
+        /// Whether to offer "Add older messages from this device", which is
+        /// [`Core::e2ee_send_older`](crate::Core::e2ee_send_older) with `id`.
+        can_add_older: bool,
     },
+}
+
+/// What a recovery key that is on holds of the older messages, as far as this device knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2eeRecoveryOlder {
+    /// This device added them and none was missing: "Your recovery key is ready."
+    All,
+    /// This device added them and some could not be.
+    SomeMissing,
+    /// This device never added them, for instance as another one made the key.
+    Unknown,
 }
 
 /// A new recovery key as the person writes it down. Wiped on drop, never printed by `Debug`.
@@ -239,7 +251,8 @@ pub struct E2eeDevice {
     /// The device that let it in.
     pub added_by: String,
     pub removing: bool,
-    /// What to say under the row: a removal that is taking long.
+    /// What to say under the row: a removal that is taking long, or older messages that the
+    /// last sending from here left out.
     pub note: Option<String>,
     /// Older messages are on their way to it.
     pub sending_older: bool,

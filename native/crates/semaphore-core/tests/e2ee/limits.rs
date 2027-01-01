@@ -43,13 +43,13 @@ async fn asks(phone: &Phone) {
 }
 
 /// The session of `phone` becomes another account's, without a word to the core.
-fn other_account(server: &Server, phone: &Phone) {
+pub(super) fn other_account(server: &Server, phone: &Phone) {
     server.rows.lock().unwrap().sessions.push(SID3.into());
     *phone.rig.backend.e2ee.session.lock().unwrap() = Some(session(OTHER_USER, SID3));
     phone.nudge();
 }
 
-fn other_file() -> String {
+pub(super) fn other_file() -> String {
     Account::new(ADDRESS, OTHER_USER).file_stem()
 }
 

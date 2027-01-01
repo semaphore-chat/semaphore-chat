@@ -190,7 +190,8 @@ impl Core {
 
     /// "Make a recovery key", also to replace the one there is: gives the new key, which counts
     /// once its last two groups are typed back ([`Self::e2ee_recovery_confirm`]). Nothing is
-    /// sent or stored. Making again drops the key made before.
+    /// sent or stored. Making again drops the key made before, unless that one was sent and is
+    /// not settled: [`E2eeAnswer::Underway`] then, and nothing changes.
     pub async fn e2ee_recovery_make(&self) -> E2eeRecoveryMade {
         let (shown, mut key) = oneshot::channel();
         let tap = Tap::RecoveryMake { shown };
@@ -223,12 +224,17 @@ impl Core {
             .await
     }
 
-    /// Closes the screen of a new key: the draft is wiped and not sent again.
-    pub fn e2ee_recovery_cancel(&self, draft: u64) {
+    /// Closes the screen of a new key, without waiting for the engine. [`E2eeAnswer::Taken`]:
+    /// the draft is dropped, and nothing of it was sent. [`E2eeAnswer::Underway`]: it was sent
+    /// already, so it stays and is tried until the server has answered
+    /// ([`words::RECOVERY_SENT`](crate::e2ee::words::RECOVERY_SENT)). [`E2eeAnswer::Stale`]:
+    /// there is no such draft.
+    pub fn e2ee_recovery_cancel(&self, draft: u64) -> E2eeAnswer {
         self.read(|state| {
-            state.e2ee.recovery().cancel(draft);
+            let answer = state.e2ee.recovery().cancel(draft);
             state.e2ee.wake();
-        });
+            answer
+        })
     }
 
     /// "Later": the offer of a recovery key does not come back.

@@ -2,11 +2,15 @@
 
 use super::devices::*;
 use super::history::add_keys;
+use super::limits::{other_account, other_file};
 use super::*;
 use crate::common::e2ee::{PASSWORD, user_bytes};
 use semaphore_core::e2ee::words;
-use semaphore_core::model::{E2eeAnswer, E2eeRecovery, E2eeRecoveryMade, E2eeSignOut};
+use semaphore_core::model::{
+    E2eeAnswer, E2eeRecovery, E2eeRecoveryMade, E2eeRecoveryOlder, E2eeSignOut,
+};
 use semaphore_e2ee::{DeviceId, Header, RecoveryKey};
+use tokio::time::Instant;
 use zeroize::Zeroizing;
 
 /// The draft's number, the key's text and whether it replaces one.
@@ -65,8 +69,17 @@ fn recovery(phone: &Phone) -> E2eeRecovery {
     phone.rig.core.e2ee().recovery
 }
 
+/// On, with everything this device has in it.
 fn on(key: &str) -> E2eeRecovery {
-    E2eeRecovery::On { id: entry_of(key) }
+    on_with(key, E2eeRecoveryOlder::All)
+}
+
+fn on_with(key: &str, older: E2eeRecoveryOlder) -> E2eeRecovery {
+    E2eeRecovery::On {
+        id: entry_of(key),
+        older,
+        can_add_older: older != E2eeRecoveryOlder::All,
+    }
 }
 
 const NONE: E2eeRecovery = E2eeRecovery::None { offer: false };
@@ -397,32 +410,255 @@ async fn cancel_and_a_second_make_drop_the_draft() {
     let server = server();
     let a = alone(&server).await;
     let (draft, key, _) = make(&a).await;
-    a.rig.core.e2ee_recovery_cancel(draft);
+    assert_eq!(a.rig.core.e2ee_recovery_cancel(draft), E2eeAnswer::Taken);
     assert_eq!(confirm(&a, draft, &ending(&key)).await, E2eeAnswer::Stale);
 
     let (old, first, _) = make(&a).await;
     let (new, second, _) = make(&a).await;
     assert_eq!(confirm(&a, old, &ending(&first)).await, E2eeAnswer::Stale);
     // Canceling the old one leaves the new one.
-    a.rig.core.e2ee_recovery_cancel(old);
+    assert_eq!(a.rig.core.e2ee_recovery_cancel(old), E2eeAnswer::Stale);
     assert_eq!(posts(&server), 0);
     assert_eq!(confirm(&a, new, &ending(&second)).await, E2eeAnswer::Taken);
 }
 
+/// How many keys have a seal for `device`.
+fn sealed_to(server: &Server, device: &str) -> usize {
+    let rows = server.rows.lock().unwrap();
+    rows.keys
+        .iter()
+        .filter(|key| key.seals.contains_key(device))
+        .count()
+}
+
+fn cancel(phone: &Phone, draft: u64) -> E2eeAnswer {
+    phone.rig.core.e2ee_recovery_cancel(draft)
+}
+
 #[tokio::test(start_paused = true)]
-async fn cancel_ends_the_trying_again() {
+async fn a_cancel_before_the_post_stops_it() {
+    let server = server();
+    let a = alone(&server).await;
+    let (draft, key, _) = make(&a).await;
+    server.hold("me");
+    let reads = server.count("me");
+    let typed = ending(&key);
+    let (answer, ()) = tokio::join!(confirm(&a, draft, &typed), async {
+        until("reading", || server.count("me") > reads).await;
+        assert_eq!(cancel(&a, draft), E2eeAnswer::Taken);
+        server.release("me");
+    });
+    assert_eq!(answer, E2eeAnswer::Stale);
+    hours().await;
+    assert_eq!(posts(&server), 0);
+    assert_eq!(cancel(&a, draft), E2eeAnswer::Stale);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_on_its_way_can_not_be_canceled() {
+    let server = server();
+    let a = alone(&server).await;
+    made(&a).await;
+    let (draft, second, _) = make(&a).await;
+    server.hold("add_entries");
+    let typed = ending(&second);
+    let (answer, ()) = tokio::join!(confirm(&a, draft, &typed), async {
+        until("sent", || posts(&server) == 2).await;
+        assert_eq!(cancel(&a, draft), E2eeAnswer::Underway);
+        server.release("add_entries");
+    });
+    assert_eq!(answer, E2eeAnswer::Taken);
+    assert_eq!(on_server(&server), [entry_of(&second)]);
+    assert_eq!(recovery(&a), on(&second));
+    assert_eq!(cancel(&a, draft), E2eeAnswer::Stale);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_tried_again_is_neither_canceled_nor_replaced() {
+    let server = server();
+    let a = alone(&server).await;
+    made(&a).await;
+    let own = a.rig.core.e2ee().device_id.unwrap();
+    add_keys(&server, &own, 4, None);
+    let (draft, second, _) = make(&a).await;
+    server.fail_next("add_entries", 2, 500, None);
+    server.hold_after("add_entries", 2);
+    assert_eq!(
+        confirm(&a, draft, &ending(&second)).await,
+        E2eeAnswer::Underway
+    );
+    until("sent again by itself", || posts(&server) == 4).await;
+    assert_eq!(cancel(&a, draft), E2eeAnswer::Underway);
+    assert!(matches!(
+        a.rig.core.e2ee_recovery_make().await,
+        E2eeRecoveryMade::No(E2eeAnswer::Underway)
+    ));
+    assert_eq!(recovery(&a), E2eeRecovery::TurningOn);
+    assert_eq!(cancel(&a, draft), E2eeAnswer::Underway);
+    server.release("add_entries");
+    until("on", || recovery(&a) == on(&second)).await;
+    assert_eq!(on_server(&server), [entry_of(&second)]);
+    assert_eq!(sealed_to(&server, &entry_of(&second)), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_the_server_refuses_for_good_can_be_canceled_or_replaced() {
+    for replace in [false, true] {
+        let server = server();
+        let a = alone(&server).await;
+        let first = made(&a).await;
+        let (draft, second, _) = make(&a).await;
+        server.fail_next("add_entries", 2, 500, None);
+        server.hold_after("add_entries", 2);
+        assert_eq!(
+            confirm(&a, draft, &ending(&second)).await,
+            E2eeAnswer::Underway
+        );
+        until("sent again by itself", || posts(&server) == 4).await;
+        server.refuse("add_entries", 403, "FORBIDDEN");
+        server.release("add_entries");
+        until("not sent", || recovery(&a) == on(&first)).await;
+        hours().await;
+        assert_eq!(posts(&server), 4);
+        server.allow("add_entries");
+        if replace {
+            let third = made(&a).await;
+            assert_eq!(on_server(&server), [entry_of(&third)]);
+        } else {
+            assert_eq!(cancel(&a, draft), E2eeAnswer::Taken);
+            assert_eq!(on_server(&server), [entry_of(&first)]);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_trying_again_waits_as_long_as_the_server_asks() {
     let server = server();
     let a = alone(&server).await;
     let (draft, key, _) = make(&a).await;
     server.fail_next("add_entries", 2, 500, None);
+    server.hold_after("add_entries", 2);
     assert_eq!(
         confirm(&a, draft, &ending(&key)).await,
         E2eeAnswer::Underway
     );
-    a.rig.core.e2ee_recovery_cancel(draft);
-    until("the view", || recovery(&a) == NONE).await;
+    until("sent again by itself", || posts(&server) == 3).await;
+    server.fail_next("add_entries", 1, 429, Some(900_000));
+    let refused = Instant::now();
+    server.release("add_entries");
+    // Something new does not shorten it.
+    sleep(Duration::from_secs(1)).await;
+    a.nudge();
+    until("sent once more", || posts(&server) == 4).await;
+    assert!(refused.elapsed() >= Duration::from_secs(900));
+    until("on", || recovery(&a) == on(&key)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn pressed_again_after_the_key_is_gone_it_does_not_say_taken() {
+    let server = server();
+    let a = alone(&server).await;
+    let (draft, key, _) = make(&a).await;
+    let typed = ending(&key);
+    assert_eq!(confirm(&a, draft, &typed).await, E2eeAnswer::Taken);
+    let removed = a.rig.core.e2ee_recovery_remove(entry_of(&key)).await;
+    assert_eq!(removed, E2eeAnswer::Taken);
+    until("off", || recovery(&a) == NONE).await;
+    assert_eq!(confirm(&a, draft, &typed).await, E2eeAnswer::Stale);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_made_where_older_messages_are_missing_says_so_and_can_be_filled() {
+    let server = server();
+    let (a, b) = pair(&server).await;
+    let own = a.rig.core.e2ee().device_id.unwrap();
+    add_keys(&server, &own, 5, None);
+    let key = made(&b).await;
     hours().await;
-    assert_eq!(posts(&server), 2);
+    a.nudge();
+    b.nudge();
+    hours().await;
+    let id = entry_of(&key);
+    assert_eq!(sealed_to(&server, &id), 0);
+    assert_eq!(recovery(&b), on_with(&key, E2eeRecoveryOlder::SomeMissing));
+    assert_eq!(recovery(&a), on_with(&key, E2eeRecoveryOlder::Unknown));
+    // Kept over a restart.
+    let store = b.store.clone();
+    b.stop().await;
+    let b = Phone::start(&server, &store, SID2).await;
+    b.phase(E2eePhase::Listed).await;
+    hours().await;
+    assert_eq!(recovery(&b), on_with(&key, E2eeRecoveryOlder::SomeMissing));
+    // Nothing is added by itself.
+    assert_eq!(sealed_to(&server, &id), 0);
+
+    // The device that has them adds them, on a tap.
+    server.hold("keys");
+    assert_eq!(
+        a.rig.core.e2ee_send_older(id.clone()).await,
+        E2eeAnswer::Taken
+    );
+    until("under way", || {
+        recovery(&a) == E2eeRecovery::Saving { id: id.clone() }
+    })
+    .await;
+    server.release("keys");
+    until("added", || recovery(&a) == on(&key)).await;
+    assert_eq!(sealed_to(&server, &id), 5);
+
+    // From the device that lacked them, nothing is missing now either.
+    assert_eq!(
+        b.rig.core.e2ee_send_older(id.clone()).await,
+        E2eeAnswer::Taken
+    );
+    until("nothing missing", || recovery(&b) == on(&key)).await;
+
+    // The outcome goes with the key.
+    let removed = a.rig.core.e2ee_recovery_remove(id.clone()).await;
+    assert_eq!(removed, E2eeAnswer::Taken);
+    until("off", || recovery(&a) == NONE).await;
+    hours().await;
+    assert!(a.store.file().unwrap().get("older").is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn signing_out_and_keeping_or_deleting_the_keys_drops_the_draft() {
+    for delete in [true, false] {
+        let server = server();
+        let (a, _b) = pair(&server).await;
+        let (draft, key, _) = make(&a).await;
+        let answer = if delete {
+            sign_out(&a, E2eeSignOut::Delete).await
+        } else {
+            // The server can't be reached: the keys stay.
+            server.refuse("me", 503, "BUSY");
+            sign_out(&a, E2eeSignOut::Ask).await
+        };
+        let wanted = if delete {
+            E2eeAnswer::Taken
+        } else {
+            E2eeAnswer::KeptKeys
+        };
+        assert_eq!(answer, wanted);
+        assert_eq!(confirm(&a, draft, &ending(&key)).await, E2eeAnswer::Stale);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_draft_of_one_account_is_not_the_next_ones() {
+    let server = server();
+    let a = alone(&server).await;
+    let (draft, key, _) = make(&a).await;
+    other_account(&server, &a);
+    until("the other opens", || {
+        a.store.disk().files.contains_key(&other_file())
+    })
+    .await;
+    a.phase(E2eePhase::Listed).await;
+    hours().await;
+    assert_eq!(confirm(&a, draft, &ending(&key)).await, E2eeAnswer::Stale);
+    assert_eq!(cancel(&a, draft), E2eeAnswer::Stale);
+    assert_eq!(posts(&server), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -551,9 +787,25 @@ async fn my_other_device_is_told_of_a_recovery_key() {
     assert_eq!(notice.text, words::RECOVERY_ADDED);
     assert_eq!(notice.action.as_deref(), Some(words::SEE_DEVICES));
     assert!(notice.danger);
-    assert_eq!(view.recovery, on(&key));
+    assert_eq!(view.recovery, on_with(&key, E2eeRecoveryOlder::Unknown));
     assert_eq!(view.devices.len(), 2);
     assert!(a.rig.core.e2ee().notices.is_empty());
+}
+
+/// The first 16 bytes of a written key: five bits a character.
+fn key_bytes(key: &str) -> [u8; 16] {
+    const ALPHABET: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let (mut bits, mut held, mut out) = (0u32, 0, Vec::new());
+    for c in key.chars().filter(|c| *c != '-') {
+        bits = (bits << 5) | u32::try_from(ALPHABET.find(c).unwrap()).unwrap();
+        held += 5;
+        if held >= 8 {
+            held -= 8;
+            out.push((bits >> held) as u8);
+            bits &= (1 << held) - 1;
+        }
+    }
+    out[..16].try_into().unwrap()
 }
 
 #[tokio::test(start_paused = true)]
@@ -580,6 +832,14 @@ async fn the_key_is_in_no_view_log_file_or_debug_text() {
     seen.extend(journal(&server));
     seen.push(server.rows.lock().unwrap().added[0].to_string());
     seen.extend(LOGGED.0.lock().unwrap().iter().cloned());
+    // The 16 bytes under the written form, as they might be stored.
+    let bytes = key_bytes(&key);
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    for text in &seen {
+        assert!(!text.contains(&semaphore_e2ee::base64url(&bytes)), "{text}");
+        assert!(!text.to_lowercase().contains(&hex), "{text}");
+        assert!(!text.contains(&format!("{bytes:?}")), "{text}");
+    }
     for text in seen {
         let text = text.replace('-', "").to_uppercase();
         let bare = key.replace('-', "");

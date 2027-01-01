@@ -527,6 +527,8 @@ struct Run<'a> {
     retries: Retries,
     server: Option<Pending<Answered>>,
     history: history::History,
+    /// Until when the server asked not to be sent a recovery key again.
+    recovery_wait: Option<Instant>,
     secret: Option<Pending<Kept>>,
 }
 
@@ -569,7 +571,9 @@ impl Run<'_> {
                 break;
             }
             let asked_wait = self.history.waits_until().filter(|due| *due > began);
-            let next = [self.retries.next(began), question_due, asked_wait]
+            let recovery_wait = self.recovery_wait.filter(|due| *due > began);
+            let waits = asked_wait.into_iter().chain(recovery_wait).min();
+            let next = [self.retries.next(began), question_due, waits]
                 .into_iter()
                 .flatten()
                 .min();
@@ -1704,6 +1708,10 @@ impl Run<'_> {
             device.sending_older = device_todo(&self.device).iter().any(
                 |task| matches!(&task.action, Action::SealHistory { device: to } if *to == device.id),
             );
+            let some_missing = self.older_missing(&device.id) == Some(true);
+            if some_missing && !device.sending_older && device.note.is_none() {
+                device.note = Some(words::SOME_NOT_SENT.to_owned());
+            }
             device.can_send_older = phase == E2eePhase::Listed
                 && device.role == semaphore_e2ee::Role::App
                 && !device.sending_older
@@ -2027,6 +2035,7 @@ impl Core {
             retries: Retries::default(),
             server: None,
             history: history::History::default(),
+            recovery_wait: None,
             secret: None,
         }
         .run()

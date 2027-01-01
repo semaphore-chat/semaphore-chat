@@ -7,12 +7,17 @@
 //!
 //! Whether the target may be given keys is asked of the rules before each request, each sealing
 //! and for the list head each key names. An opened key lives for its one sealing; nothing of a
-//! page is stored but the key ref it ended at.
+//! page is stored but the key ref it ended at and whether a key up to there could not be passed
+//! on. A task that reaches the end keeps that for the target.
+//!
+//! The end of a page is stored only once its seals are. A page that brings nothing new is not
+//! asked for again at once: it waits out the pauses, and then for something new.
 
+use std::collections::HashSet;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-use semaphore_e2ee::rules::{Action, Head, Status};
+use semaphore_e2ee::rules::{Action, Event, Head, Status};
 use semaphore_e2ee::{DeviceId, Header, List, SealSecret, base64url, from_base64url};
 use semaphore_wire::types as wire;
 use tokio::time::Instant;
@@ -27,6 +32,12 @@ const PAGE: usize = 300;
 const KEYS_PER_READ: usize = 100;
 /// Sealing lets the core's other work in after this many keys.
 const GIVE_WAY_EVERY: usize = 25;
+/// The characters of a key ref: a hash in base64url.
+const REF_LENGTH: usize = 43;
+/// After this many pages in a row with nothing to post, the next one waits a moment: 3,000 keys
+/// that can't be opened here cost one pause.
+const EMPTY_PAGES: u32 = 10;
+const EMPTY_PAUSE: Duration = Duration::from_secs(5);
 
 /// What the seals of older keys are opened with.
 #[derive(Clone, Copy)]
@@ -52,6 +63,10 @@ impl Goal {
 struct Page {
     /// The keys the target lacks, as listed.
     refs: Vec<String>,
+    /// The server had as many as one answer holds, so there may be more.
+    full: bool,
+    /// Some key of it could not be passed on.
+    missing: bool,
     /// How many of them have been read and sealed.
     read: usize,
     seals: Vec<wire::EeKeyRefSealDto>,
@@ -64,8 +79,14 @@ struct Work {
     /// The key ref the next page starts after.
     before: Option<String>,
     page: Option<Page>,
-    /// A post of the page at `before` found a chat gone.
-    gone: bool,
+    /// Some key of the pages that are through could not be passed on.
+    missing: bool,
+    /// The refs of the last page that is through.
+    last: HashSet<String>,
+    /// How often the mark was refused.
+    restarts: u32,
+    /// How many pages in a row had nothing to post.
+    empty: u32,
 }
 
 #[derive(Default)]
@@ -99,6 +120,13 @@ impl Brought {
             Self::Sealed(result) => result.as_ref().err(),
         }
     }
+}
+
+fn is_key_ref(text: &str) -> bool {
+    text.len() == REF_LENGTH
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
 fn head_of(list: &List) -> Option<Head> {
@@ -163,15 +191,22 @@ impl Run<'_> {
         if !stays || !due {
             match self.next_goal() {
                 Some(goal) => {
-                    let before = self
+                    let mark = self
                         .device
                         .as_ref()
                         .and_then(|device| device.history_mark(&goal.target, goal.task?));
+                    let (before, missing) = match mark {
+                        Some((before, missing)) => (Some(before), missing),
+                        None => (None, false),
+                    };
                     self.history.work = Some(Work {
                         goal,
                         before,
                         page: None,
-                        gone: false,
+                        missing,
+                        last: HashSet::new(),
+                        restarts: 0,
+                        empty: 0,
                     });
                 }
                 None if stays => return false,
@@ -220,27 +255,17 @@ impl Run<'_> {
 
     pub(super) async fn older_brought(&mut self, brought: Brought) {
         // Nothing is kept of work that ended while the request ran.
-        let task = match &self.history.work {
-            Some(work) if work.goal.task.is_none_or(|task| self.has_task(task)) => work.goal.task,
-            _ => {
-                self.history.work = None;
-                return;
-            }
-        };
+        let stays = self
+            .history
+            .work
+            .as_ref()
+            .is_some_and(|work| work.goal.task.is_none_or(|task| self.has_task(task)));
+        if !stays {
+            self.history.work = None;
+            return;
+        }
         match brought {
-            Brought::Missing(Ok(keys)) => {
-                let refs: Vec<String> = keys.into_iter().map(|key| key.ref_).take(PAGE).collect();
-                if refs.is_empty() {
-                    self.older_done(task).await;
-                } else if let Some(work) = &mut self.history.work {
-                    work.page = Some(Page {
-                        refs,
-                        read: 0,
-                        seals: Vec::new(),
-                        head: None,
-                    });
-                }
-            }
+            Brought::Missing(Ok(keys)) => self.listed_missing(keys).await,
             Brought::Keys(Ok(keys)) => self.seal_older(keys).await,
             // What each seal came to changes nothing: one that is there is kept, and one of a
             // key that is gone is not wanted.
@@ -261,18 +286,15 @@ impl Run<'_> {
                         }
                     )
                 {
-                    if let Some(work) = &mut self.history.work {
-                        work.before = None;
-                    }
-                    self.store_mark(None).await;
+                    self.start_again().await;
                 } else {
                     self.older_refused(&error).await;
                 }
             }
             Brought::Keys(Err(error)) => self.older_refused(&error).await,
             Brought::Sealed(Err(error)) => {
-                // A chat was deleted meanwhile, and nothing was stored. The page is listed
-                // again, without it; if that finds a chat gone too, the page is passed over.
+                // A chat was deleted meanwhile, and nothing was stored: the page is listed
+                // again, without it.
                 if matches!(
                     error,
                     E2eeCallError::Failed {
@@ -280,17 +302,82 @@ impl Run<'_> {
                         ..
                     }
                 ) {
-                    let again = self.history.work.as_ref().is_some_and(|work| work.gone);
-                    if again {
-                        self.page_done().await;
-                    } else if let Some(work) = &mut self.history.work {
-                        work.gone = true;
+                    if let Some(work) = &mut self.history.work {
                         work.page = None;
                     }
+                    self.page_refused("the chat of a key is gone");
                 } else {
                     self.older_refused(&error).await;
                 }
             }
+        }
+    }
+
+    async fn listed_missing(&mut self, keys: Vec<wire::EeKeyHeaderDto>) {
+        let listed = keys.len();
+        if listed == 0 {
+            let task = self.history.work.as_ref().and_then(|work| work.goal.task);
+            self.older_done(task).await;
+            return;
+        }
+        let Some(work) = &mut self.history.work else {
+            return;
+        };
+        let mut missing = false;
+        let refs: Vec<String> = keys
+            .into_iter()
+            .map(|key| key.ref_)
+            .take(PAGE)
+            .filter(|key_ref| {
+                let good = is_key_ref(key_ref);
+                missing |= !good;
+                good
+            })
+            .collect();
+        let nothing_new = refs.last() == work.before.as_ref()
+            || refs.iter().all(|key_ref| work.last.contains(key_ref));
+        if refs.is_empty() || nothing_new {
+            self.page_refused("a page of keys brought nothing new");
+            return;
+        }
+        work.page = Some(Page {
+            refs,
+            full: listed >= PAGE,
+            missing,
+            read: 0,
+            seals: Vec::new(),
+            head: None,
+        });
+    }
+
+    /// The mark was refused: the work starts from the newest again, and everything still
+    /// lacking is listed anew. The first time at once.
+    async fn start_again(&mut self) {
+        let Some(work) = &mut self.history.work else {
+            return;
+        };
+        work.before = None;
+        work.missing = false;
+        work.last.clear();
+        work.restarts += 1;
+        let again = work.restarts > 1;
+        self.store_mark(None).await;
+        if again {
+            self.page_refused("the mark was refused again");
+        }
+    }
+
+    /// The same is not asked again at once: after the pauses, and then for something new.
+    fn page_refused(&mut self, why: &str) {
+        let Some(work) = &self.history.work else {
+            return;
+        };
+        let key = work.goal.retry_key();
+        self.retries.fail(key);
+        if self.retries.held(key) {
+            log::warn!("e2ee: older keys wait for something new ({why})");
+            self.need_sync = true;
+            self.history.work = None;
         }
     }
 
@@ -327,6 +414,12 @@ impl Run<'_> {
             }
         }
         let read = page.read + asked.len();
+        // No seal for this device, one that doesn't open, a header that isn't right.
+        let missing = asked.iter().any(|key_ref| {
+            !seals
+                .iter()
+                .any(|seal: &wire::EeKeyRefSealDto| *seal.key_ref == **key_ref)
+        });
         drop(keys);
         let Some(page) = self
             .history
@@ -337,6 +430,7 @@ impl Run<'_> {
             return;
         };
         page.read = read;
+        page.missing |= missing;
         page.head = Some(head);
         page.seals.append(&mut seals);
         if page.read == page.refs.len() && page.seals.is_empty() {
@@ -410,27 +504,51 @@ impl Run<'_> {
             return;
         };
         let (key, task) = (work.goal.retry_key(), work.goal.task);
-        work.gone = false;
-        let full = work
-            .page
-            .take()
-            .filter(|page| page.refs.len() >= PAGE)
-            .and_then(|page| page.refs.last().cloned());
-        match full {
-            Some(last) => {
-                work.before = Some(last.clone());
-                self.retries.done(key);
-                self.store_mark(Some(last)).await;
-            }
-            None => self.older_done(task).await,
+        let Some(page) = work.page.take() else {
+            return;
+        };
+        work.missing |= page.missing;
+        let next = page.refs.last().cloned().filter(|_| page.full);
+        let Some(last) = next else {
+            self.older_done(task).await;
+            return;
+        };
+        work.before = Some(last.clone());
+        work.empty = if page.seals.is_empty() {
+            work.empty + 1
+        } else {
+            0
+        };
+        if work.empty >= EMPTY_PAGES {
+            work.empty = 0;
+            let until = Instant::now() + EMPTY_PAUSE;
+            self.history.wait = Some(self.history.wait.map_or(until, |wait| wait.max(until)));
         }
+        work.last = page.refs.into_iter().collect();
+        // A mark that keeps being refused counts up to the pauses.
+        if work.restarts <= 1 {
+            self.retries.done(key);
+        }
+        self.store_mark(Some(last)).await;
     }
 
+    /// The task is through. What it left out is stored with its end, in one write.
     async fn older_done(&mut self, task: Option<u64>) {
-        self.history.work = None;
-        if let Some(task) = task {
-            // The mark goes with the task.
-            self.done(task).await;
+        let Some(work) = self.history.work.take() else {
+            return;
+        };
+        let (Some(task), Some(mut next)) = (task, self.device.clone()) else {
+            return;
+        };
+        if !self.has_task(task) {
+            return;
+        }
+        next.set_older_missing(&work.goal.target, work.missing);
+        // The mark goes with the task.
+        let _ = next.apply(Event::Did { id: task });
+        if self.commit(account::save(next)).await {
+            self.retries.done(RetryKey::Open);
+            self.retries.done(RetryKey::Task(task));
         }
     }
 
@@ -442,8 +560,13 @@ impl Run<'_> {
         let (Some(task), Some(mut next)) = (work.goal.task, self.device.clone()) else {
             return;
         };
-        next.set_history_mark(&work.goal.target, task, before);
+        next.set_history_mark(&work.goal.target, task, before, work.missing);
         self.commit(account::save(next)).await;
+    }
+
+    /// Whether the last sending of older keys to `target` from here left some out.
+    pub(super) fn older_missing(&self, target: &str) -> Option<bool> {
+        self.device.as_ref()?.older_missing(target)
     }
 
     async fn older_refused(&mut self, error: &E2eeCallError) {

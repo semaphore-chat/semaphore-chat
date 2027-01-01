@@ -2,8 +2,8 @@
 
 use super::devices::*;
 use super::*;
-use semaphore_core::model::E2eeRecovery;
 use semaphore_core::model::{E2eeAnswer, E2eeSignOut};
+use semaphore_core::model::{E2eeRecovery, E2eeRecoveryOlder};
 use semaphore_core::realtime::RealtimeEvent;
 use zeroize::Zeroizing;
 
@@ -119,7 +119,13 @@ async fn a_recovery_key_is_no_other_device() {
     hours().await;
     let view = a.rig.core.e2ee();
     assert!(view.devices.iter().all(|device| device.id != id));
-    assert_eq!(view.recovery, E2eeRecovery::On { id });
+    // Made elsewhere: what is in it is not known here.
+    let on = E2eeRecovery::On {
+        id,
+        older: E2eeRecoveryOlder::Unknown,
+        can_add_older: true,
+    };
+    assert_eq!(view.recovery, on);
     assert_eq!(sign_out(&a, E2eeSignOut::Ask).await, E2eeAnswer::LastDevice);
     assert!(a.store.secret().is_some());
 }

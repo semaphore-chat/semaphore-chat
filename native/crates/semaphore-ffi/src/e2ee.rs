@@ -8,10 +8,10 @@ use crate::{Abandoned, SemaphoreCore};
 use semaphore_core::e2ee::{question, words};
 use semaphore_core::model::{
     E2eeAnswer, E2eeAsk, E2eeBusy, E2eeDevice, E2eeNotice, E2eePhase, E2eeQuestion, E2eeRecovery,
-    E2eeRecoveryMade as Made, E2eeRole, E2eeSignOut, E2eeStep, E2eeStopped, E2eeUnavailable,
-    E2eeView, E2eeWaiting, RecoveryText,
+    E2eeRecoveryMade as Made, E2eeRecoveryOlder, E2eeRole, E2eeSignOut, E2eeStep, E2eeStopped,
+    E2eeUnavailable, E2eeView, E2eeWaiting, RecoveryText,
 };
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 #[uniffi::remote(Enum)]
 pub enum E2eeRole {
@@ -95,23 +95,51 @@ pub enum E2eeAnswer {
 #[uniffi::remote(Enum)]
 pub enum E2eeRecovery {
     Unavailable,
-    None { offer: bool },
+    None {
+        offer: bool,
+    },
     TurningOn,
-    Saving { id: String },
-    On { id: String },
+    Saving {
+        id: String,
+    },
+    On {
+        id: String,
+        older: E2eeRecoveryOlder,
+        can_add_older: bool,
+    },
+}
+
+#[uniffi::remote(Enum)]
+pub enum E2eeRecoveryOlder {
+    All,
+    SomeMissing,
+    Unknown,
 }
 
 /// A new recovery key, to be shown. Nothing prints it: it is an object, not a string in a record.
 /// Keep it only while its screen is open, and close it then.
 #[derive(uniffi::Object)]
-pub struct E2eeRecoveryKey(RecoveryText);
+pub struct E2eeRecoveryKey(Mutex<Option<RecoveryText>>);
+
+impl E2eeRecoveryKey {
+    fn new(key: RecoveryText) -> Self {
+        Self(Mutex::new(Some(key)))
+    }
+}
 
 #[uniffi::export]
 impl E2eeRecoveryKey {
-    /// 8 groups of 4, with dashes.
-    pub fn text(&self) -> String {
-        self.0.as_str().to_owned()
+    /// 8 groups of 4, with dashes. Given once, and wiped here as it is: call this one time and
+    /// keep the text only while its screen is open. `None` after that.
+    pub fn text(&self) -> Option<String> {
+        take_text(&self.0, RecoveryText::as_str)
     }
+}
+
+/// The text of what is held, which is dropped as it is given.
+fn take_text<T>(held: &Mutex<Option<T>>, text: impl FnOnce(&T) -> &str) -> Option<String> {
+    let taken = held.lock().unwrap_or_else(PoisonError::into_inner).take();
+    taken.map(|taken| text(&taken).to_owned())
 }
 
 #[derive(uniffi::Enum)]
@@ -248,6 +276,10 @@ pub struct E2eeWords {
     pub remove_recovery_key: String,
     pub recovery_remove_ask: String,
     pub recovery_lost_too: String,
+    pub recovery_some_missing: String,
+    pub recovery_add_older: String,
+    pub recovery_sent: String,
+    pub some_not_sent: String,
 }
 
 #[uniffi::export]
@@ -292,6 +324,10 @@ pub fn e2ee_words() -> E2eeWords {
         remove_recovery_key: words::REMOVE_RECOVERY_KEY.to_owned(),
         recovery_remove_ask: words::RECOVERY_REMOVE_ASK.to_owned(),
         recovery_lost_too: words::RECOVERY_LOST_TOO.to_owned(),
+        recovery_some_missing: words::RECOVERY_SOME_MISSING.to_owned(),
+        recovery_add_older: words::RECOVERY_ADD_OLDER.to_owned(),
+        recovery_sent: words::RECOVERY_SENT.to_owned(),
+        some_not_sent: words::SOME_NOT_SENT.to_owned(),
     }
 }
 
@@ -333,8 +369,9 @@ impl SemaphoreCore {
         self.sync(move |core| core.e2ee_retry());
     }
 
-    pub fn e2ee_recovery_cancel(&self, draft: u64) {
-        self.sync(move |core| core.e2ee_recovery_cancel(draft));
+    /// `Taken`: dropped. `Underway`: it was sent already and stays. `Stale`: no such draft.
+    pub fn e2ee_recovery_cancel(&self, draft: u64) -> E2eeAnswer {
+        self.sync(move |core| core.e2ee_recovery_cancel(draft))
     }
 }
 
@@ -388,7 +425,7 @@ impl SemaphoreCore {
                     replaces,
                 } => E2eeRecoveryMade::Shown {
                     draft,
-                    key: Arc::new(E2eeRecoveryKey(key)),
+                    key: Arc::new(E2eeRecoveryKey::new(key)),
                     replaces,
                 },
                 Made::No(answer) => E2eeRecoveryMade::No { answer },
@@ -416,5 +453,21 @@ impl SemaphoreCore {
     pub async fn e2ee_start_over(&self, password: Option<String>) -> E2eeAnswer {
         self.run(move |core| async move { core.e2ee_start_over(password.map(Into::into)).await })
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_of_a_new_key_is_given_once() {
+        let held = Mutex::new(Some(String::from("0000-0000")));
+        assert_eq!(
+            take_text(&held, String::as_str).as_deref(),
+            Some("0000-0000")
+        );
+        assert!(held.lock().unwrap().is_none());
+        assert_eq!(take_text(&held, String::as_str), None);
     }
 }
