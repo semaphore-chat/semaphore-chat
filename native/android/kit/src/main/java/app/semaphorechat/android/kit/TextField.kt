@@ -87,6 +87,11 @@ enum class TextFieldType(val keyboard: KeyboardType) {
     Number(KeyboardType.Number),
     /** A code read off another screen: capitals, shown in groups of four with a dash between. */
     Code(KeyboardType.Ascii),
+    /**
+     * A secret read off paper (a recovery key): shown as typed, with a password field's keyboard,
+     * which neither corrects, suggests, learns nor fills it in.
+     */
+    Secret(KeyboardType.Password),
 }
 
 /** `KXRTWMPB` shown as `KXRT-WMPB`: the dash is drawn, not typed, so the cursor stays put. */
@@ -181,7 +186,7 @@ fun TextField(
                 if (error != null) error(error)
                 if (contentType != null) {
                     this.contentType = contentType.autofill
-                } else if (type == TextFieldType.Password || type == TextFieldType.Code) {
+                } else if (type == TextFieldType.Password || type == TextFieldType.Code || type == TextFieldType.Secret) {
                     // No hint is not enough: a password-type field would still be guessed at.
                     this.contentDataType = ContentDataType.None
                 }
@@ -226,6 +231,13 @@ fun TextField(
                 autoCorrectEnabled = false,
                 capitalization = KeyboardCapitalization.Characters,
             )
+        } else if (type == TextFieldType.Secret) {
+            KeyboardOptions(
+                keyboardType = type.keyboard,
+                imeAction = imeAction,
+                autoCorrectEnabled = false,
+                capitalization = KeyboardCapitalization.Characters,
+            )
         } else {
             KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction)
         }
@@ -259,22 +271,25 @@ fun TextField(
                 )
             }
         } else {
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                enabled = enabled,
-                singleLine = lines <= 1,
-                minLines = lines.coerceAtLeast(1),
-                maxLines = if (lines <= 1) 1 else lines * 2,
-                textStyle = text.copy(color = palette.text),
-                cursorBrush = SolidColor(palette.accent),
-                keyboardOptions = keyboardOptions,
-                keyboardActions = keyboardActions,
-                visualTransformation = visualTransformation,
-                interactionSource = interaction,
-                modifier = inputModifier,
-                decorationBox = box,
-            )
+            val input: @Composable () -> Unit = {
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    enabled = enabled,
+                    singleLine = lines <= 1,
+                    minLines = lines.coerceAtLeast(1),
+                    maxLines = if (lines <= 1) 1 else lines * 2,
+                    textStyle = text.copy(color = palette.text),
+                    cursorBrush = SolidColor(palette.accent),
+                    keyboardOptions = keyboardOptions,
+                    keyboardActions = keyboardActions,
+                    visualTransformation = visualTransformation,
+                    interactionSource = interaction,
+                    modifier = inputModifier,
+                    decorationBox = box,
+                )
+            }
+            if (type == TextFieldType.Secret) NoLearning(input) else input()
         }
         val note = error ?: helper
         if (showNote && note != null) {
@@ -304,18 +319,7 @@ private fun CodeInput(
 ) {
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val shown = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
-    InterceptPlatformTextInput(
-        interceptor = { request, next ->
-            next.startInputMethod(
-                PlatformTextInputMethodRequest { attributes ->
-                    request.createInputConnection(attributes).also {
-                        attributes.inputType = attributes.inputType or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                        attributes.imeOptions = attributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-                    }
-                },
-            )
-        },
-    ) {
+    NoLearning {
         input(shown) { typed ->
             if (typed.text == shown.text) {
                 field = typed
@@ -328,6 +332,25 @@ private fun CodeInput(
             }
         }
     }
+}
+
+/** Asks the keyboard of [content]'s field to neither suggest nor learn what is typed. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun NoLearning(content: @Composable () -> Unit) {
+    InterceptPlatformTextInput(
+        interceptor = { request, next ->
+            next.startInputMethod(
+                PlatformTextInputMethodRequest { attributes ->
+                    request.createInputConnection(attributes).also {
+                        attributes.inputType = attributes.inputType or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                        attributes.imeOptions = attributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                    }
+                },
+            )
+        },
+        content = content,
+    )
 }
 
 /**

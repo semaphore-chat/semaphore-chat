@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.kit
 
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -95,6 +97,8 @@ fun Button(
     loading: Boolean = false,
     enabled: Boolean = true,
     interactionSource: MutableInteractionSource? = null,
+    /** A long label takes more lines and the button grows, instead of being cut. */
+    wrap: Boolean = false,
 ) {
     val palette = Kit.palette
     val look = palette.buttonLook(variant, Kit.surface)
@@ -128,12 +132,12 @@ fun Button(
         Row(
             modifier = Modifier
                 .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
-                .height(controlHeight(size))
+                .then(if (wrap) Modifier.heightIn(min = controlHeight(size)) else Modifier.height(controlHeight(size)))
                 .focusRing(interaction, CircleShape)
                 .clip(CircleShape)
                 .alpha(if (enabled) 1f else Tokens.State.Disabled)
                 .background(background)
-                .padding(horizontal = sidePadding(size)),
+                .padding(horizontal = sidePadding(size), vertical = if (wrap) Tokens.Space.Xs else Tokens.Space.None),
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -145,8 +149,8 @@ fun Button(
             }
             BasicText(
                 text = label,
-                style = type.copy(color = look.label),
-                maxLines = 1,
+                style = type.copy(color = look.label, textAlign = if (wrap) TextAlign.Center else TextAlign.Unspecified),
+                maxLines = if (wrap) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }

@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -58,12 +60,17 @@ fun Dialog(
     modifier: Modifier = Modifier,
     description: String? = null,
     content: (@Composable ColumnScope.() -> Unit)? = null,
+    /**
+     * [content] scrolls in what the title and the actions leave, for one that can outgrow the
+     * screen (a list, large text). Not for content that scrolls by itself.
+     */
+    scroll: Boolean = false,
     actions: @Composable ColumnScope.() -> Unit,
 ) {
     // Nothing registered while closed: a closed dialog must not hold a Back callback under a sheet
     // that opens after it (the newest callback wins, so the sheet would take Back from the dialog).
     if (!open) return
-    Overlay { DialogBody(onClose, title, modifier, description, content, actions) }
+    Overlay { DialogBody(onClose, title, modifier, description, content, scroll, actions) }
 }
 
 @Composable
@@ -73,6 +80,7 @@ private fun DialogBody(
     modifier: Modifier,
     description: String?,
     content: (@Composable ColumnScope.() -> Unit)?,
+    scroll: Boolean,
     actions: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -106,7 +114,15 @@ private fun DialogBody(
             ) {
                 Text(title, variant = TextVariant.Title, heading = true)
                 if (description != null) Text(description, tone = TextTone.Secondary)
-                content?.invoke(this)
+                if (scroll && content != null) {
+                    Column(
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
+                        content = content,
+                    )
+                } else {
+                    content?.invoke(this)
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) { actions() }
             }
         }
