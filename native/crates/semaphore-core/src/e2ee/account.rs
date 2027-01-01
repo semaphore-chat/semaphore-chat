@@ -261,17 +261,10 @@ struct FileText {
     /// "Later" was said to the offer of a recovery key.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     recovery_later: bool,
-    /// Older messages are still to be sealed to this device itself.
+    /// Older messages are still to be sealed to this device itself with the recovery key, whose
+    /// entry has this device id. The key is not stored: it has to be typed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    reseal: Option<Reseal>,
-}
-
-/// What the older messages this device lacks are opened with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Reseal {
-    /// The recovery key, which has to be typed: it is not stored.
-    Recovery,
+    reseal: Option<String>,
 }
 
 /// Where the last page of one task's keys ended.
@@ -308,7 +301,7 @@ pub struct Device {
     history: BTreeMap<String, HistoryMark>,
     older: BTreeMap<String, bool>,
     recovery_later: bool,
-    reseal: Option<Reseal>,
+    reseal: Option<String>,
     /// The secret store answered with something this build reads, or with nothing.
     secret_read: bool,
     secret: Option<Secret>,
@@ -388,12 +381,13 @@ impl Device {
         self.older.insert(target.to_owned(), missing);
     }
 
-    pub(crate) fn reseal(&self) -> Option<Reseal> {
-        self.reseal
+    /// The recovery key whose older messages are still to come.
+    pub(crate) fn reseal(&self) -> Option<&str> {
+        self.reseal.as_deref()
     }
 
     /// Nothing is stored until [`save`] is carried out.
-    pub(crate) fn set_reseal(&mut self, reseal: Option<Reseal>) {
+    pub(crate) fn set_reseal(&mut self, reseal: Option<String>) {
         self.reseal = reseal;
     }
 
@@ -445,7 +439,7 @@ impl Device {
             history: self.history.clone(),
             older: self.older.clone(),
             recovery_later: self.recovery_later,
-            reseal: self.reseal,
+            reseal: self.reseal.clone(),
         })
         .expect("strings and numbers");
         Write::File { text, expect }
@@ -477,7 +471,7 @@ pub struct StoredFile {
     history: BTreeMap<String, HistoryMark>,
     older: BTreeMap<String, bool>,
     recovery_later: bool,
-    reseal: Option<Reseal>,
+    reseal: Option<String>,
 }
 
 impl fmt::Debug for StoredFile {
@@ -783,7 +777,7 @@ pub fn new_keys(
         history: BTreeMap::new(),
         older: BTreeMap::new(),
         recovery_later: current.is_some_and(|device| device.recovery_later),
-        reseal: None,
+        reseal: current.and_then(|device| device.reseal.clone()),
         secret_read: true,
         secret: None,
     };

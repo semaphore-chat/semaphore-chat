@@ -10,14 +10,14 @@
 //! An entry is sent only by the tap. A post with no known outcome is not sent again by itself:
 //! the list says whether it arrived, and typing the key again sends it if it did not.
 
-use semaphore_e2ee::rules::{Answer, ConsentFact, Event, Status};
+use semaphore_e2ee::rules::{Answer, ConsentFact, Event, Head, Status};
 use semaphore_e2ee::{ListError, RecoveryKey, Role, Subject, device_id};
 use semaphore_wire::types as wire;
 
 use super::devices::{entries_from, id_text};
 use super::taps::{TAP_CALL, is_conflict, maybe_taken, within};
 use super::{RetryKey, Run, user_id};
-use crate::e2ee::account::{self, Reseal};
+use crate::e2ee::account;
 use crate::e2ee::tap::Claim;
 use crate::model::{E2eeAnswer, E2eeOlder, E2eePhase};
 
@@ -104,14 +104,14 @@ impl Run<'_> {
     }
 
     /// Stored before the first post, so that every stop after this is said.
-    async fn store_reseal(&mut self) -> bool {
+    async fn store_reseal(&mut self, id: &str) -> bool {
         let Some(mut next) = self.device.clone() else {
             return false;
         };
-        if next.reseal().is_some() {
+        if next.reseal() == Some(id) {
             return true;
         }
-        next.set_reseal(Some(Reseal::Recovery));
+        next.set_reseal(Some(id.to_owned()));
         self.commit(account::save(next)).await
     }
 
@@ -173,7 +173,7 @@ impl Run<'_> {
                 // A key made and not typed back is dropped: one recovery key at a time.
                 self.core.read(|state| state.e2ee.recovery().clear());
             }
-            if !self.store_reseal().await {
+            if !self.store_reseal(&checked.id).await {
                 return E2eeAnswer::Failed;
             }
             let Some(body) = body else {
@@ -252,18 +252,46 @@ impl Run<'_> {
         }
     }
 
-    /// Nothing is missing: the file no longer says so, what was left out is kept, and the key is
-    /// dropped. Only on a list read now that still names the key, as a list without it would
-    /// leave keys out of what the server calls missing.
+    /// The file's mark names a key that is not on my list (anymore): there is nothing to type
+    /// for it, so it goes. A list that names it again is not waited for.
+    pub(super) async fn drop_stale_mark(&mut self) {
+        if self.bad_list
+            || !matches!(self.status(), Some(Status::Waiting | Status::Listed))
+            || self.own_list().is_none()
+        {
+            return;
+        }
+        let on_list = self.recovery_on_list();
+        let Some(mut next) = self.device.clone() else {
+            return;
+        };
+        if next
+            .reseal()
+            .is_none_or(|id| on_list.as_deref() == Some(id))
+        {
+            return;
+        }
+        next.set_reseal(None);
+        self.commit(account::save(next)).await;
+    }
+
+    /// Nothing is missing: the file no longer says so, what was left out is kept, and a typed
+    /// key is dropped. Only on a list read now that still names the key, as a list without it
+    /// would leave keys out of what the server calls missing.
     pub(super) async fn recovered(&mut self, missing: bool) {
         if self.read_me(TAP_CALL).await.is_err() {
             self.retries.fail(RetryKey::Reseal);
             return;
         }
-        let named = self
-            .recovering
-            .as_ref()
-            .is_some_and(|held| self.check_recovery(&held.key).is_ok());
+        let held =
+            (self.recovering.as_ref()).is_none_or(|held| self.check_recovery(&held.key).is_ok());
+        let on_list = self.recovery_on_list();
+        let named = held
+            && self
+                .device
+                .as_ref()
+                .and_then(|device| device.reseal())
+                .is_some_and(|id| on_list.as_deref() == Some(id));
         let Some(mut next) = self.device.clone() else {
             return;
         };
@@ -288,17 +316,39 @@ impl Run<'_> {
         }
         let device = self.device.as_ref()?;
         let listed = phase == E2eePhase::Listed;
-        if device.reseal().is_none() {
+        let Some(mark) = device.reseal() else {
             let missing = self.older_missing(&device.state.own().device);
             let some_missing = missing.filter(|_| listed)?;
             return Some(E2eeOlder::Back { some_missing });
-        }
-        // Held work goes on when the key is typed again.
-        let coming = listed && self.recovering.is_some() && !self.retries.held(RetryKey::Reseal);
-        if coming {
+        };
+        if self.arriving() {
             return Some(E2eeOlder::ComingBack);
         }
-        self.recovery_on_list().map(|_| E2eeOlder::NeedsRecoveryKey)
+        (self.recovery_on_list().as_deref() == Some(mark)).then_some(E2eeOlder::NeedsRecoveryKey)
+    }
+
+    /// Whether older messages are coming in with a typed key. Held work goes on only when the
+    /// key is typed again, or something new happens.
+    pub(super) fn arriving(&self) -> bool {
+        self.status() == Some(Status::Listed)
+            && self.recovering.is_some()
+            && !self.retries.held(RetryKey::Reseal)
+    }
+
+    /// Whether the older messages a recovery key holds are to be asked about: the mark names the
+    /// key on my list, and no key is typed. The answer is asked for once for each head of my
+    /// list, and again after the server said something changed.
+    pub(super) fn lacking_head(&self) -> Option<Head> {
+        let device = self.device.as_ref()?;
+        let mark = device.reseal()?;
+        if self.recovering.is_some()
+            || self.recovery_on_list().as_deref() != Some(mark)
+            || !self.retries.due(RetryKey::Reseal)
+        {
+            return None;
+        }
+        let (_, head) = self.hand_over(&device.state.own().device)?;
+        (self.history.asked.as_ref() != Some(&head)).then_some(head)
     }
 
     /// Whether `target` is this device, and the key in use still is my list's.

@@ -257,8 +257,8 @@ impl Run<'_> {
         if !self.may_change_recovery() {
             return E2eeAnswer::Doubt;
         }
-        // The key in use stays the list's until its work is done.
-        if self.recovering.is_some() {
+        // The key in use stays the list's while its messages are arriving.
+        if self.arriving() {
             return E2eeAnswer::Underway;
         }
         let Some(user) = user_id(self.who.user()) else {

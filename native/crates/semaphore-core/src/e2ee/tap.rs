@@ -198,7 +198,13 @@ impl Core {
     /// "Make a recovery key", also to replace the one there is: gives the new key, which counts
     /// once its last two groups are typed back ([`Self::e2ee_recovery_confirm`]). Nothing is
     /// sent or stored. Making again drops the key made before, unless that one was sent and is
-    /// not settled: [`E2eeAnswer::Underway`] then, and nothing changes.
+    /// not settled, or while older messages are arriving with the recovery key:
+    /// [`E2eeAnswer::Underway`] then, and nothing changes.
+    ///
+    /// While [`E2eeView::older`](crate::model::E2eeView::older) is
+    /// [`E2eeOlder::NeedsRecoveryKey`](crate::model::E2eeOlder::NeedsRecoveryKey), a screen says
+    /// [`words::RECOVERY_OLDER_FIRST`](crate::e2ee::words::RECOVERY_OLDER_FIRST) first. A new
+    /// key that replaces the old one ends the old one's use.
     pub async fn e2ee_recovery_make(&self) -> E2eeRecoveryMade {
         let (shown, mut key) = oneshot::channel();
         let tap = Tap::RecoveryMake { shown };
@@ -275,6 +281,11 @@ impl Core {
 
     /// Takes my recovery key off the list, after the person said so. `id` is the one the view
     /// names; [`E2eeAnswer::Stale`] for anything else.
+    ///
+    /// While [`E2eeView::older`](crate::model::E2eeView::older) is
+    /// [`E2eeOlder::NeedsRecoveryKey`](crate::model::E2eeOlder::NeedsRecoveryKey), the screen
+    /// that asks also says
+    /// [`words::RECOVERY_OLDER_FIRST`](crate::e2ee::words::RECOVERY_OLDER_FIRST).
     pub async fn e2ee_recovery_remove(&self, id: String) -> E2eeAnswer {
         self.e2ee_tap(Tap::RecoveryRemove { id }, E2eeAnswer::Failed)
             .await

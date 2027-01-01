@@ -98,6 +98,8 @@ struct Work {
 #[derive(Default)]
 pub(super) struct History {
     work: Option<Work>,
+    /// The head of my list that "what does this device lack" was last answered for.
+    pub(super) asked: Option<Head>,
     /// Until when the server asked to be left alone. Nothing new shortens it.
     wait: Option<Instant>,
 }
@@ -116,6 +118,8 @@ pub(super) enum Brought {
     Missing(Result<Vec<wire::EeKeyHeaderDto>, E2eeCallError>),
     Keys(Result<Vec<wire::EeKeyDto>, E2eeCallError>),
     Sealed(Result<Vec<wire::EeKeySealResultDto>, E2eeCallError>),
+    /// Whether this device lacks any key, asked on this head of my list.
+    Lacking(Head, Result<Vec<wire::EeKeyHeaderDto>, E2eeCallError>),
 }
 
 impl Brought {
@@ -124,6 +128,7 @@ impl Brought {
             Self::Missing(result) => result.as_ref().err(),
             Self::Keys(result) => result.as_ref().err(),
             Self::Sealed(result) => result.as_ref().err(),
+            Self::Lacking(_, result) => result.as_ref().err(),
         }
     }
 }
@@ -241,7 +246,11 @@ impl Run<'_> {
                     });
                 }
                 None if stays => return false,
-                None => self.history.work = None,
+                None => {
+                    self.history.work = None;
+                    self.ask_lacking();
+                    return false;
+                }
             }
         }
         let Some(work) = &mut self.history.work else {
@@ -284,7 +293,70 @@ impl Run<'_> {
         false
     }
 
+    /// Asks whether this device lacks any older key, where that is due.
+    fn ask_lacking(&mut self) {
+        let Some(head) = self.lacking_head() else {
+            return;
+        };
+        let Some(device) = &self.device else {
+            return;
+        };
+        let target = device.state.own().device.clone();
+        let (backend, session) = (self.backend.clone(), self.key.session.clone());
+        self.server = Some(Box::pin(async move {
+            let call = backend.e2ee_missing_keys(&session, target, None, NonZeroU64::new(1));
+            Answered::Older(Brought::Lacking(head, answered(call).await))
+        }));
+    }
+
+    /// Nothing lacking ends the wait for the recovery key, as far as a list read then still
+    /// names it. Anything else stands until my list or the server says something new.
+    async fn lacking_brought(
+        &mut self,
+        head: Head,
+        result: Result<Vec<wire::EeKeyHeaderDto>, E2eeCallError>,
+    ) {
+        match result {
+            Ok(keys) if keys.is_empty() => {
+                if self.recovering.is_none() {
+                    self.recovered(false).await;
+                }
+            }
+            Ok(_) => {
+                self.history.asked = Some(head);
+                self.retries.done(RetryKey::Reseal);
+            }
+            Err(error) => {
+                let asked = match &error {
+                    E2eeCallError::Failed { retry_after_ms, .. } => {
+                        retry_after_ms.map(Duration::from_millis)
+                    }
+                    _ => None,
+                };
+                if let Some(asked) = asked {
+                    self.history.wait = Some(Instant::now() + asked);
+                }
+                match refusal(&error) {
+                    Refusal::Off => self.off = true,
+                    Refusal::NotOnDevice => {
+                        self.forget_registration().await;
+                        self.retries.fail(RetryKey::Reseal);
+                    }
+                    Refusal::Retry => self.retries.fail_after(RetryKey::Reseal, asked),
+                    Refusal::Failed(why) => {
+                        log::warn!("e2ee: a look for older keys was refused ({why})");
+                        self.retries.hold(RetryKey::Reseal);
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) async fn older_brought(&mut self, brought: Brought) {
+        let brought = match brought {
+            Brought::Lacking(head, result) => return self.lacking_brought(head, result).await,
+            other => other,
+        };
         // Nothing is kept of work that ended while the request ran.
         let stays = self
             .history
@@ -323,6 +395,7 @@ impl Run<'_> {
                 }
             }
             Brought::Keys(Err(error)) => self.older_refused(&error).await,
+            Brought::Lacking(..) => {}
             Brought::Sealed(Err(error)) => {
                 // A chat was deleted meanwhile, and nothing was stored: the page is listed
                 // again, without it.

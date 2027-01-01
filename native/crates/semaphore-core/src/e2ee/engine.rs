@@ -546,6 +546,7 @@ impl Run<'_> {
                 self.need_sync = true;
                 self.sign_in_refused = false;
                 self.retries = Retries::default();
+                self.history.asked = None;
                 // A device may have signed out since its name was read.
                 self.need_sessions |= !self.sessions.is_empty();
                 let changed = self.core.read(|state| state.e2ee.take_changed());
@@ -1469,6 +1470,7 @@ impl Run<'_> {
             self.retries.done(RetryKey::Sync);
             self.read_waiting(&me.devices);
             self.settle_pending_recovery();
+            self.drop_stale_mark().await;
             self.end_stale_start().await;
         }
         stored

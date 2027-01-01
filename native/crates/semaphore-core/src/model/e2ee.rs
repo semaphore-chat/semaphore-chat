@@ -34,6 +34,11 @@ pub struct E2eeView {
 pub enum E2eeOlder {
     /// Some are not here: "Some older messages aren't here yet. Type your recovery key again to
     /// get them."
+    ///
+    /// Making a new recovery key and removing this one stay allowed. While this shows, a screen
+    /// says "Some older messages aren't here yet. Type your recovery key first, or you may lose
+    /// them." ([`words::RECOVERY_OLDER_FIRST`](crate::e2ee::words::RECOVERY_OLDER_FIRST))
+    /// before either.
     NeedsRecoveryKey,
     /// They are arriving.
     ComingBack,

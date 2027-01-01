@@ -30,7 +30,13 @@ const NEEDS_KEY: Option<E2eeOlder> = Some(E2eeOlder::NeedsRecoveryKey);
 
 /// Whether the file says older messages are still to come.
 fn resealing(store: &Store) -> bool {
-    store.file().unwrap()["reseal"] == "recovery"
+    store.file().unwrap()["reseal"].is_string()
+}
+
+/// The recovery key the file says has to be typed.
+fn mark_of(store: &Store) -> Option<String> {
+    let file = store.file().unwrap();
+    file["reseal"].as_str().map(str::to_owned)
 }
 
 /// A device with `count` keys and a recovery key that holds them, which is then gone.
@@ -525,7 +531,9 @@ async fn a_key_replaced_while_in_use_ends_it_and_the_new_one_goes_on() {
     server.release("keys");
     hours().await;
     assert_eq!(sealed_to(&server, &own), 0);
-    assert_eq!(older(&b), NEEDS_KEY);
+    // The mark goes with the key it names.
+    assert_eq!(older(&b), None);
+    assert!(!resealing(&b.store));
     assert_eq!(recover(&b, &key, None).await, E2eeAnswer::Replaced);
     assert_eq!(recover(&b, &second, None).await, E2eeAnswer::Taken);
     back(&server, &b, 3).await;
@@ -544,9 +552,12 @@ async fn a_key_removed_during_the_last_page_is_not_said_to_be_done() {
     );
     until("off the list", || on_server(&server).is_empty()).await;
     server.release("seals");
+    b.nudge();
     hours().await;
     assert_eq!(older(&b), None);
-    assert!(resealing(&b.store));
+    assert!(!resealing(&b.store));
+    let own = id(&b);
+    assert!(b.store.file().unwrap()["older"][&own].is_null());
 }
 
 #[tokio::test(start_paused = true)]
@@ -689,4 +700,219 @@ async fn a_device_in_doubt_is_told_so() {
     hours().await;
     assert_eq!(recover(&a, &key, None).await, E2eeAnswer::Doubt);
     assert!(!resealing(&store));
+}
+
+/// A listed device that typed the key and was closed before anything came: the file has the
+/// mark, and no key is in use.
+async fn marked(server: &Arc<Server>) -> (Phone, Phone, String) {
+    let (a, b, key, _) = coming(server).await;
+    let store = b.store.clone();
+    b.stop().await;
+    server.release("keys");
+    // A device that kept asking is stopped here, and counted.
+    let once = looks(server) + 1;
+    server.hold_after("missing", once);
+    let b = Phone::start(server, &store, SID2).await;
+    b.phase(E2eePhase::Listed).await;
+    hours().await;
+    assert_eq!(looks(server), once);
+    server.release("missing");
+    (a, b, key)
+}
+
+fn looks(server: &Server) -> usize {
+    server.count("missing")
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mark_names_the_key_that_was_typed() {
+    let server = server();
+    let (_a, b, key) = marked(&server).await;
+    assert_eq!(mark_of(&b.store), Some(entry_of(&key)));
+    assert_eq!(older(&b), NEEDS_KEY);
+}
+
+#[tokio::test(start_paused = true)]
+async fn typing_the_current_key_moves_the_mark_to_it() {
+    let server = server();
+    let (a, b, _) = marked(&server).await;
+    let (draft, second, _) = make(&a).await;
+    assert_eq!(
+        confirm(&a, draft, &ending(&second)).await,
+        E2eeAnswer::Taken
+    );
+    hours().await;
+    server.hold("keys");
+    assert_eq!(recover(&b, &second, None).await, E2eeAnswer::Taken);
+    assert_eq!(mark_of(&b.store), Some(entry_of(&second)));
+    server.release("keys");
+    back(&server, &b, 3).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_marked_device_looks_once_and_again_only_for_something_new() {
+    let server = server();
+    let (_a, b, _) = marked(&server).await;
+    let store = b.store.clone();
+    b.stop().await;
+    let before = looks(&server);
+    // A device that kept asking would be stopped here, and counted.
+    server.hold_after("missing", before + 2);
+    let b = Phone::start(&server, &store, SID2).await;
+    b.phase(E2eePhase::Listed).await;
+    hours().await;
+    hours().await;
+    assert_eq!(looks(&server), before + 1);
+    b.nudge();
+    hours().await;
+    assert_eq!(looks(&server), before + 2);
+    assert_eq!(older(&b), NEEDS_KEY);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_marked_device_looks_again_when_its_list_changes() {
+    let server = server();
+    let (_a, b, _) = marked(&server).await;
+    let before = looks(&server);
+    // Read without being told of anything: the next reading of a tap.
+    let mut list = server.list(USER).unwrap();
+    let signer = {
+        let theirs = b.store.secret().unwrap();
+        let both = from_base64url(theirs.split(';').nth(2).unwrap()).unwrap();
+        SigningKey::from_seed(both[..32].try_into().unwrap())
+    };
+    add_device(&mut list, &signer, 77);
+    server.put_list(USER, &list);
+    let read = b.rig.core.e2ee_recovery_remove("none".into()).await;
+    assert_eq!(read, E2eeAnswer::Stale);
+    hours().await;
+    assert_eq!(looks(&server), before + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_lacking_ends_the_wait_for_the_key() {
+    let server = server();
+    let (a, b, _) = marked(&server).await;
+    assert_eq!(a.rig.core.e2ee_send_older(id(&b)).await, E2eeAnswer::Taken);
+    hours().await;
+    assert_eq!(older(&b), NEEDS_KEY);
+    b.nudge();
+    until("nothing is lacking", || older(&b) == BACK).await;
+    assert!(!resealing(&b.store));
+    let calls = looks(&server);
+    b.nudge();
+    hours().await;
+    assert_eq!(looks(&server), calls);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_look_that_fails_is_made_again_after_the_pauses_and_no_more() {
+    let server = server();
+    let (_a, b, _) = marked(&server).await;
+    let before = looks(&server);
+    server.refuse("missing", 500, "INTERNAL");
+    server.hold_after("missing", before + 7);
+    b.nudge();
+    hours().await;
+    let tries = looks(&server) - before;
+    assert_eq!(tries, 7);
+    hours().await;
+    assert_eq!(looks(&server), before + tries);
+    assert_eq!(older(&b), NEEDS_KEY);
+}
+
+/// An empty answer for a list that no longer names the key says nothing.
+#[tokio::test(start_paused = true)]
+async fn nothing_lacking_is_not_believed_once_the_key_is_off_the_list() {
+    let server = server();
+    let (a, b, key) = marked(&server).await;
+    assert_eq!(a.rig.core.e2ee_send_older(id(&b)).await, E2eeAnswer::Taken);
+    hours().await;
+    server.hold("missing");
+    let before = looks(&server);
+    b.nudge();
+    until("asked", || looks(&server) == before + 1).await;
+    let typed = RecoveryKey::read(&key).unwrap();
+    let user = user_bytes(USER);
+    let signer = typed.signing_key(user);
+    let mut list = server.list(USER).unwrap();
+    let subject = subject_of(&signer, typed.seal_secret(user).public(), Role::Recovery);
+    list.append_remove(&signer, subject, &[]).unwrap();
+    server.put_list(USER, &list);
+    server.release("missing");
+    hours().await;
+    assert_eq!(older(&b), None);
+    assert!(!resealing(&b.store));
+    let own = id(&b);
+    assert!(b.store.file().unwrap()["older"][&own].is_null());
+}
+
+#[tokio::test(start_paused = true)]
+async fn while_the_key_is_asked_for_a_new_one_can_be_made_and_ends_the_mark() {
+    let server = server();
+    let (_a, b, _) = marked(&server).await;
+    assert_eq!(older(&b), NEEDS_KEY);
+    let (draft, second, replaces) = make(&b).await;
+    assert!(replaces);
+    assert_eq!(
+        confirm(&b, draft, &ending(&second)).await,
+        E2eeAnswer::Taken
+    );
+    hours().await;
+    assert_eq!(older(&b), None);
+    assert!(!resealing(&b.store));
+}
+
+#[tokio::test(start_paused = true)]
+async fn while_the_key_is_asked_for_it_can_be_removed() {
+    let server = server();
+    let (_a, b, key) = marked(&server).await;
+    assert_eq!(
+        b.rig.core.e2ee_recovery_remove(entry_of(&key)).await,
+        E2eeAnswer::Taken
+    );
+    hours().await;
+    assert_eq!(older(&b), None);
+    assert!(!resealing(&b.store));
+}
+
+#[tokio::test(start_paused = true)]
+async fn held_work_does_not_keep_a_new_key_from_being_made() {
+    let server = server();
+    let (_a, b, key) = listed_without(&server, 3).await;
+    server.refuse("keys", 400, "BAD_REQUEST");
+    assert_eq!(recover(&b, &key, None).await, E2eeAnswer::Taken);
+    until("held", || older(&b) == NEEDS_KEY).await;
+    hours().await;
+    let (draft, second, replaces) = make(&b).await;
+    assert!(replaces);
+    server.allow("keys");
+    assert_eq!(
+        confirm(&b, draft, &ending(&second)).await,
+        E2eeAnswer::Taken
+    );
+    hours().await;
+    assert_eq!(older(&b), None);
+    assert_eq!(sealed_to(&server, &id(&b)), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mark_for_another_key_is_not_shown_also_before_the_list_is_read() {
+    let server = server();
+    let (_a, b, _) = marked(&server).await;
+    let store = b.store.clone();
+    b.stop().await;
+    for text in store.disk().files.values_mut() {
+        let mut file: Value = serde_json::from_str(text).unwrap();
+        file["reseal"] = json!("another");
+        *text = file.to_string();
+    }
+    server.refuse("me", 500, "INTERNAL");
+    let b = Phone::start(&server, &store, SID2).await;
+    b.phase(E2eePhase::Listed).await;
+    assert_eq!(older(&b), None);
+    server.allow("me");
+    b.nudge();
+    hours().await;
+    assert!(!resealing(&b.store));
 }

@@ -48,6 +48,8 @@ pub const RECOVERY_SOME_MISSING: &str =
 pub const RECOVERY_ADD_OLDER: &str = "Add older messages from this device";
 /// After a cancel of a key that was sent already.
 pub const RECOVERY_SENT: &str = "It was already sent. Keep what you wrote down.";
+pub const RECOVERY_OLDER_FIRST: &str =
+    "Some older messages aren't here yet. Type your recovery key first, or you may lose them.";
 pub const RECOVERY_REPLACES: &str = "Your old recovery key will stop working. An old copy of the server's data still opens with it.";
 pub const HAVE_RECOVERY_KEY: &str = "You have a recovery key.";
 pub const REMOVE_RECOVERY_KEY: &str = "Remove recovery key";
