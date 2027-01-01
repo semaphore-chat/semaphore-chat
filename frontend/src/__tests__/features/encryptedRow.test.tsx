@@ -9,6 +9,8 @@ import { createEditingStore } from '../../data/chat/editingStore';
 import { acceptRestarts, editDm, reactDm } from '../../data/chat/dmSend';
 import * as words from '../../data/chat/encryptionWords';
 import { e2eeChatView } from '../../stories/fixtures/e2ee';
+import { MessageActionsSheet } from '../../shell/lounge/screens/chat/MessageActionsSheet';
+import { ReactionPeopleSheet } from '../../shell/lounge/screens/chat/ReactionPeopleSheet';
 import type { Message } from '../../types/message.type';
 
 vi.mock('../../data/chat/dmSend', async (importOriginal) => ({
@@ -245,5 +247,26 @@ describe('a `sealed:` id on a row', () => {
   ])('is no file on %s', (_name, more) => {
     show(row(more as Partial<Message>));
     expect(screen.queryByRole('button', { name: /notes\.pdf/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('the sheets of a message with a sealed set', () => {
+  const sealed = () => message({ openedReactions: [{ userId: 'me', revision: 0, emoji: ['👍'], state: 'open' }] });
+  const inKit = (ui: React.ReactElement) =>
+    renderWithProviders(
+      <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+        {ui}
+      </KitProvider>,
+    );
+
+  it('who reacted lists it', async () => {
+    inKit(<ReactionPeopleSheet request={{ message: sealed() }} me="me" emoji={{} as never} onDone={noop} />);
+    expect(await screen.findByRole('region', { name: /👍.*, 1/ })).toBeInTheDocument();
+  });
+
+  it('the actions offer to see it, with my quick reaction pressed', async () => {
+    inKit(<MessageActionsSheet message={sealed()} me="me" communityId="" onDone={noop} onEdit={noop} onShowReactions={noop} />);
+    expect(await screen.findByText('See reactions')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'React with thumbs up' })).toHaveAttribute('aria-pressed', 'true');
   });
 });

@@ -6,7 +6,8 @@ import { e2ee } from '@semaphore-chat/shared';
 import { sealMessage } from '../../../e2ee/crypto';
 import { clearOpened, openMessages } from '../../../e2ee/chat/opener';
 import { bindOpening, retryWaiting } from '../../../e2ee/chat/live';
-import { applyChange, mergeSets, shownReactions, withPending, withoutPending } from '../../../e2ee/chat/reactions';
+import { startResync } from '../../../socket-hub/messageSync';
+import { applyChange, mergeSets, needsSets, shownReactions, withPending, withoutPending } from '../../../e2ee/chat/reactions';
 import { handleSealedReactionChanged } from '../../../socket-hub/handlers/messageHandlers';
 import { mergeRow } from '../../../e2ee/chat/rows';
 import { messageQueryKeyForContext } from '../../../utils/messageQueryKeys';
@@ -138,6 +139,48 @@ describe('after a reconnect', () => {
     // Theirs is older than the one held, mine is newer
     expect(shown(page.messages[0])).toEqual([`🎉:${OTHER_USER}`, `❤️:${USER}`]);
     expect(shown(mergeRow(opened, page.messages[0]))).toEqual([`🎉:${OTHER_USER}`, `❤️:${USER}`]);
+  });
+});
+
+describe('a page read again that shows a lower revision than held', () => {
+  it('takes the server’s set, and leaves what an event brought during the read', async () => {
+    const held_ = await open(row([await set(theirs, ['🎉'], 3), await set(mine, ['👍'], 1)]));
+    load({ ...held_, sentAt: new Date().toISOString() });
+    let answer!: () => void;
+    const page = { data: { messages: [row([await set(theirs, ['👍'], 1), await set(mine, ['👍'], 1)], { sentAt: held().sentAt })] } };
+    vi.mocked(messagesControllerFindAllForGroup).mockReturnValueOnce(
+      new Promise((resolve) => (answer = () => resolve(page as never))) as never,
+    );
+    startResync(client, client.getQueryCache().find({ queryKey: listKey })!);
+    await event(await set(mine, ['❤️'], 2));
+    answer();
+    await vi.waitFor(() => expect(shown(held())).toEqual([`👍:${OTHER_USER}`, `❤️:${USER}`]));
+    expect(held().sealedReactions!.map((one) => one.revision)).toEqual([1, 2]);
+    // And a late event older than what was taken changes nothing
+    await event(await set(theirs, ['😂'], 0));
+    expect(shown(held())).toEqual([`👍:${OTHER_USER}`, `❤️:${USER}`]);
+  });
+});
+
+describe('a waiting set that turns out not to open', () => {
+  it.each(['damaged', 'too_new'] as const)('is marked %s and not read again at a save', async (state) => {
+    const message = row(undefined, { openedReactions: [{ userId: USER, revision: 0, emoji: [], state: 'waiting' }] });
+    const read = mergeSets(
+      { ...message, sealedReactions: [await set(mine, ['👍'])] },
+      { openedReactions: [{ userId: USER, revision: 0, emoji: [], state }] },
+    );
+    expect(read.openedReactions![0].state).toBe(state);
+    expect(needsSets(read)).toBe(false);
+  });
+});
+
+describe('a copy of a row from before a change was done', () => {
+  it('does not bring the pending change back', async () => {
+    const change = { id: 'p', userId: USER, emoji: '👍', add: true };
+    const done = row(undefined);
+    const copy = withPending(done, change);
+    expect(mergeRow(done, copy).pendingReactions).toBeUndefined();
+    expect(mergeRow(copy, done).pendingReactions).toEqual([change]);
   });
 });
 

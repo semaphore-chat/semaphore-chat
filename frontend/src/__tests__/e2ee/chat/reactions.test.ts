@@ -387,6 +387,53 @@ describe('a stored set of mine that does not open', () => {
   });
 });
 
+describe('a set of mine whose key can’t be used', () => {
+  it('refuses, and leaves what is stored as it is, where the key’s header is damaged', async () => {
+    const { a } = await chat();
+    await react(a, [PARTY]);
+    const row = { userId: USER, ...stored.get(USER)! };
+    h.put.mockClear();
+    clearOpened();
+    const key = server.keys[0];
+    configureOpener({
+      keys: async () => [{ ref: key.ref, header: key.header.slice(0, -8), seals: [] }],
+    });
+    const s = screen({ sealedReactions: [row] });
+    expect(await s.press(THUMB)).toBe(words.CANT_REACT);
+    expect(h.put).not.toHaveBeenCalled();
+    expect(s.shown()).toBe('');
+    expect(stored.get(USER)!.sealed).toBe(row.sealed);
+  });
+});
+
+describe('a server that holds less than this tab, as after going back to a backup', () => {
+  it('takes the older set the server holds, and applies the change to that', async () => {
+    await chat();
+    const s = screen();
+    await s.press(PARTY);
+    const old = stored.get(USER)!;
+    await s.press(HEART);
+    stored.set(USER, old);
+    h.put.mockClear();
+    const both = [s.press(THUMB), s.press(PARTY, false)];
+    expect(await Promise.all(both)).toEqual([null, null]);
+    expect(s.shown()).toBe(`${THUMB}:1`);
+    expect(await storedSet()).toEqual({ revision: 2, emoji: [THUMB] });
+  });
+
+  it('starts anew where the server holds no set', async () => {
+    await chat();
+    const s = screen();
+    await s.press(PARTY);
+    await s.press(HEART);
+    stored.delete(USER);
+    expect(await s.press(THUMB)).toBeNull();
+    expect(s.shown()).toBe(`${THUMB}:1`);
+    expect(s.row().sealedReactions).toMatchObject([{ revision: 0 }]);
+    expect(await storedSet()).toEqual({ revision: 0, emoji: [THUMB] });
+  });
+});
+
 describe('the gate', () => {
   const nothingLeft = (s: ReturnType<typeof screen>) => {
     expect(h.put).not.toHaveBeenCalled();
@@ -541,6 +588,47 @@ describe('beside readable reactions', () => {
     });
     expect(await s.press(THUMB)).toBeNull();
     expect(await storedSet()).toEqual({ revision: 0, emoji: [THUMB] });
+  });
+
+  it('reads why and sends sealed where the server knows of the encryption before this device does', async () => {
+    const theirs = new Browser(server);
+    const mine = new Browser(server);
+    browsers.push(theirs, mine);
+    const b = tab(theirs, server.signIn(OTHER_USER), OTHER_USER);
+    await until(b, listed);
+    const a = tab(mine, server.signIn());
+    await until(a, listed);
+    a.openChat(CHAT, OTHER_USER);
+    await until(a, (s) => s.chats[CHAT]?.mode === 'readable' && s.chats[CHAT].checked);
+    // Turned on by the other person, which my device has not heard of
+    await b.setEncryption(CHAT, USER, true);
+    await until(b, encrypted);
+    h.engine = a;
+    const s = screen();
+    s.readable.add.mockRejectedValueOnce({ errorCode: 'CHAT_ENCRYPTED' });
+    expect(await s.press(THUMB)).toBeNull();
+    expect(s.readable.add).toHaveBeenCalledTimes(1);
+    expect(h.put).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes an emoji that is both readable and in my sealed set out of both', async () => {
+    await turnedOff();
+    const s = screen({
+      reactions: [{ emoji: PARTY, userIds: [USER] }],
+      sealedReactions: [{ userId: USER, ...stored.get(USER)! }],
+    });
+    expect(await s.press(PARTY, false)).toBeNull();
+    expect(s.readable.remove).toHaveBeenCalledWith(PARTY);
+    expect(await storedSet()).toEqual({ revision: 1, emoji: [] });
+  });
+
+  it('takes back a readable reaction that was added by the press before', async () => {
+    await turnedOff();
+    const s = screen({ sealedReactions: [{ userId: USER, ...stored.get(USER)! }] });
+    const both = [s.press(THUMB), s.press(THUMB, false)];
+    expect(await Promise.all(both)).toEqual([null, null]);
+    expect(s.readable.remove).toHaveBeenCalledWith(THUMB);
+    expect(s.row().reactions).toEqual([]);
   });
 
   it('sends nothing where it could not be learned that the chat is readable', async () => {
