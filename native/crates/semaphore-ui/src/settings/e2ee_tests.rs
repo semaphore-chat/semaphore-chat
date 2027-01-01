@@ -838,6 +838,16 @@ fn a_press_counts_by_when_it_began(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn escape_closes_a_question_only_once_it_has_stood(cx: &mut TestAppContext) {
+    let page = open(cx, asking(Some(question())));
+    page.with(cx, |_, window, cx| window.press("escape", cx));
+    assert!(taps(&page).is_empty());
+    settle(cx);
+    page.with(cx, |_, window, cx| window.press("escape", cx));
+    assert!(matches!(one_tap(&page).1, E2eeTap::Close { .. }));
+}
+
+#[gpui_kit::test]
 fn a_key_counts_by_when_it_went_down(cx: &mut TestAppContext) {
     let page = open(cx, asking(Some(question())));
     focus_yes(&page, cx);

@@ -1017,11 +1017,15 @@ impl E2eeScreens {
             body = body.child(alert("e2ee-question-error", Severity::Danger, error));
         }
         let close = cx.weak_entity();
-        let closed = question.clone();
+        let (closed, standing) = (question.clone(), guard.standing.clone());
         let mut dialog = Dialog::new("e2ee-question", question.title.clone())
             .focus_body()
             .body(body)
             .on_close(move |_, cx| {
+                // An Escape or a click meant for what was there before does not close it.
+                if !standing.read(cx).ready {
+                    return;
+                }
                 close
                     .update(cx, |this, cx| this.close_question(&closed, cx))
                     .ok();
