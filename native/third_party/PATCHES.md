@@ -186,34 +186,53 @@ too.
 Drop the decorations when gpui-kit exposes them on the textarea itself, and the rest when its fields
 use the primary selection.
 
-## `patches/zbus.patch` and `patches/zbus-4.patch`
+## `patches/zbus-4.patch` and `patches/zvariant-4.patch`
 
-zbus 5.19.0 (`vendor/zbus`) and 4.4.0 (`vendor/zbus-4`), MIT, with what zbus 6.9.0 changed for
+zbus 4.4.0 (`vendor/zbus-4`) and zvariant 4.2.0 (`vendor/zvariant-4`), both MIT, for
+`keyring` 3 with `secret-service` 4. zbus 5 and zvariant 5 come from crates.io with both fixes
+(5.19.1 and 5.15.2 or newer). `rigs/zbus-patch/tests/unknown_fields.rs` tests both fixes in both
+majors, and its `v4` tests fail without the patches. Changes are marked `Semaphore patch`.
+
+**zbus**, what zbus 6.9.0 changed for
 [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724): a received header field with
 a code zbus doesn't know is skipped instead of failing the connection. Code 0 stays an error.
-Marked `Semaphore patch`. `rigs/zbus-patch/tests/unknown_fields.rs` fails
-without it.
 
 | File | Change |
 |---|---|
-| `src/message/field_code.rs` (4: `field.rs`) | `FieldCode` gains `Invalid = 0` and `Unknown`, which takes every other code |
-| `src/message/fields.rs` (4: also `field.rs`) | `Invalid` is an error; `Unknown` is dropped |
+| `src/message/field.rs` | `FieldCode` gains `Invalid = 0` and `Unknown`, which takes every other code; `Invalid` is an error |
+| `src/message/fields.rs` | `Unknown` fields are dropped |
 
 Unlike 6.9.0, the value of an unknown field is still decoded before it is dropped, so one that isn't
 a valid D-Bus value is still an error.
 
-**Advisories don't cover these copies.** `cargo deny` doesn't look a path crate up in the advisory
-database, so a new zbus notice does not fail CI for them. It shows up for zbus 6 users, on
-[rustsec.org/packages/zbus.html](https://rustsec.org/packages/zbus.html) and in zbus's release
-notes. Look there when zbus or a crate that depends on it is bumped, and for each notice check
-whether 5.19.0 and 4.4.0 have the code, and patch these copies if so. The same goes for notices on
-`zbus` found by GitHub's alerts, which may not list a path crate either.
+**zvariant**, what zvariant 5.15.2 changed for
+[RUSTSEC-2026-0741](https://rustsec.org/advisories/RUSTSEC-2026-0741) that applies to 4.2.0:
 
-**When they go.** Once every dependency is on zbus 6.9 or newer, delete the copies, their `series`
-lines, patches, `[patch.crates-io]` entries, `rigs/zbus-patch`'s zbus 4 half and `scripts/check-zbus-patched.sh`.
-Holding them back now: zbus 5 is required by accesskit_unix, atspi, ashpd, ksni, notify-rust, oo7
-and our own crates; zbus 4 by keyring 3 with secret-service 4. The guard fails when a copy is no
-longer used, and when a bump takes a zbus before 6.9 from crates.io again.
+| File | Change |
+|---|---|
+| `src/structure.rs` | Converting a `Structure` to a tuple with more fields returns `Error::IncorrectType` instead of panicking |
+
+- The advisory's memory use (each container of a deserialized `Value` holding its own copy of its
+  signature) is not in 4.2.0: a deserialized signature is reference counted, and every container
+  slices the same one.
+- `zvariant_derive` 4.2.0 generates the same panic for a struct with named fields that derives
+  `Value` or `OwnedValue`. It is not patched: no such struct is compiled against it (zbus 4.4.0,
+  `zbus_names` 3 and `secret-service` 4 derive them on one-field structs only, outside zbus's
+  tests). Patch it too if a dependency on zvariant 4 is added or changed.
+
+**Advisories don't cover these copies.** `cargo deny` doesn't look a path crate up in the advisory
+database, so a new zbus or zvariant notice does not fail CI for them. It shows up for the crates.io
+versions, on [zbus](https://rustsec.org/packages/zbus.html) and
+[zvariant](https://rustsec.org/packages/zvariant.html) at rustsec.org and in zbus's release notes.
+Look there when either, or a crate that depends on them, is bumped, and for each notice check
+whether 4.4.0 or 4.2.0 has the code, and patch these copies if so. The same goes for notices found
+by GitHub's alerts, which may not list a path crate either.
+
+**When they go.** Once nothing depends on zbus 4, delete both copies, their `series` lines, patches,
+`[patch.crates-io]` entries and `rigs/zbus-patch`'s zbus 4 half; `scripts/check-zbus-patched.sh`
+stays until nothing can resolve to a version without either fix. Holding them back now: `keyring` 3
+requires `secret-service` 4, which requires zbus 4. The guard fails when a copy is no longer used,
+and when a bump takes a version without the fix from crates.io.
 
 ## Things learned while writing them
 

@@ -70,9 +70,10 @@ livekit = { path = "third_party/vendor/livekit" }
 webrtc-sys = { path = "third_party/vendor/webrtc-sys" }
 # The libwebrtc prebuilt checked against a pinned sha256 before it is used.
 webrtc-sys-build = { path = "third_party/vendor/webrtc-sys-build" }
-# zbus 5 and 4 with 6.9.0's fix for RUSTSEC-2026-0724; scripts/check-zbus-patched.sh guards them.
-zbus = { path = "third_party/vendor/zbus" }
+# zbus 4 with 6.9.0's fix for RUSTSEC-2026-0724; scripts/check-zbus-patched.sh guards it.
 zbus4 = { package = "zbus", path = "third_party/vendor/zbus-4" }
+# zvariant 4 with the fix for RUSTSEC-2026-0741, under the same guard.
+zvariant4 = { package = "zvariant", path = "third_party/vendor/zvariant-4" }
 
 [profile.dev]
 debug = "line-tables-only"
