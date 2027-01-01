@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -1241,21 +1242,24 @@ private fun SessionLists(
                 session.name,
                 secondary = session.detail,
                 leading = { Icon(Icons.Phone, size = IconSize.Md) },
+                below = e2ee?.takeIf { it.reads }?.let {
+                    { Text(it.text.canRead, variant = TextVariant.Meta, tone = TextTone.Secondary) }
+                },
             )
         }
-        if (e2ee != null) {
-            if (e2ee.reads) Text(e2ee.text.canRead, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = UNDER_ROW)
-            E2eeThisDevice(e2ee, e2eeActions)
-        }
+        if (e2ee != null) E2eeThisDevice(e2ee, e2eeActions)
     }
     SettingsGroup(SettingsText.OTHER_DEVICES) {
         val signedOut = signedOutDevices(e2ee, sessions)
         if (rest.isEmpty() && signedOut.isEmpty()) {
             Text(SettingsText.ALONE, tone = TextTone.Secondary)
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+            // With lines under their names, devices stand further apart.
+            val between = if (e2ee == null) Tokens.Space.Xs else Tokens.Space.Sm
+            Column(verticalArrangement = Arrangement.spacedBy(between)) {
                 rest.forEach { session ->
-                    val row: @Composable () -> Unit = {
+                    val device = e2ee?.devices?.firstOrNull { it.sessionId == session.id }
+                    val row: @Composable ((@Composable ColumnScope.() -> Unit)?) -> Unit = { below ->
                         ListRow(
                             session.name,
                             secondary = session.detail,
@@ -1265,12 +1269,15 @@ private fun SessionLists(
                                     Icons.LogOut,
                                     label = SettingsText.signOutOf(session.name),
                                     onClick = { actions.onAskRevoke(session.id) },
+                                    // Until core says more in the row's note, the removal shows here.
+                                    loading = device != null && device.removing && device.note == null,
                                 )
                             },
                             modifier = Modifier.testTag("session-${session.id}"),
+                            below = below,
                         )
                     }
-                    if (e2ee == null) row() else E2eeSessionRow(e2ee, session, e2eeActions, row)
+                    if (e2ee == null) row(null) else E2eeSessionRow(e2ee, session, e2eeActions, row)
                 }
                 if (e2ee != null) E2eeSignedOutRows(e2ee, sessions, e2eeActions)
             }

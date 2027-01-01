@@ -583,7 +583,9 @@ class SettingsStoreTest {
         val store = signOut(keys, backend)
         assertEquals(listOf("take d-s2", "refetch"), keys.calls)
         assertTrue(backend.revoked.isEmpty())
-        assertTrue(store.model.value.notice!!.positive)
+        // Stored, not yet done: nothing says it is signed out, and the question is closed.
+        assertNull(store.model.value.notice)
+        assertNull(store.model.value.confirm)
     }
 
     @Test
@@ -633,11 +635,40 @@ class SettingsStoreTest {
         store.confirm()
         store.confirm()
         runCurrent()
-        assertEquals(listOf("take d-s2", "take d-s3"), keys.calls)
+        assertEquals(listOf("take d-s2", "take d-s3", "refetch"), keys.calls)
         assertEquals(1, backend.revokedOthers)
         assertEquals("some listed", store.model.value.notice!!.text)
     }
 
+
+    @Test
+    fun signingOutTheOthersCountsTheSessionsThatWereListed() = runTest {
+        val backend = FakeBackend()
+        withSessions(backend)
+        // Core ended both before the server was asked to end the rest.
+        backend.othersCount = 0u
+        val keys = FakeListed()
+        val store = SessionsStore(backend, this, devices = keys).also { it.open(); it.read() }
+        store.askRevokeOthers()
+        store.confirm()
+        runCurrent()
+        assertEquals("Signed out of 2 other devices", store.model.value.notice!!.text)
+        assertEquals("refetch", keys.calls.last())
+    }
+
+    @Test
+    fun theListIsReadAgainAlsoWhenTheRestCannotBeSignedOut() = runTest {
+        val backend = FakeBackend()
+        withSessions(backend)
+        backend.fails = true
+        val keys = FakeListed()
+        val store = SessionsStore(backend, this, devices = keys).also { it.open(); it.read() }
+        store.askRevokeOthers()
+        store.confirm()
+        runCurrent()
+        assertNotNull(store.model.value.confirm!!.error)
+        assertEquals("refetch", keys.calls.last())
+    }
 
     private fun TestScope.sessions(backend: FakeBackend) =
         SessionsStore(backend, this, now = { 1_000_000L + 5 * 60_000 }).also { it.open() }

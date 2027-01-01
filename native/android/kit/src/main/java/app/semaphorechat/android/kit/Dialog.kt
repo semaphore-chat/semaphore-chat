@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.paneTitle
@@ -41,6 +44,9 @@ import app.semaphorechat.android.design.Tokens
 
 /** The dialog's width (`size="sm"` on the web: 400); a narrower screen keeps the page gutter. */
 private val DIALOG_WIDTH = 400.dp
+
+/** The least height scrolling content is given: enough to read what an action is about. */
+private val CONTENT_MIN = 160.dp
 
 /**
  * A box over the screen that asks for a decision (the web kit's `Dialog`): the scrim, then a
@@ -66,6 +72,8 @@ fun Dialog(
      * screen (a list, large text). Not for content that scrolls by itself.
      */
     scroll: Boolean = false,
+    /** On the scrim, before it takes a tap: for one that has to see where a press begins. */
+    scrimModifier: Modifier = Modifier,
     /** Counted in [SheetWatch.dialogs]; false for the one that waits for the others. */
     watched: Boolean = true,
     actions: @Composable ColumnScope.() -> Unit,
@@ -78,7 +86,7 @@ fun Dialog(
         watch?.let { it.dialogs++ }
         onDispose { watch?.let { it.dialogs-- } }
     }
-    Overlay { DialogBody(onClose, title, modifier, description, content, scroll, actions) }
+    Overlay { DialogBody(onClose, title, modifier, description, content, scroll, scrimModifier, actions) }
 }
 
 @Composable
@@ -89,6 +97,7 @@ private fun DialogBody(
     description: String?,
     content: (@Composable ColumnScope.() -> Unit)?,
     scroll: Boolean,
+    scrimModifier: Modifier,
     actions: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -99,39 +108,83 @@ private fun DialogBody(
                 .fillMaxSize()
                 .background(palette.scrim)
                 .clearAndSetSemantics { }
+                .then(scrimModifier)
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClose),
         )
         val shape = RoundedCornerShape(Tokens.Radius.Island)
-        Column(
-            modifier = Modifier
-                .safeDrawingPadding()
-                .padding(horizontal = Tokens.Space.Lg)
-                .widthIn(max = DIALOG_WIDTH)
-                .fillMaxWidth()
-                .background(palette.surface, shape)
-                .border(Tokens.Border.Hairline, if (palette.edged) palette.edge else palette.hairline, shape)
-                // Swallow taps so they don't reach the scrim.
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
-                .semantics { paneTitle = title }
-                .padding(Tokens.Space.Lg),
-            verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
+        val panel = Modifier
+            .safeDrawingPadding()
+            .padding(horizontal = Tokens.Space.Lg)
+            .widthIn(max = DIALOG_WIDTH)
+            .fillMaxWidth()
+            .background(palette.surface, shape)
+            .border(Tokens.Border.Hairline, if (palette.edged) palette.edge else palette.hairline, shape)
+            // Swallow taps so they don't reach the scrim.
+            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
+            .semantics { paneTitle = title }
+        val head: @Composable ColumnScope.() -> Unit = {
+            Text(title, variant = TextVariant.Title, heading = true)
+            if (description != null) Text(description, tone = TextTone.Secondary)
+        }
+        val foot: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) { actions() }
+        }
+        CompositionLocalProvider(
+            LocalKitSurface provides KitSurface.Surface,
+            LocalContentColor provides palette.text,
         ) {
-            CompositionLocalProvider(
-                LocalKitSurface provides KitSurface.Surface,
-                LocalContentColor provides palette.text,
-            ) {
-                Text(title, variant = TextVariant.Title, heading = true)
-                if (description != null) Text(description, tone = TextTone.Secondary)
-                if (scroll && content != null) {
-                    Column(
-                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
-                        content = content,
-                    )
-                } else {
+            if (scroll && content != null) {
+                ScrollingPanel(panel, head, content, foot)
+            } else {
+                Column(panel.padding(Tokens.Space.Lg), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+                    head()
                     content?.invoke(this)
+                    foot()
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) { actions() }
+            }
+        }
+    }
+}
+
+/**
+ * [content] scrolls between [head] and [foot], which stay put. It never gets less than
+ * [CONTENT_MIN]: where the screen is too low for that, the whole panel scrolls, so that no action
+ * stands under content that can't be read.
+ */
+@Composable
+private fun ScrollingPanel(
+    modifier: Modifier,
+    head: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+    foot: @Composable () -> Unit,
+) {
+    BoxWithConstraints(modifier) {
+        val room = constraints.maxHeight
+        Box(Modifier.verticalScroll(rememberScrollState()).padding(Tokens.Space.Lg)) {
+            Layout(
+                contents = listOf(
+                    { Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md), content = head) },
+                    {
+                        Column(
+                            Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
+                            content = content,
+                        )
+                    },
+                    foot,
+                ),
+            ) { (heads, bodies, feet), constraints ->
+                val gap = Tokens.Space.Md.roundToPx()
+                val free = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+                val top = heads.first().measure(free)
+                val bottom = feet.first().measure(free)
+                val left = room - Tokens.Space.Lg.roundToPx() * 2 - top.height - bottom.height - gap * 2
+                val body = bodies.first().measure(free.copy(maxHeight = maxOf(left, CONTENT_MIN.roundToPx())))
+                layout(constraints.maxWidth, top.height + body.height + bottom.height + gap * 2) {
+                    top.placeRelative(0, 0)
+                    body.placeRelative(0, top.height + gap)
+                    bottom.placeRelative(0, top.height + body.height + gap * 2)
+                }
             }
         }
     }

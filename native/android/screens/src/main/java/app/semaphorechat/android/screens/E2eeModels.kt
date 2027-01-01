@@ -58,6 +58,8 @@ data class E2eeDeviceRow(
     val older: E2eeSendOlder? = null,
     /** A tap on it is under way. */
     val busy: Boolean = false,
+    /** It is being taken off the list. */
+    val removing: Boolean = false,
 )
 
 /** A device as a dialog lists it: its whole name, and what else tells it apart. */

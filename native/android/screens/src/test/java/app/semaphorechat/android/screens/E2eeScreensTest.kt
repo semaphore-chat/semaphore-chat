@@ -8,7 +8,22 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -21,6 +36,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.kit.Dialog
 import app.semaphorechat.android.kit.LocalSheetWatch
@@ -28,6 +44,7 @@ import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.SheetWatch
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,6 +74,7 @@ class E2eeScreensTest {
         onYes = { device, revision -> calls += "yes $device $revision" },
         onNo = { calls += "no $it" },
         onUseServerDevices = { calls += "use $it" },
+        onCloseQuestion = { device, revision -> calls += "close $device $revision" },
     )
 
     private fun themed(content: @Composable () -> Unit) =
@@ -109,6 +127,12 @@ class E2eeScreensTest {
         rule.waitForIdle()
         rule.onNodeWithText("abcd", ignoreCase = true).assertDoesNotExist()
         assertEquals(1, calls.size)
+        // Taken: the field is emptied while the dialog stays.
+        taken = true
+        field().performTextInput("efgh")
+        rule.onAllNodesWithText("Use your recovery key").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        rule.onNodeWithText("efgh", substring = true, ignoreCase = true).assertDoesNotExist()
+        assertEquals(2, calls.size)
     }
 
     @Test
@@ -209,5 +233,159 @@ class E2eeScreensTest {
         page(section(E2eeDialog.Choose(listOf(E2eeDeviceChoice("c1", "Old laptop", null, false, "Kept", false)))))
         rule.onNodeWithText("Kept", substring = true).assertExists()
         rule.onNodeWithText("Old laptop", substring = true).assertIsNotEnabled()
+    }
+
+    private fun back() = rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+
+    /** Outside the panel: on the scrim. */
+    private fun scrim(touch: TouchInjectionScope.() -> Unit) = rule.onRoot().performTouchInput(touch)
+
+    private fun frames() = repeat(4) {
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun backAndTheScrimCloseTheQuestionOnlyOnceItHasRested() {
+        rule.mainClock.autoAdvance = false
+        themed { E2eeQuestionDialog(E2EE_ASKING, 500, actions) }
+        frames()
+        back()
+        scrim { click(Offset(5f, 5f)) }
+        rule.mainClock.advanceTimeBy(700)
+        assertEquals(emptyList<String>(), calls)
+        back()
+        scrim { click(Offset(5f, 5f)) }
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(listOf("close d-new 1", "close d-new 1"), calls)
+    }
+
+    @Test
+    fun aPressThatBeginsBeforeTheQuestionHasRestedCountsForNothing() {
+        rule.mainClock.autoAdvance = false
+        themed { E2eeQuestionDialog(E2EE_ASKING, 500, actions) }
+        frames()
+        scrim { down(Offset(5f, 5f)) }
+        rule.mainClock.advanceTimeBy(700)
+        scrim { up() }
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals("on the scrim", emptyList<String>(), calls)
+    }
+
+    @Test
+    fun aPressOnAButtonBegunBeforeItWasEnabledCountsForNothing() {
+        rule.mainClock.autoAdvance = false
+        themed { E2eeQuestionDialog(E2EE_ASKING, 500, actions) }
+        frames()
+        val yes = rule.onNodeWithText("Yes, that's me")
+        yes.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        yes.performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
+    fun aPressHeldWhileTheQuestionChangesCountsForNothing() {
+        var asking by mutableStateOf(E2EE_ASKING)
+        themed { E2eeQuestionDialog(asking, 0, actions) }
+        val yes = rule.onNodeWithText("Yes, that's me")
+        yes.performTouchInput { down(center) }
+        rule.runOnUiThread { asking = E2EE_ASKING.copy(revision = 2) }
+        rule.waitForIdle()
+        yes.performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
+    fun aPressThatSlidOffLeavesNoMarkOnTheNextActivation() {
+        var asking by mutableStateOf(E2EE_ASKING)
+        themed { E2eeQuestionDialog(asking, 0, actions) }
+        val yes = rule.onNodeWithText("Yes, that's me")
+        yes.performTouchInput {
+            down(center)
+            moveTo(Offset(center.x, -400f))
+            up()
+        }
+        rule.runOnUiThread { asking = E2EE_ASKING.copy(revision = 2) }
+        rule.waitForIdle()
+        // As a screen reader does it: no finger.
+        yes.performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        assertEquals(listOf("yes d-new 2"), calls)
+    }
+
+    @Test
+    fun aWindowThatLostFocusMakesTheQuestionRestAgain() {
+        var focused by mutableStateOf(true)
+        val window = object : WindowInfo {
+            override val isWindowFocused get() = focused
+        }
+        rule.mainClock.autoAdvance = false
+        themed { CompositionLocalProvider(LocalWindowInfo provides window) { E2eeQuestionDialog(E2EE_ASKING, 500, actions) } }
+        frames()
+        rule.mainClock.advanceTimeBy(700)
+        val yes = rule.onNodeWithText("Yes, that's me")
+        yes.assertIsEnabled()
+        rule.runOnUiThread { focused = false }
+        frames()
+        yes.assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(700)
+        yes.assertIsNotEnabled()
+        rule.runOnUiThread { focused = true }
+        frames()
+        yes.assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(700)
+        yes.assertIsEnabled()
+    }
+
+    private fun largeFont(content: @Composable () -> Unit) = themed {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f), content = content)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-xhdpi")
+    fun onALowScreenTheQuestionKeepsReadableTextAboveItsButtons() {
+        largeFont { E2eeQuestionDialog(E2EE_ASKING, 0, actions) }
+        // The content's own scroll, inside the panel's.
+        rule.onNode(hasScrollAction() and hasAnyAncestor(hasScrollAction()), useUnmergedTree = true)
+            .assertHeightIsAtLeast(160.dp)
+        rule.onNodeWithText("Yes, that's me").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(listOf("yes d-new 1"), calls)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-xhdpi")
+    fun onALowScreenANewErrorLineIsScrolledTo() {
+        var dialog by mutableStateOf<E2eeDialog>(E2eeDialog.Recover())
+        largeFont { SessionsScreen(sessions, SessionsActions(), {}, section(dialog), actions) }
+        rule.waitForIdle()
+        dialog = E2eeDialog.Recover(line = "That did not work")
+        rule.waitForIdle()
+        // Unmerged: the panel merges its texts, and is itself always displayed.
+        rule.onNodeWithText("That did not work", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aRowsLinesFollowItsDateAndTheNextDeviceStandsApart() {
+        val two = SessionsModel(
+            Load.Ready(listOf(SessionItem("s2", "Firefox", "Yesterday", false), SessionItem("s3", "Desktop", "Today", false))),
+        )
+        val section = E2eeSection(text = TEST_E2EE_TEXT, devices = listOf(E2eeDeviceRow("d2", "s2", listed = true)))
+        themed { SessionsScreen(two, SessionsActions(), {}, section, actions) }
+        fun bounds(text: String) = rule.onNodeWithText(text).getUnclippedBoundsInRoot()
+        val line = bounds(TEST_E2EE_TEXT.canRead)
+        val under = line.top - bounds("Yesterday").bottom
+        val apart = bounds("Desktop").top - line.bottom
+        assertTrue("$under under the date", under <= 1.dp)
+        assertTrue("$apart to the next device", apart >= 12.dp)
+    }
+
+    @Test
+    fun aDeviceBeingRemovedShowsItOnItsSignOut() {
+        page(E2eeSection(text = TEST_E2EE_TEXT, devices = listOf(E2eeDeviceRow("d2", "s2", listed = true, removing = true))))
+        rule.onNodeWithContentDescription("Sign out of Firefox").assertIsNotEnabled()
     }
 }

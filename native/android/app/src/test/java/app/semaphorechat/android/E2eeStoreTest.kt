@@ -37,7 +37,7 @@ import uniffi.semaphore.E2eeWords
 import uniffi.semaphore.ViewKey
 
 /** Each word is its own name, so a test says which one was used. */
-private val WORDS = E2eeWords(
+internal val E2EE_WORDS = E2eeWords(
     rowAsk = "rowAsk",
     answer = "answer",
     canRead = "canRead",
@@ -114,7 +114,7 @@ private val WORDS = E2eeWords(
     done = "done",
 )
 
-private fun aView(
+internal fun aView(
     phase: E2eePhase = E2eePhase.Listed,
     devices: List<E2eeDevice> = emptyList(),
     waiting: List<E2eeWaiting> = emptyList(),
@@ -130,16 +130,19 @@ private fun aView(
 private fun device(id: String, session: String? = "s-$id", thisDevice: Boolean = false, note: String? = null, canSend: Boolean = false) =
     E2eeDevice(id, session, "Device $id", null, E2eeRole.APP, thisDevice, "me", false, note, false, canSend)
 
-private fun question(revision: Int = 1, older: Boolean = true) = E2eeQuestion(
+internal fun question(revision: Int = 1, older: Boolean = true) = E2eeQuestion(
     "new", revision.toULong(), "title", "Phone", null, true, null, "older".takeIf { older }, null,
     "yes", "no", null, null, null, null, E2eeStep.ASK,
 )
 
-private class FakeE2ee : E2eeBackend {
+internal class FakeE2ee : E2eeBackend {
     var view = aView()
     val calls = mutableListOf<String>()
     val answers = mutableMapOf<String, E2eeAnswer>()
     var gate: CompletableDeferred<Unit>? = null
+
+    /** Run once, after [view] has been read and before it is handed over. */
+    var whileReading: (() -> Unit)? = null
 
     private suspend fun run(call: String): E2eeAnswer {
         calls += call
@@ -147,8 +150,12 @@ private class FakeE2ee : E2eeBackend {
         return answers[call.substringBefore(':')] ?: E2eeAnswer.Taken
     }
 
-    override fun view() = view
-    override fun words() = WORDS
+    override fun view(): E2eeView {
+        val read = view
+        whileReading?.also { whileReading = null }?.invoke()
+        return read
+    }
+    override fun words() = E2EE_WORDS
     override fun answerLine(answer: E2eeAnswer) = answer.takeUnless { it == E2eeAnswer.Taken }?.let { "line $it" }
     override fun isTypo(typed: String) = typed == "typo"
     override fun signedOutStillListed(name: String) = "still listed $name"
@@ -507,10 +514,15 @@ class E2eeStoreTest {
     )
 
     @Test
-    fun aRefusedListIsReadAgainSoTheNextPressHandsOverTheNewDoubt() = runTest {
+    fun aRefusedListIsReadAgainSoTheNextPressHandsOverTheNewDoubt() = refused(E2eeAnswer.Doubt)
+
+    @Test
+    fun aStaleListIsReadAgainTheSameWay() = refused(E2eeAnswer.Stale)
+
+    private fun refused(refusal: E2eeAnswer) = runTest {
         val store = store(doubted)
         store.way(E2eeWay.UseServerDevices)
-        backend.answers["useServerDevices"] = E2eeAnswer.Doubt
+        backend.answers["useServerDevices"] = refusal
         backend.gate = CompletableDeferred()
         store.useServerDevices("one")
         runCurrent()
@@ -521,7 +533,7 @@ class E2eeStoreTest {
         val dialog = store.dialog as E2eeDialog.ServerDevices
         assertEquals("two", dialog.doubt)
         assertEquals(listOf("me"), dialog.devices.map { it.id })
-        assertEquals("line ${E2eeAnswer.Doubt}", dialog.line)
+        assertEquals("line $refusal", dialog.line)
         backend.answers["useServerDevices"] = E2eeAnswer.Taken
         store.useServerDevices(dialog.doubt)
         runCurrent()
@@ -613,5 +625,104 @@ class E2eeStoreTest {
         backend.gate!!.complete(Unit)
         runCurrent()
         assertFalse(store.section.ways.single().busy)
+    }
+
+    @Test
+    fun leavingThePageWhileTheKeyIsCheckedKeepsNoKey() = runTest {
+        val store = store(waiting.copy(devices = listOf(device("a"))))
+        store.way(E2eeWay.UseRecoveryKey)
+        backend.gate = CompletableDeferred()
+        backend.answers["recover"] = E2eeAnswer.Full
+        store.submitKey("key")
+        runCurrent()
+        store.hide()
+        assertNull(store.dialog)
+        backend.gate!!.complete(Unit)
+        runCurrent()
+        assertNull(store.dialog)
+        assertEquals("line ${E2eeAnswer.Full}", store.ui.value.said.single().text)
+        store.choose("a")
+        store.removeAndRecover()
+        assertEquals(1, backend.calls.size)
+    }
+
+    @Test
+    fun aFailedAnswerIsSaidWhenThePersonClosedTheQuestionFirst() = runTest {
+        val store = store(aView(question = question()))
+        backend.gate = CompletableDeferred()
+        backend.answers["yes"] = E2eeAnswer.Failed
+        store.yes("new", 1)
+        store.closeQuestion("new", 1)
+        runCurrent()
+        // Core answers the yes before it closes: the view still has the question.
+        backend.gate!!.complete(Unit)
+        runCurrent()
+        assertEquals("line ${E2eeAnswer.Failed}", store.ui.value.said.single().text)
+    }
+
+    @Test
+    fun anAnswerPressedAfterAClosedQuestionIsTheQuestionsToSayAgain() = runTest {
+        val store = store(aView(question = question()))
+        store.closeQuestion("new", 1)
+        backend.answers["yes"] = E2eeAnswer.Failed
+        store.yes("new", 1)
+        runCurrent()
+        assertTrue(store.ui.value.said.isEmpty())
+    }
+
+    @Test
+    fun anOlderViewNeverReplacesANewerOne() = runTest {
+        val store = store(aView(line = "first"))
+        var later: Thread? = null
+        backend.view = aView(line = "older")
+        backend.whileReading = {
+            backend.view = aView(line = "newer")
+            // Another reader, while this one still holds what it read.
+            later = Thread { store.refresh(setOf(ViewKey.E2ee), requested = false) }.also {
+                it.start()
+                it.join(500)
+            }
+        }
+        store.refresh(setOf(ViewKey.E2ee), requested = false)
+        later!!.join()
+        assertEquals("newer", store.section.state!!.text)
+    }
+
+    @Test
+    fun answerIsForgottenOnceTheQuestionWasClosedOrTheAskFailed() = runTest {
+        val entry = E2eeWaiting("new", "s2", "Phone", null, E2eeAsk.ASK, "x")
+        val open = aView(waiting = listOf(entry), question = question())
+        val store = store(open)
+        store.answer("new")
+        runCurrent()
+        store.closeQuestion("new", 1)
+        assertFalse(store.ui.value.asked)
+        store.read(aView(waiting = listOf(entry)))
+        store.read(open)
+        assertFalse("a later question waits like any other", store.ui.value.asked)
+        backend.answers["ask"] = E2eeAnswer.Failed
+        store.answer("new")
+        runCurrent()
+        assertFalse(store.ui.value.asked)
+    }
+
+    @Test
+    fun aNoticeThatComesAgainUnderItsKeyIsShownAgain() = runTest {
+        val with = aView(notices = listOf(E2eeNotice("k", "ready", null, false)))
+        val store = store(with)
+        store.dismiss("k")
+        runCurrent()
+        store.read(aView())
+        store.read(with)
+        assertEquals(listOf("k"), store.ui.value.notices.map { it.key })
+        store.dismiss("k")
+        runCurrent()
+        assertEquals(listOf("dismiss:k", "dismiss:k"), backend.calls)
+    }
+
+    @Test
+    fun aDeviceBeingRemovedSaysSoOnItsRow() = runTest {
+        val store = store(aView(devices = listOf(device("a").copy(removing = true))))
+        assertTrue(store.section.devices.single().removing)
     }
 }

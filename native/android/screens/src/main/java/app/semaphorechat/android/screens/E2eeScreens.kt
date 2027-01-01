@@ -2,13 +2,20 @@
 
 package app.semaphorechat.android.screens
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.State
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
@@ -62,9 +69,6 @@ object E2eeTags {
     const val LISTED = "e2ee-listed"
 }
 
-/** Under a row's text, in line with it. */
-internal val UNDER_ROW = Modifier.padding(start = Tokens.Avatar.Sm + Tokens.Space.Md, end = Tokens.Space.Md)
-
 private fun phoneName(name: String) =
     listOf("android", "iphone", "ipad", "phone", "mobile", "pixel").any { name.contains(it, ignoreCase = true) }
 
@@ -96,13 +100,13 @@ internal fun E2eeThisDevice(section: E2eeSection, actions: E2eeActions) {
     }
 }
 
-/** What a row says under its name and date, and its "Send older messages". */
+/** What a row says under its name and date, and its "Send older messages"; drawn in the row. */
 @Composable
 private fun RowExtras(section: E2eeSection, row: E2eeDeviceRow, name: String, actions: E2eeActions) {
     val words = section.text
-    if (row.waiting) Text(words.rowAsk, variant = TextVariant.Meta, modifier = UNDER_ROW)
-    if (row.listed) Text(words.canRead, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = UNDER_ROW)
-    row.note?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = UNDER_ROW) }
+    if (row.waiting) Text(words.rowAsk, variant = TextVariant.Meta, )
+    if (row.listed) Text(words.canRead, variant = TextVariant.Meta, tone = TextTone.Secondary, )
+    row.note?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary, ) }
     if (row.waiting) {
         val spoken = section.answerFor(name)
         Button(
@@ -111,7 +115,7 @@ private fun RowExtras(section: E2eeSection, row: E2eeDeviceRow, name: String, ac
             variant = ButtonVariant.Primary,
             size = ButtonSize.Sm,
             loading = row.busy,
-            modifier = UNDER_ROW.semantics { contentDescription = spoken },
+            modifier = Modifier.semantics { contentDescription = spoken },
         )
     }
     row.older?.let { older ->
@@ -122,7 +126,7 @@ private fun RowExtras(section: E2eeSection, row: E2eeDeviceRow, name: String, ac
             size = ButtonSize.Sm,
             wrap = true,
             enabled = !older.sending && !row.busy,
-            modifier = UNDER_ROW.semantics { contentDescription = spoken },
+            modifier = Modifier.semantics { contentDescription = spoken },
         )
     }
 }
@@ -133,16 +137,15 @@ internal fun E2eeSessionRow(
     section: E2eeSection,
     session: SessionItem,
     actions: E2eeActions,
-    row: @Composable () -> Unit,
+    row: @Composable (below: (@Composable ColumnScope.() -> Unit)?) -> Unit,
 ) {
     val device = section.devices.firstOrNull { it.sessionId == session.id }
     if (device == null) {
-        row()
+        row(null)
         return
     }
-    Column(modifier = Modifier.testTag(E2eeTags.row(device.id)), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-        row()
-        RowExtras(section, device, session.name, actions)
+    Box(Modifier.testTag(E2eeTags.row(device.id))) {
+        row { RowExtras(section, device, session.name, actions) }
     }
 }
 
@@ -151,21 +154,20 @@ internal fun E2eeSessionRow(
 internal fun E2eeSignedOutRows(section: E2eeSection, sessions: List<SessionItem>, actions: E2eeActions) {
     signedOutDevices(section, sessions).forEach { device ->
         key(device.id) {
-            Column(modifier = Modifier.testTag(E2eeTags.row(device.id)), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-                ListRow(
-                    section.text.signedOutDevice,
-                    leading = { Icon(Icons.Phone, size = IconSize.Md) },
-                    trailing = {
-                        IconButton(
-                            Icons.Trash2,
-                            label = "${section.text.remove} ${section.text.signedOutDevice}",
-                            onClick = { actions.onRemove(device.id) },
-                            loading = device.busy,
-                        )
-                    },
-                )
-                RowExtras(section, device, section.text.signedOutDevice, actions)
-            }
+            ListRow(
+                section.text.signedOutDevice,
+                modifier = Modifier.testTag(E2eeTags.row(device.id)),
+                leading = { Icon(Icons.Phone, size = IconSize.Md) },
+                trailing = {
+                    IconButton(
+                        Icons.Trash2,
+                        label = "${section.text.remove} ${section.text.signedOutDevice}",
+                        onClick = { actions.onRemove(device.id) },
+                        loading = device.busy,
+                    )
+                },
+                below = { RowExtras(section, device, section.text.signedOutDevice, actions) },
+            )
         }
     }
 }
@@ -188,6 +190,19 @@ private fun DeviceBlock(name: String, under: String?, phone: Boolean, thisDevice
             if (thisDevice) Pill(SettingsText.THIS_DEVICE, tone = PillTone.Accent, small = true)
         }
     }
+}
+
+/** An error in a dialog, scrolled to when it appears: on a low screen it may be below the fold. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun NewLine(line: String) {
+    val into = remember { BringIntoViewRequester() }
+    LaunchedEffect(line) {
+        // Once it has its place.
+        withFrameNanos { }
+        into.bringIntoView()
+    }
+    Box(Modifier.bringIntoViewRequester(into)) { Alert(AlertSeverity.Danger, line) }
 }
 
 /** The dialog the person opened, over Settings > Sessions. */
@@ -235,7 +250,7 @@ internal fun E2eeDialogs(section: E2eeSection, actions: E2eeActions) {
             content = {
                 if (dialog.deletesKeys) Alert(AlertSeverity.Warning, words.setUpAgainDeletes, announce = false)
                 Text(words.setUpAgainAsk)
-                dialog.line?.let { Alert(AlertSeverity.Danger, it) }
+                dialog.line?.let { NewLine(it) }
             },
         ) {
             Button(words.cancel, actions.onClose, variant = ButtonVariant.Ghost, fullWidth = true)
@@ -261,7 +276,7 @@ internal fun E2eeDialogs(section: E2eeSection, actions: E2eeActions) {
                     Column(Modifier.testTag(E2eeTags.LISTED), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
                         dialog.devices.forEach { DeviceBlock(it.name, it.detail, phoneName(it.name), it.thisDevice) }
                     }
-                    dialog.line?.let { Alert(AlertSeverity.Danger, it) }
+                    dialog.line?.let { NewLine(it) }
                 },
             ) {
                 Button(words.cancel, actions.onClose, variant = ButtonVariant.Ghost, fullWidth = true)
@@ -321,7 +336,7 @@ private fun RecoverDialog(words: E2eeText, dialog: E2eeDialog.Recover, actions: 
                 onImeAction = submit,
                 modifier = Modifier.testTag(E2eeTags.KEY_FIELD),
             )
-            dialog.line?.let { Alert(AlertSeverity.Danger, it) }
+            dialog.line?.let { NewLine(it) }
         },
     ) {
         Button(words.cancel, actions.onClose, variant = ButtonVariant.Ghost, fullWidth = true)
@@ -359,10 +374,10 @@ private fun StartOverDialog(words: E2eeText, dialog: E2eeDialog.StartOver, actio
                     Skeleton(SkeletonShape.TextLines(2))
                 }
                 E2eeStartStage.Browser -> Text(words.startOverInBrowser)
-                is E2eeStartStage.Failed -> Alert(AlertSeverity.Danger, stage.line)
+                is E2eeStartStage.Failed -> NewLine(stage.line)
                 is E2eeStartStage.Password -> {
                     stage.lost?.let { Alert(AlertSeverity.Warning, it, announce = false) }
-                    stage.line?.let { Alert(AlertSeverity.Danger, it) }
+                    stage.line?.let { NewLine(it) }
                     PasswordField(
                         password,
                         { password = it },
@@ -405,9 +420,12 @@ fun E2eeQuestionDialog(asking: E2eeAsking, guardMs: Long, actions: E2eeActions) 
     val busy = asking.saying || asking.refusing
     // Another device's question is another dialog: focus and presses do not carry over.
     key(asking.device) {
+        // The scrim and Back close it by the same rule as a button.
+        val scrim = pressGuard(ready, asking.revision)
         Dialog(
             open = true,
-            onClose = close,
+            onClose = { if (scrim.allows()) close() },
+            scrimModifier = scrim.modifier,
             title = asking.title,
             scroll = true,
             watched = false,
@@ -424,7 +442,7 @@ fun E2eeQuestionDialog(asking: E2eeAsking, guardMs: Long, actions: E2eeActions) 
                 }
                 asking.warning?.let { Alert(AlertSeverity.Warning, it, announce = false) }
                 asking.note?.let { Alert(if (asking.noteWarning) AlertSeverity.Warning else AlertSeverity.Info, it) }
-                asking.error?.let { Alert(AlertSeverity.Danger, it) }
+                asking.error?.let { NewLine(it) }
             },
         ) {
             asking.done?.let {
@@ -456,6 +474,48 @@ fun E2eeQuestionDialog(asking: E2eeAsking, guardMs: Long, actions: E2eeActions) 
     }
 }
 
+/**
+ * Lets a press through only if it began with [ready] true, on the revision that is still shown.
+ * [modifier] sees where a finger's press begins and ends; a press without one (a screen reader,
+ * Back) needs only [ready].
+ */
+private class PressGuard(private val ready: State<Boolean>, private val revision: State<Long>) {
+    /** The revision the finger's press began on; [EARLY]: before [ready]. Null: no finger. */
+    private var began: Long? = null
+
+    val modifier = Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            began = if (ready.value) revision.value else EARLY
+            try {
+                // The last pass: a click of this press has been handled by then.
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                } while (event.changes.any { it.pressed })
+            } finally {
+                // Slid off or cancelled, it leaves no mark for a later press.
+                began = null
+            }
+        }
+    }
+
+    fun allows(): Boolean {
+        val on = began
+        return ready.value && (on == null || on == revision.value)
+    }
+
+    private companion object {
+        const val EARLY = -1L
+    }
+}
+
+@Composable
+private fun pressGuard(ready: Boolean, revision: Long): PressGuard {
+    val isReady = rememberUpdatedState(ready)
+    val current = rememberUpdatedState(revision)
+    return remember { PressGuard(isReady, current) }
+}
+
 /** A button that takes no press that began before [ready]. */
 @Composable
 private fun GuardedButton(
@@ -467,27 +527,16 @@ private fun GuardedButton(
     loading: Boolean = false,
     enabled: Boolean = true,
 ) {
-    val press = remember { MutableInteractionSource() }
-    val isReady by rememberUpdatedState(ready)
-    // The revision a press began on; 0: it began too early. Null: no press (a screen reader).
-    var began by remember { mutableStateOf<Long?>(null) }
-    val current by rememberUpdatedState(revision)
-    LaunchedEffect(press) {
-        press.interactions.collect { if (it is PressInteraction.Press) began = if (isReady) current else 0L }
-    }
+    val guard = pressGuard(ready, revision)
     Button(
         label,
-        {
-            val on = began
-            began = null
-            if (ready && (on == null || on == revision)) onClick()
-        },
+        { if (guard.allows()) onClick() },
         variant = variant,
         fullWidth = true,
         wrap = true,
         loading = loading,
         enabled = enabled && ready,
-        interactionSource = press,
+        modifier = guard.modifier,
     )
 }
 

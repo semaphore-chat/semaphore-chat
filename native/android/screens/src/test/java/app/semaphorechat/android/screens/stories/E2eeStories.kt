@@ -179,7 +179,7 @@ val E2EE_STORIES: List<Story> = listOf(
     Story("e2ee-sessions-list-loading") { SessionsScreen(SessionsModel(), SessionsActions(), {}, WAITING) },
     Story("e2ee-recover", ALL_STORY_SIZES) { Dialog(E2eeDialog.Recover()) },
     Story("e2ee-recover-typo") { Dialog(E2eeDialog.Recover(line = "That isn't a recovery key. Check for typos.")) },
-    Story("e2ee-recover-replaced-large-font") {
+    Story("e2ee-recover-replaced-large-font", ALL_STORY_SIZES) {
         LargestFont { Dialog(E2eeDialog.Recover(line = "This recovery key was replaced or belongs to another account.")) }
     },
     Story("e2ee-recover-busy") { Dialog(E2eeDialog.Recover(busy = true)) },
@@ -216,7 +216,7 @@ val E2EE_STORIES: List<Story> = listOf(
         LargestFont { Dialog(E2eeDialog.ServerDevices(CHOICES, line = "This changed in the meantime. Check again.")) }
     },
     Story("e2ee-question", ALL_STORY_SIZES) { Question(E2EE_ASKING) },
-    Story("e2ee-question-large-font") { LargestFont { Question(E2EE_ASKING.copy(name = LONG_DEVICE_NAME)) } },
+    Story("e2ee-question-large-font", ALL_STORY_SIZES) { LargestFont { Question(E2EE_ASKING.copy(name = LONG_DEVICE_NAME)) } },
     Story("e2ee-question-saying") { Question(E2EE_ASKING.copy(saying = true, older = false)) },
     Story("e2ee-question-full") {
         Question(

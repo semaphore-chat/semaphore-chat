@@ -18,6 +18,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.semaphorechat.android.kit.LocalSheetWatch
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.E2eeActions
+import app.semaphorechat.android.screens.E2eeDialog
+import app.semaphorechat.android.screens.E2eeStartStage
 import app.semaphorechat.android.screens.E2eeNotices
 import app.semaphorechat.android.screens.E2eeQuestionDialog
 import app.semaphorechat.android.screens.Route
@@ -57,8 +59,11 @@ internal fun e2eeQuestionShown(route: Route, asked: Boolean, inCall: Boolean, ri
 
 /** "New sign-in. Is this you?", over whatever screen is open. Nothing while the server has encrypted chats off. */
 @Composable
-fun E2eeQuestionHost(model: AppModel, route: Route, inCall: Boolean, ringing: Boolean) {
-    val store = model.store.e2ee
+fun E2eeQuestionHost(model: AppModel, route: Route, inCall: Boolean, ringing: Boolean) =
+    E2eeQuestionHost(model.store.e2ee, route, inCall, ringing)
+
+@Composable
+internal fun E2eeQuestionHost(store: E2eeStore, route: Route, inCall: Boolean, ringing: Boolean) {
     val ui by store.ui.collectOnMain()
     val watch = LocalSheetWatch.current
     val asking = ui.asking ?: return
@@ -67,6 +72,12 @@ fun E2eeQuestionHost(model: AppModel, route: Route, inCall: Boolean, ringing: Bo
     if (!e2eeQuestionShown(route, ui.asked, inCall, ringing, covered)) return
     E2eeQuestionDialog(asking, ui.guardMs, remember(store) { e2eeActions(store) })
 }
+
+/** No screenshot, and a blank Recents thumbnail, while a recovery key or a password may be on screen. */
+@Composable
+internal fun E2eeSecureWindow(dialog: E2eeDialog?) = SecureWindow(
+    dialog is E2eeDialog.Recover || (dialog as? E2eeDialog.StartOver)?.stage is E2eeStartStage.Password,
+)
 
 /** Core's notices and how a tap went, among the app-wide rows. */
 @Composable

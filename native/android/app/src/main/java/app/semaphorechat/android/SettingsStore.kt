@@ -497,16 +497,18 @@ class SessionsStore(
             publish()
         }
         scope.launch {
+            var ok = true
             val done: SettingsNotice? = try {
                 when (asked) {
                     is SessionConfirm.One -> signOut(asked)
-                    is SessionConfirm.Others -> signOutOthers()
+                    is SessionConfirm.Others -> signOutOthers(asked.count)
                 }
             } catch (_: CoreException) {
+                ok = false
                 null
             }
             synchronized(lock) {
-                if (done != null) {
+                if (ok) {
                     confirm = null
                     notice = done
                 } else {
@@ -528,9 +530,10 @@ class SessionsStore(
     /**
      * A session whose device is on the encrypted chats' list is taken off it first, which ends the
      * session; where the list can't be changed, the session ends all the same and the person hears
-     * that the device is still on it.
+     * that the device is still on it. Null: the removal is stored and core ends the session once
+     * the server is reached, so nothing is said yet; the device's row shows it is being removed.
      */
-    private suspend fun signOut(asked: SessionConfirm.One): SettingsNotice {
+    private suspend fun signOut(asked: SessionConfirm.One): SettingsNotice? {
         val done = SettingsNotice(SettingsText.signedOutOf(asked.device), positive = true)
         val keys = devices
         val device = keys?.deviceOf(asked.id)
@@ -539,7 +542,7 @@ class SessionsStore(
             return done
         }
         return when (val answer = keys.take(device)) {
-            E2eeAnswer.Taken -> done.also { keys.refetchSessions() }
+            E2eeAnswer.Taken -> null.also { keys.refetchSessions() }
             E2eeAnswer.SessionOnly -> {
                 keys.refetchSessions()
                 SettingsNotice(keys.signedOutStillListed(asked.device), positive = false)
@@ -554,15 +557,27 @@ class SessionsStore(
         }
     }
 
-    private suspend fun signOutOthers(): SettingsNotice {
-        var listed = false
-        devices?.let { keys -> keys.others().forEach { if (keys.take(it) != E2eeAnswer.Taken) listed = true } }
-        val count = backend.revokeOtherSessions().toInt()
+    /**
+     * Every listed device comes off first, then every other session ends. [before] is how many
+     * there were: core may have ended some of them before the server is asked to end the rest.
+     */
+    private suspend fun signOutOthers(before: Int): SettingsNotice {
         val keys = devices
-        return if (listed && keys != null) {
+        val others = keys?.others().orEmpty()
+        if (keys == null || others.isEmpty()) {
+            return SettingsNotice(SettingsText.othersDone(backend.revokeOtherSessions().toInt()), positive = true)
+        }
+        var listed = false
+        try {
+            others.forEach { if (keys.take(it) != E2eeAnswer.Taken) listed = true }
+            backend.revokeOtherSessions()
+        } finally {
+            keys.refetchSessions()
+        }
+        return if (listed) {
             SettingsNotice(keys.someStillListed, positive = false)
         } else {
-            SettingsNotice(SettingsText.othersDone(count), positive = true)
+            SettingsNotice(SettingsText.othersDone(before), positive = true)
         }
     }
 

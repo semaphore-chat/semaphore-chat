@@ -30,7 +30,6 @@ import app.semaphorechat.android.kit.UiEffect
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.EntranceSwitch
 import app.semaphorechat.android.screens.AboutActions
-import app.semaphorechat.android.screens.E2eeDialog
 import app.semaphorechat.android.screens.AboutModel
 import app.semaphorechat.android.screens.AboutScreen
 import app.semaphorechat.android.screens.AboutText
@@ -232,8 +231,7 @@ fun SettingsHost(
             }
             val e2ee = model.store.e2ee
             val keys by e2ee.ui.collectOnMain()
-            // No screenshot, and a blank Recents thumbnail, while a recovery key is on screen.
-            SecureWindow(keys.section?.dialog is E2eeDialog.Recover)
+            E2eeSecureWindow(keys.section?.dialog)
             SessionsScreen(sessions, actions, onBack = model::back, keys.section, remember(e2ee) { e2eeActions(e2ee) })
         }
         SettingsSection.Profile -> ProfileHost(model)

@@ -1693,6 +1693,12 @@ row reads "clips, unread, 2 mentions"; a member row "Samira, admin, keeping the
 server warm". Never put a per-screen `aria-label` on a row instead. Web kit only so
 far.
 
+### Lines under the row
+
+A row whose subject needs more said, or has a small action of its own, draws that under the
+second line, in the same column (`below`). The icon and the trailing button stay beside the first
+two lines. Do not use it on a row that is pressed itself. Android only so far.
+
 ### The row's own actions
 
 A right-click, the Menu key or Shift+F10 opens a Menu of what can be done with the row, at the
@@ -2942,7 +2948,7 @@ confirmation too; keep the safe action first.
 |`actions`|Buttons|none (required)|The buttons, safe action first.|
 |`initialFocus`|a ref|none|Where focus starts instead of the first action, for a dialog whose first step is in its body (a field to type in). GPUI: `focus_body()`, and `aria_note` adds a body line to what describes the dialog.|
 |`size`|`sm`, `md`, `lg`|`sm`|The width. `sm` is 400 pixels, `md` is 560 and `lg` is 1000 (a dialog built around a video or a timeline; web kit only so far). On a narrow screen the dialog keeps the page gutter on both sides.|
-|`scroll`|`dialog`, `body`|`dialog`|What scrolls when the content is taller than the screen: the whole box, or (`body`) only the content, so the title and the actions stay in view. Use `body` for a long form with a Save. Web only so far.|
+|`scroll`|`dialog`, `body`|`dialog`|What scrolls when the content is taller than the screen: the whole box, or (`body`) only the content, so the title and the actions stay in view. Use `body` for a long form with a Save. Web only so far; Android's `scroll` is `body`, and the whole box scrolls where the screen is too low for the content to keep a readable height.|
 
 Stories: `kit-dialog--confirm`, `kit-dialog--with-content`,
 `kit-dialog--phone`, `kit-dialog--confirm-light`,

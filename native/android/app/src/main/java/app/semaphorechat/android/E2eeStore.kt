@@ -158,6 +158,9 @@ class E2eeStore(
     private val running = mutableSetOf<String>()
     private val told = mutableSetOf<String>()
     private val asked = mutableSetOf<String>()
+
+    /** Devices whose question the person closed since they last answered it. */
+    private val closedQuestions = mutableSetOf<String>()
     private var said: List<E2eeSaid> = emptyList()
     private var ids = 0
 
@@ -203,8 +206,9 @@ class E2eeStore(
     /** On the collector, for a signed-in session. */
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
         if (!requested && ViewKey.E2ee !in views && view != null) return
-        val read = backend.view()
+        // Read under the lock, so that a view never replaces one read after it.
         synchronized(lock) {
+            val read = backend.view()
             view = read
             follow(read)
             publish()
@@ -222,6 +226,7 @@ class E2eeStore(
         running.clear()
         told.clear()
         asked.clear()
+        closedQuestions.clear()
         said = emptyList()
         state.value = E2eeUi()
     }
@@ -235,6 +240,8 @@ class E2eeStore(
         }
         asked.retainAll(view.waiting.map { it.id }.toSet() + listOfNotNull(question))
         if (view.older !is E2eeOlder.Back) olderClosed = false
+        // A notice that is gone may come again under the same key, and is then new.
+        told.retainAll(view.notices.map { it.key }.toSet())
         val open = own ?: return
         val has = { way: E2eeWayOut -> way in view.waysOut }
         val stays = when (val dialog = open.dialog) {
@@ -311,7 +318,12 @@ class E2eeStore(
     /** "Answer" on a waiting device's row. */
     fun answer(device: String) {
         synchronized(lock) { asked.add(device) }
-        onRow(device, { ask(device) }) { if (it != E2eeAnswer.Taken) sayAnswer(it, device) }
+        onRow(device, { ask(device) }) {
+            if (it != E2eeAnswer.Taken) {
+                asked.remove(device)
+                sayAnswer(it, device)
+            }
+        }
     }
 
     fun sendOlder(device: String) = onRow(device, { sendOlder(device) }) { if (it != E2eeAnswer.Taken) sayAnswer(it, device) }
@@ -374,9 +386,13 @@ class E2eeStore(
         publish()
     }
 
-    /** The page went off screen without being left: the key does not stay behind. */
+    /**
+     * The page went off screen without being left: the key does not stay behind, typed, being
+     * checked or held for the choice. How a check under way goes is still said.
+     */
     fun hide(): Unit = synchronized(lock) {
-        if (own?.dialog !is E2eeDialog.Choose) return
+        val dialog = own?.dialog
+        if (dialog !is E2eeDialog.Recover && dialog !is E2eeDialog.Choose) return
         drop()
         publish()
     }
@@ -566,17 +582,26 @@ class E2eeStore(
     private fun onQuestion(device: String, button: E2eeBusy, call: suspend E2eeBackend.() -> E2eeAnswer) {
         val mine = device to button
         pressed = mine
+        closedQuestions.remove(device)
         publish()
         tap(call) { answer ->
             if (pressed == mine) pressed = null
             // The question says its own errors; one closed or replaced meanwhile is said here.
-            if (answer != E2eeAnswer.Taken && answer != E2eeAnswer.Stale && reread().question?.device != device) {
+            // Core answers this before it closes the question, so the view may still show it.
+            if (answer != E2eeAnswer.Taken && answer != E2eeAnswer.Stale &&
+                (device in closedQuestions || reread().question?.device != device)
+            ) {
                 sayAnswer(answer, device)
             }
         }
     }
 
-    fun closeQuestion(device: String, revision: Long) = tap({ closeQuestion(device, revision) }) {}
+    fun closeQuestion(device: String, revision: Long): Unit = synchronized(lock) {
+        closedQuestions.add(device)
+        asked.remove(device)
+        publish()
+        tap({ closeQuestion(device, revision) }) {}
+    }
 
     // ----- notices -------------------------------------------------------------------------------
 
@@ -688,6 +713,7 @@ class E2eeStore(
                     else -> null
                 },
                 busy = device.removing || device.id in running,
+                removing = device.removing,
             )
         }
         val waiting = view.waiting.filter { entry -> rows.none { it.id == entry.id } }.map {
