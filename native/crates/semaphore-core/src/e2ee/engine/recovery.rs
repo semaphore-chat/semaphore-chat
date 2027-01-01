@@ -615,15 +615,17 @@ mod tests {
     #[test]
     fn debug_text_says_nothing_of_the_draft() {
         let key = RecoveryKey::new(&mut |out: &mut [u8]| out.fill(7));
-        let mut drafts = Drafts::default();
-        drafts.draft = Some(Box::new(Draft {
-            number: 1,
-            key,
-            replaces: Some("old".into()),
-            id: "new".into(),
-            sent: true,
-            refused: false,
-        }));
+        let drafts = Drafts {
+            draft: Some(Box::new(Draft {
+                number: 1,
+                key,
+                replaces: Some("old".into()),
+                id: "new".into(),
+                sent: true,
+                refused: false,
+            })),
+            ..Drafts::default()
+        };
         assert_eq!(format!("{drafts:?}"), "Recovery(..)");
     }
 }
