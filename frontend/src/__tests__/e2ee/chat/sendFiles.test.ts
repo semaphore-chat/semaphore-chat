@@ -270,7 +270,7 @@ describe('a file of an encrypted chat', () => {
     const { subscribePendingUploads } = await import('../../../utils/pendingUploadStore');
     const stop = subscribePendingUploads(() => {
       const status = pending()?.files[0]?.status;
-      if (status && states.at(-1) !== status) states.push(status);
+      if (status && states[states.length - 1] !== status) states.push(status);
     });
     expect(await go([secret()])).toEqual({ success: true });
     await vi.waitFor(() => expect(uploads).toHaveLength(1));
@@ -515,7 +515,7 @@ describe('a file of an encrypted chat', () => {
 
 describe('encrypted uploads never go into a readable message', () => {
   const refs1 = [{ id: 'f', key: 'k', hash: 'h', name: NAME, mime: 'text/plain', size: 1 }];
-  const withFiles = { ...payload(), attachments: [], clientNonce: 'nonce-1', files: refs1 };
+  const withFiles = { directMessageGroupId: CHAT, spans: payload().spans, clientNonce: 'nonce-1', files: refs1 };
 
   it('not over the socket where encrypted chats are off by then', async () => {
     chatIs('readable');

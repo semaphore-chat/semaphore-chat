@@ -28,7 +28,7 @@ export class FileReadError extends Error {
 }
 
 /** Files picked for an encrypted chat: they never go anywhere readable. */
-let bound = new WeakSet<File>();
+const bound = new WeakSet<File>();
 export function bindFiles(files: readonly File[]): void {
   for (const file of files) bound.add(file);
 }

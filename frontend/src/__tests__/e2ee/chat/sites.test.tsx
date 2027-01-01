@@ -7,7 +7,7 @@ import { useShareClip } from '../../../data/clips';
 import { useReplayCapture } from '../../../data/replayCapture';
 import { useMessageActions } from '../../../data/chat/useMessageActions';
 import { resetAttachmentSendsForTests, sendMessageWithAttachments, type AttachmentSendRuntime } from '../../../utils/attachmentSend';
-import { listPendingUploads, resetPendingUploadsForTests } from '../../../utils/pendingUploadStore';
+import { resetPendingUploadsForTests } from '../../../utils/pendingUploadStore';
 import { VoiceSessionType } from '../../../contexts/VoiceContext';
 import { createMessage, createTestQueryClient, createTestWrapper } from '../../test-utils';
 
