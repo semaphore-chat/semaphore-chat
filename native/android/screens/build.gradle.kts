@@ -62,6 +62,8 @@ android.testOptions.unitTests.all { test ->
         layout.projectDirectory.file("../../docker/Dockerfile.build"),
     ).withPropertyName("vectorsAndImage").withPathSensitivity(PathSensitivity.RELATIVE)
     test.systemProperty("roborazzi.test.record", "true")
+    // Every story renders in one JVM, and the wide sizes' pictures are large: the default heap is too small.
+    test.maxHeapSize = "2g"
     providers.gradleProperty("semaphore.shotsDir").orNull?.let {
         test.systemProperty("semaphore.shotsDir", it)
         test.outputs.upToDateWhen { false }
