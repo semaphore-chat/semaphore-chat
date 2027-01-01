@@ -985,9 +985,30 @@ impl State {
             .filter(move |device| self.is_removing(device) && active.contains_key(device.as_str()))
     }
 
+    /// 2.2: no note for a device that is being removed or got a No.
+    fn drop_unwanted_notes(&mut self) {
+        let unwanted: Vec<Id> = self
+            .todo
+            .iter()
+            .filter_map(|task| match &task.action {
+                Action::WriteNote { device }
+                    if self.is_removing(device) && !off("no_note_while_removing")
+                        || self.own.refused.contains(device) && !off("no_note_while_refused") =>
+                {
+                    Some(device.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        self.drop_tasks(
+            |action| matches!(action, Action::WriteNote { device } if unwanted.contains(device)),
+        );
+    }
+
     /// 2.2, "Goals make tasks": at the end of every event.
     fn goals(&mut self) {
         self.refusals();
+        self.drop_unwanted_notes();
         let mut wanted = Vec::new();
         if self.readable_keys() {
             for device in self.removing_active() {

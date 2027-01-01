@@ -7,6 +7,93 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-28
+
+**Sign in with a code, custom invite links, and several servers in the desktop app.** Sign in on a new device with a QR code or eight-letter code shown by one you are already signed in on, give each community its own readable invite link, pick an entrance sound for voice channels, set each channel's voice quality, and use several servers at once in the desktop app. The desktop capture dialog has a new replay trimmer.
+
+### ⚠️ Breaking changes / upgrade checklist
+
+- **Back up the database before you update.** There are 14 database migrations, all quick: (#1795, #1800, #1801, #1815, #1818, #1838, #1843, #1852, #1854, #1858, #1863)
+  - sign-in with a code, custom invite links, voice channel bitrate and entrance sounds
+  - keeping your voice out of replays, and a flag on clips that contain voices
+  - groundwork for encrypted direct messages, switched off: device lists, sending keys and handover notes, sealed messages with their rules and indexes, sealed reactions and encrypted attachments. The new tables stay empty.
+- **Update the server first.** The desktop and Android apps still need a server on 0.16.0 or newer. Code sign-in, custom invite links, entrance sounds and voice channel bitrate need a server on 0.19.0.
+- **No new environment variables and no proxy changes are required.** Saved replay clips have a new default folder: when `REPLAY_CLIPS_PATH` is not set, new clips go in `replays` inside `FILE_UPLOAD_DEST` (on the Compose images, `/app/backend/uploads/replays`) instead of `/app/uploads/replays`, so they survive updates. The install examples now set `REPLAY_CLIPS_PATH`; if your Compose file has `REPLAY_SEGMENTS_PATH` but no `REPLAY_CLIPS_PATH`, follow the copy steps in the docs before updating. Clips saved earlier stay where they are. (#1860, #1812)
+- **Sign-in with a code is on by default.** The server's public address must be reachable from phones (not `localhost`). Admins can turn it off under Admin > Sign-in. (#1801)
+
+### Security
+
+- Call tokens carry no permission for data messages. (#1872)
+- Image and video tools run with fixed limits for memory, time and output. A file that can't be read within them gets no preview, and very large 10-bit (8K) videos get no preview. A soundboard upload answers "try again" when the server is busy with other media. (#1798)
+- Password sign-in counts every try toward the rate limit before checking the password. Tries sent at once past the limit are answered 429. (#1850)
+- The Linux desktop app skips unknown D-Bus header fields in both versions of its D-Bus library. (#1875)
+
+### Added
+
+#### Sign-in
+
+- **Sign in with a code shown by a device you are already signed in on** on web, desktop and Android. Settings > Sessions > Sign in on your phone shows a QR code, the server's address and eight letters. The new device scans the QR code (Android, or the browser on HTTPS), opens the link, or types the letters; both screens show six digits to compare, and you approve or refuse on the signed-in device. (#1801, #1805, #1806, #1820, #1821, #1827, #1832, #1844)
+- **The "Sign in with a code" switch** under Admin > Sign-in is on by default, on web, desktop and Android. (#1820, #1821, #1832)
+- **New sign-in notices:** a password or provider sign-in from a device new to the account shows "signed in on another device" on the account's other sessions. Connecting a sign-in provider says a provider was connected and where to disconnect it. After signing in with a code, the apps show the account's name and username. (#1850)
+
+#### Invites
+
+- **Custom invite links:** a community can have one readable invite link such as `https://chat.example.com/#/join/our-name`, with no expiry and no use limit. Community settings > Invites shows the link, how many people joined through it and who it lets in; people who can edit the community and create invites can set, change or turn it off on web, desktop and Android. On an open server, new people can register through it; on an invite-only or closed server, it joins people who already have an account. (#1818, #1830, #1837, #1840, #1849)
+
+#### Calls and voice
+
+- **Entrance sounds:** pick one of a community's soundboard sounds to play when you join its voice channels, preview it, and turn other people's entrance sounds off under Settings > Voice & video on web, desktop and Android. Your own entrance plays for you too, and blocked people's entrance sounds stay silent. (#1854, #1856, #1859, #1861, #1862)
+- **Voice channel bitrate:** a voice channel's settings have a Bitrate field from 8 to 384 kbps. Everyone in the channel sends voice at that rate, and a change reaches a call already in progress on web, desktop and Android. Left empty, each person's own Voice & video quality applies. (#1815, #1833)
+- **Settings > Privacy has "Keep my voice out of replays"** on the web and Android, ready for a later release: replays don't record voices yet. (#1795, #1804, #1809)
+
+#### Desktop app
+
+- **Several servers in one desktop app:** add a server from All communities or Settings, and remove one from its menu; each server keeps its own account, events, notifications, calls and place. With two or more servers there is one inbox, a friends page grouped by server, grouped settings, pinned communities from all servers in the dock (up to six, drag to reorder), and a notification switch for each server. Android and the web app remain signed in to one server at a time. (#1811, #1841, #1855)
+
+#### Replays
+
+- **New replay trimmer in the desktop capture dialog:** drag the picture to look around, choose Last 30 s, 1 min or 5 min, and move two ends and a playhead on a zoomable timeline with Start here, Play and End here. Space plays and I and O set the start and end. Capture takes the replay as it was when the dialog opened or when Last was last pressed. The old trim view, the 2, 10, 15 and 20 minute choices, loop and Refresh are gone. With no preview, the server's recorder sends the last minute in place of 30 seconds, and the button says "Capture 1 min." (#1836)
+
+### Changed
+
+- **Answering a call is green in every theme,** including themes with a red accent. Answer uses a new positive button style on web, desktop and Android. (#1796)
+- **Saved replay clips go in `replays` inside `FILE_UPLOAD_DEST` by default** when `REPLAY_CLIPS_PATH` is not set, so they survive updates. Clips saved earlier are still found where they were saved. (#1860)
+- **Docs:** updated install and backup steps, sign-in with a code, the desktop and Android pictures, and the license FAQ removed. (#1808, #1812, #1816, #1845)
+- Internal changes: tests, refactors, groundwork and CI (#1787, #1831, #1878, #1886); groundwork for encrypted direct messages, switched off (#1766, #1834, #1835, #1838, #1839, #1843, #1848, #1852, #1857, #1858, #1863, #1864, #1866, #1867, #1868, #1869, #1871, #1873, #1876, #1877, #1879, #1881, #1882, #1883, #1884, #1885); groundwork for replays recorded on your own computer, switched off (#1799, #1800, #1803, #1810, #1817, #1819, #1822, #1846, #1853); the project website, not public yet (#1823, #1825, #1842, #1874)
+
+### Fixed
+
+#### All apps
+
+- iPhone photos stored as tiled HEIC get a thumbnail and their right dimensions. (#1802)
+- Invites follow the account and community they belong to: an invite made by someone banned from the server answers as an invalid invite while the ban lasts, and works again when the ban is lifted or runs out. A community the creator is banned from is left out. Deleting an account disables the invites it made, and deleting a community deletes invites that named only it. (#1814)
+
+#### Desktop and Android apps
+
+- A later failed read of appearance settings keeps the answer already shown, so pictures from other sites stay as they were and Settings > Privacy keeps its rows. (#1817)
+
+#### Web app
+
+- A new iPhone Home Screen app or Mac Dock app of Semaphore Chat shows the sign-in page instead of using Safari's copied session, so Safari stays signed in; after one sign-in the app has its own session. (#1807)
+
+#### Desktop app
+
+- Mute, unmute and a moderator's mute reach the server in order, so the last change is the state the server keeps and the microphone doesn't show open while the server has it muted. (#1851)
+
+#### Android app
+
+- The entrance sound sheet shows sounds that arrive while it opens. (#1880)
+- A window that changes size while a channel is being picked no longer opens a channel by itself. (#1865)
+- Calls send no data messages of their own (LiveKit's call metrics are off), so a call does a little less work in the background. (#1870)
+
+### Upgrade notes
+
+1. **Back up the database.** Then pull the new images (or upgrade the chart). The 14 migrations run with the update. If an encrypted-message index migration is interrupted, follow the commands at the top of its `migration.sql`, then run the migrations again.
+2. Update the apps after the server: the desktop and Android apps offer the update themselves.
+3. Docker Compose installs without `REPLAY_CLIPS_PATH`: new clips go in the uploads folder by themselves. To keep clips saved earlier across container updates, follow the copy steps in the docs before you update.
+4. To sign in with a code, the server's public address must be reachable from phones; `localhost` does not work. Admins can turn it off under Admin > Sign-in.
+5. Voice channels keep each person's own voice quality until a bitrate is set.
+
 ## [0.18.0] - 2026-12-26
 
 **Themes, sign-in with your own provider, and larger files.** Pick from 33 themes or your own colors on web, desktop and Android, let people sign in through your identity provider, and send files up to about 2 GB.

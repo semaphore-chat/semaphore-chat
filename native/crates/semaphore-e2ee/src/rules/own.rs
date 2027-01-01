@@ -664,7 +664,7 @@ impl State {
         }
     }
 
-    /// 2.7, `BadSeal`.
+    /// 2.7, `BadSeal`. Past the limit of counted keys, another one's seal is not deleted.
     pub(super) fn bad_seal(&mut self, key: Mark) {
         if !self.own.bad_seals.contains_key(&key) && self.own.bad_seals.len() >= cap(MAX_BAD_KEYS) {
             return;

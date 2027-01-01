@@ -301,6 +301,8 @@ class TwoServersRobolectricTest {
         ConnectionDemand.need(app, INSTANCE_DEFAULT, urlA)
         ConnectionDemand.need(app, b, urlB)
         ConnectionDemand.release(app, b)
+        assertTrue(ConnectionDemand.needed(INSTANCE_DEFAULT))
+        assertEquals(false, ConnectionDemand.needed(b))
         val started = generateSequence { shadowOf(app).nextStartedService }.toList()
         assertTrue(started.none { it.action == ConnectionService.ACTION_STOP })
         assertEquals("Connected to 2 servers", ConnectionService.titleOf("a.example.test", 2))

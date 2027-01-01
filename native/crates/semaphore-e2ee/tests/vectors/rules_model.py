@@ -354,6 +354,9 @@ class Rules:
     def goals(self):
         self.refusals()
         own, todo = self.own, []
+        # No note for a device that is being removed or got a No.
+        self.drop(lambda a: a["type"] == "write_note"
+                  and (self.is_removing(a["device"]) or a["device"] in own["refused"]))
         if self.readable_keys():
             todo += [("remove_entry", {"device": d}) for d in self.removing_active()]
             if self.vouches():
@@ -1280,8 +1283,8 @@ class Rules:
         if found["too_new"]:
             return "too_new"
         tries = self.own["bad_seals"]
-        # Past the limit of bad keys, a key that is not among them is out of tries.
-        if tries[key] > BAD_SEAL_TRIES if key in tries else len(tries) >= CAP_BAD:
+        # A seal that opens wins over the count; a key that is not counted has no tries used.
+        if not found["sealed"] and tries.get(key, 0) > BAD_SEAL_TRIES:
             return "damaged"
         if (self.own["unreadable"] or self.own["status"] not in ("listed", "stopped")
                 or not found["author_known"] or not found["sealed"]):

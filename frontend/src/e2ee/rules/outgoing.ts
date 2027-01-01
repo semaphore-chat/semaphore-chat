@@ -22,7 +22,6 @@ import {
   personReplace,
   recordPoint,
 } from './model';
-import { MAX_BAD_KEYS } from './limits';
 import {
   chatEntry,
   meet,
@@ -43,7 +42,6 @@ import {
   mapDelete,
   mapGet,
   mapSet,
-  mapSize,
   newStringMap,
   sameValue,
   type Answer,
@@ -201,6 +199,7 @@ export type Opening = 'open' | 'waiting' | 'too_new' | 'damaged';
 /** What the readers found for a row. */
 export interface Seals {
   author_known: boolean;
+  /** There is a seal of the key for this device, and it opens. */
   sealed: boolean;
   too_new: boolean;
   damaged: boolean;
@@ -679,9 +678,10 @@ export function opening(
   found: Seals,
 ): Opening {
   if (found.too_new) return 'too_new';
+  // A seal that opens wins over the count, and a key that is not counted has
+  // no tries used.
   const tries = mapGet(state.own.bad_seals, key);
-  const full = mapSize(state.own.bad_seals) >= MAX_BAD_KEYS;
-  if (tries !== undefined ? tries > BAD_SEAL_TRIES : full) {
+  if (!found.sealed && tries !== undefined && tries > BAD_SEAL_TRIES) {
     return 'damaged';
   }
   if (

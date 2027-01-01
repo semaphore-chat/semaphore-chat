@@ -248,7 +248,7 @@ describe('opening', () => {
     expect(openedOf(row.id)).toBeUndefined();
   });
 
-  it('counts the rules’ word on a key also once the key is held', async () => {
+  it('opens with a key that opened before, whatever was counted for it', async () => {
     await open(await world.row(key, 'first'));
     world.deps.load.mockImplementation(async (user) => {
       const loaded = await world.mine.store.load(user);
@@ -260,7 +260,7 @@ describe('opening', () => {
     });
     const [after] = await open(await world.row(key, 'second'));
     world.deps.load.mockImplementation((user) => world.mine.store.load(user));
-    expect([after.sealedState?.state, textOf(after)]).toEqual(['damaged', '']);
+    expect([after.sealedState?.state, textOf(after)]).toEqual(['open', 'second']);
   });
 
   it('keeps no key that was opened after sign-out', async () => {
