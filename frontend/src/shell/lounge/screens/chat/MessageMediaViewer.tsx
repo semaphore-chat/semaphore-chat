@@ -5,12 +5,13 @@
  * focus returns to the picture that opened it. A picture of an encrypted message is opened here, never by an address.
  */
 import { useEffect, useState, type JSX } from 'react';
+import { shownAttachments } from '../../../../data/chat/messageRowModel';
 import { MediaViewer } from '../../../../kit';
 import { isLargeFile, useAttachmentBusy, viewableImages, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
 import { useAuthenticatedFile } from '../../../../hooks/useAuthenticatedFile';
 import { useVideoUrl } from '../../../../hooks/useVideoUrl';
 import { useSealedFile } from '../../../../data/chat/useSealedFile';
-import { isSealedFileId } from '../../../../e2ee/chat/files';
+import { isSealedFileId, keepFiles } from '../../../../e2ee/chat/files';
 import { ensureFileReachable } from '../../../../utils/fileDownload';
 import { downloadBlob } from '../../../../utils/format';
 import { saveFile, usesShareSheet } from '../../../../utils/saveFile';
@@ -53,7 +54,12 @@ async function share(fileId: string, filename: string): Promise<void> {
 }
 
 function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerRequest }): JSX.Element {
-  const images = viewableImages(request.message.attachments);
+  const images = viewableImages(shownAttachments(request.message));
+  // Before the load below, which needs the ref
+  const { id: messageId, sealedFiles } = request.message;
+  useEffect(() => {
+    if (sealedFiles) keepFiles(messageId, sealedFiles);
+  }, [messageId, sealedFiles]);
   const [index, setIndex] = useState(() => Math.max(0, images.findIndex((f) => f.id === request.fileId)));
   const [open, setOpen] = useState(true);
   const current = images[index];
@@ -86,7 +92,7 @@ function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerR
   const address = useVideoUrl(answer?.there ? largeId : null);
   const busy = useAttachmentBusy(opener, current?.id ?? '');
   const { blobUrl, error } = useAuthenticatedFile(large || sealed ? null : (current?.id ?? null), { fetchBlob: true, fetchMetadata: false });
-  const opened = useSealedFile(sealed ? current.id : null, 'file', true);
+  const opened = useSealedFile(sealed ? current.id : null, 'file', true, { press: true });
   // Only bytes that are a picture are drawn
   const sealedSrc = opened.status === 'ready' && opened.type.startsWith('image/') ? opened.url : undefined;
   const sealedFailed = opened.status === 'failed' || (opened.status === 'ready' && sealedSrc === undefined);

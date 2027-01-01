@@ -4,6 +4,11 @@ import { CHUNK_LEN } from '../../../e2ee/crypto/file';
 import {
   clearFiles,
   fileState,
+  hurryFile,
+  keepFiles,
+  MAX_CACHED_BYTES,
+  MAX_REFS,
+  STALL_MS,
   fileUrl,
   forgetFiles,
   holdFile,
@@ -18,7 +23,7 @@ import {
 import { saveFile } from '../../../utils/saveFile';
 import { jpeg, png, storedFile, text, webp, type Stored } from './fileBytes';
 
-const served = vi.hoisted(() => ({ fetch: vi.fn<(url: string) => Promise<Response>>() }));
+const served = vi.hoisted(() => ({ fetch: vi.fn<(url: string, init?: RequestInit) => Promise<Response>>() }));
 vi.mock('../../../utils/authenticatedFetch', () => ({ fetchWithSession: served.fetch }));
 
 const files = new Map<string, Stored['stored']>();
@@ -235,5 +240,190 @@ describe('what a row is given', () => {
       expect.objectContaining({ id: sealedFileId('m', ref.id), filename: 'gnp.exe', fileType: 'IMAGE', width: 40, height: 30 }),
       expect.objectContaining({ filename: 'File', mimeType: 'application/pdf', fileType: 'OTHER', width: null }),
     ]);
+  });
+});
+
+/** Every request stays open until the test answers it. */
+function heldServer() {
+  const asked: { id: string; signal: AbortSignal; answer: () => void }[] = [];
+  served.fetch.mockImplementation((url, init) => {
+    const id = url.split('/').pop()!;
+    return new Promise((resolve) => asked.push({ id, signal: init!.signal!, answer: () => resolve(new Response(files.get(id))) }));
+  });
+  return asked;
+}
+
+const tick = () => new Promise((done) => setTimeout(done, 5));
+const many = async (count: number) => Promise.all(Array.from({ length: count }, () => storedFile(png(1, 1))));
+const stubPointer = (coarse: boolean) =>
+  vi.stubGlobal('window', { matchMedia: (query: string) => ({ matches: coarse && query.includes('pointer: coarse') }) });
+
+describe('how many load at once', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    [false, 3],
+    [true, 1],
+  ])('on a touch device (%s): %i, the rest in the order asked', async (coarse, most) => {
+    stubPointer(coarse);
+    const stored = await many(5);
+    const ids = message('m', ...stored);
+    const asked = heldServer();
+    const opening = ids.map((id) => openFile(id, 'file'));
+    expect(asked).toHaveLength(most);
+    for (let n = 0; n < 5; n++) {
+      asked[n].answer();
+      await opening[n];
+      await tick();
+    }
+    expect(asked.map((one) => one.id)).toEqual(stored.map((one) => one.ref.id));
+  });
+
+  it('puts a pressed one ahead of those that load by themselves, after earlier presses', async () => {
+    stubPointer(true);
+    const stored = await many(5);
+    const ids = message('m', ...stored);
+    const asked = heldServer();
+    const opening = ids.slice(0, 3).map((id) => openFile(id, 'file'));
+    opening.push(openFile(ids[3], 'file', { press: true }), openFile(ids[4], 'file'));
+    hurryFile(ids[4], 'file');
+    for (let n = 0; n < 5; n++) {
+      asked[n].answer();
+      await tick();
+    }
+    await Promise.all(opening);
+    expect(asked.map((one) => one.id)).toEqual([0, 3, 4, 1, 2].map((n) => stored[n].ref.id));
+  });
+});
+
+describe('a load nobody waits for', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is canceled when the last one gives up, and never starts if it was still waiting', async () => {
+    stubPointer(true);
+    const ids = message('m', ...(await many(3)));
+    const asked = heldServer();
+    const [one, two, waiting] = [new AbortController(), new AbortController(), new AbortController()];
+    const first = openFile(ids[0], 'file', { signal: one.signal });
+    const second = openFile(ids[0], 'file', { signal: two.signal });
+    const queued = openFile(ids[1], 'file', { signal: waiting.signal });
+    const next = openFile(ids[2], 'file');
+    waiting.abort();
+    await expect(queued).rejects.toBeDefined();
+    expect(fileState(ids[1], 'file')).toEqual({ status: 'idle' });
+    one.abort();
+    await expect(first).rejects.toBeDefined();
+    expect(asked[0].signal.aborted).toBe(false);
+    two.abort();
+    await expect(second).rejects.toBeDefined();
+    expect(asked[0].signal.aborted).toBe(true);
+    expect(fileState(ids[0], 'file')).toEqual({ status: 'idle' });
+    await tick();
+    // The place is free for the one behind, and the one given up on was never asked for
+    expect(asked).toHaveLength(2);
+    asked[1].answer();
+    await next;
+  });
+
+  it('goes on while someone who cannot give up waits', async () => {
+    const [id] = message('m', ...(await many(1)));
+    const asked = heldServer();
+    const abort = new AbortController();
+    const kept = openFile(id, 'file');
+    const left = openFile(id, 'file', { signal: abort.signal });
+    abort.abort();
+    await expect(left).rejects.toBeDefined();
+    asked[0].answer();
+    await expect(kept).resolves.toBeInstanceOf(Blob);
+  });
+});
+
+describe('an answer that stops', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('fails as a network failure after a while without bytes, however long it took before', async () => {
+    const one = await storedFile(new Uint8Array(CHUNK_LEN * 2));
+    const [id] = message('m', one);
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    served.fetch.mockResolvedValueOnce(new Response(new ReadableStream({ start: (made) => void (controller = made) })));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const opening = openFile(id, 'file');
+    const ended = expect(opening).rejects.toEqual(failure('network'));
+    for (let n = 0; n < 4; n++) {
+      await vi.advanceTimersByTimeAsync(STALL_MS - 1000);
+      controller.enqueue(one.stored.slice(n * 100, (n + 1) * 100));
+    }
+    await vi.advanceTimersByTimeAsync(STALL_MS - 1000);
+    expect(fileState(id, 'file').status).toBe('loading');
+    await vi.advanceTimersByTimeAsync(1000);
+    await ended;
+    expect(fileState(id, 'file')).toEqual({ status: 'failed', why: 'network' });
+  });
+
+  it('fails the same when no answer comes at all', async () => {
+    const [id] = message('m', ...(await many(1)));
+    const asked = heldServer();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const ended = expect(openFile(id, 'file')).rejects.toEqual(failure('network'));
+    await vi.advanceTimersByTimeAsync(STALL_MS);
+    await ended;
+    expect(asked[0].signal.aborted).toBe(true);
+  });
+});
+
+describe('the budget in bytes', () => {
+  it('applies when a file is released, and not before', async () => {
+    const big = await storedFile(new Uint8Array(MAX_CACHED_BYTES * 0.6), { mime: 'application/zip' });
+    const [first, second] = message('m', big, { ...big, ref: { ...big.ref, id: 'again' } });
+    files.set('again', big.stored);
+    const releases = [holdFile(first, 'file'), holdFile(second, 'file')];
+    await openFile(first, 'file');
+    await openFile(second, 'file');
+    releases[0]();
+    await tick();
+    // One released file is within the budget
+    expect(fileUrl(first, 'file')).not.toBeNull();
+    releases[1]();
+    await tick();
+    expect(fileUrl(first, 'file') && fileUrl(second, 'file')).toBeNull();
+    expect(revoked).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it('keeps a file whose holder is replaced at once', async () => {
+    const [id] = message('m', await storedFile(new Uint8Array(MAX_CACHED_BYTES + 1), { mime: 'application/zip' }));
+    const release = holdFile(id, 'file');
+    await openFile(id, 'file');
+    release();
+    holdFile(id, 'file');
+    await tick();
+    expect(fileUrl(id, 'file')).not.toBeNull();
+  }, 60_000);
+});
+
+describe('the refs kept', () => {
+  const fill = (ref: Stored['ref']) =>
+    rememberFiles('other', Array.from({ length: MAX_REFS }, (_, n) => ({ ...ref, id: String(n) })));
+
+  it('are limited, the oldest out, never one of a file on screen', async () => {
+    const one = await storedFile(png(1, 1));
+    const [old] = message('a', one);
+    const [held] = message('b', one);
+    const release = holdFile(held, 'thumb');
+    fill(one.ref);
+    expect(refOf(old)).toBeUndefined();
+    expect(refOf(held)).toEqual(one.ref);
+    release();
+  });
+
+  it('are put back by a row that holds them, and a missing one leaves no failure behind', async () => {
+    const one = await storedFile(png(1, 1));
+    const [id] = message('m', one);
+    fill(one.ref);
+    await expect(openFile(id, 'file')).rejects.toEqual(failure('missing'));
+    expect(fileState(id, 'file')).toEqual({ status: 'idle' });
+    keepFiles('m', [one.ref]);
+    await expect(openFile(id, 'file')).resolves.toBeInstanceOf(Blob);
+    forgetFiles('m');
+    expect(refOf(id)).toBeUndefined();
   });
 });

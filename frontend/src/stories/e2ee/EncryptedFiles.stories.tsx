@@ -196,7 +196,7 @@ export const Pictures = story([
 export const VideoAudioAndFile = story([
   { says: 'a video', files: [video('clip.mp4', { thumb: true })] },
   { says: 'audio', files: [sound('voice-note.wav')] },
-  { says: 'audio, loaded', files: [sound('played.wav', { asked: true })] },
+  { says: 'audio loaded before: waits for a press', files: [sound('played.wav', { asked: true })] },
   { says: 'a file', files: [other('friday-plan.pdf', 'application/pdf')] },
 ]);
 

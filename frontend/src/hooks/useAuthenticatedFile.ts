@@ -52,7 +52,7 @@ const requestKeyOf = (
  * than 50 commits in a row did that.
  */
 export const useAuthenticatedFile = (
-  fileId: string | null | undefined,
+  requested: string | null | undefined,
   options?: {
     fetchBlob?: boolean; // Default: true
     fetchMetadata?: boolean; // Default: false
@@ -60,6 +60,8 @@ export const useAuthenticatedFile = (
     originalSize?: number; // Bytes; needed for the original to stand in for a thumbnail
   }
 ) => {
+  // A file of an encrypted message is not one to fetch by an id: here it is no file
+  const fileId = requested && isSealedFileId(requested) ? null : requested;
   const {
     fetchBlob = true,
     fetchMetadata = false,
@@ -137,7 +139,7 @@ export const useAuthenticatedFile = (
         }
 
         // Fetch metadata if requested
-        if (fetchMetadata && !isSealedFileId(fileId)) {
+        if (fetchMetadata) {
           if (!getAccessToken()) {
             throw new Error("No authentication token found");
           }

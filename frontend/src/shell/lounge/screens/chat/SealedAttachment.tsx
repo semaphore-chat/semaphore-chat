@@ -1,7 +1,8 @@
 /**
  * A file of an encrypted message. A thumbnail, and a picture up to `MAX_ORIGINAL_PREVIEW_BYTES` without one, loads
- * by itself once its row is near the screen; anything else only when pressed. It is shown in place only if its bytes
- * are what was claimed (`e2ee/chat/fileTypes`); else it is saved. The box stays the same while it loads or fails.
+ * by itself while its row is near the screen; anything else only when pressed, and audio and video play only after a
+ * press since the row appeared. It is shown in place only if its bytes are what was claimed (`e2ee/chat/fileTypes`);
+ * else it is saved. The box stays the same while it loads or fails.
  */
 import { useEffect, useState, type JSX, type RefObject } from 'react';
 import { AttachmentTile, type AttachmentTileProps } from '../../../../kit';
@@ -10,8 +11,9 @@ import * as words from '../../../../data/chat/encryptionWords';
 import type { AttachmentView } from '../../../../data/chat/messageRowModel';
 import { useAttachmentBusy, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
 import { useSealedFile } from '../../../../data/chat/useSealedFile';
-import { openFile, type SealedFileFailure } from '../../../../e2ee/chat/files';
+import { keepFiles, type SealedFileFailure } from '../../../../e2ee/chat/files';
 import { claimedKind } from '../../../../e2ee/chat/fileTypes';
+import type { Message } from '../../../../types/message.type';
 
 const FAILURES: Record<SealedFileFailure, string> = {
   damaged: words.FILE_DAMAGED,
@@ -22,26 +24,26 @@ const FAILURES: Record<SealedFileFailure, string> = {
 /** How far beyond the screen a row counts as near it. */
 const NEAR = '400px 0px';
 
-/** Whether the row has been on or near the screen. Always where that can't be asked. */
+/** Whether the row is on or near the screen. Always where that can't be asked. */
 function useNearScreen(row: RefObject<HTMLElement | null>): boolean {
   const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
   useEffect(() => {
-    if (near || !row.current) return;
+    if (typeof IntersectionObserver === 'undefined' || !row.current) return;
     const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setNear(true);
-      },
+      (entries) => setNear(entries[entries.length - 1].isIntersecting),
       // `scrollMargin` reaches beyond the list's own scroller where the browser has it
       { rootMargin: NEAR, scrollMargin: NEAR } as IntersectionObserverInit,
     );
     observer.observe(row.current);
     return () => observer.disconnect();
-  }, [near, row]);
+  }, [row]);
   return near;
 }
 
 interface SealedAttachmentProps {
   file: AttachmentView;
+  /** The row's message, for the refs it holds. */
+  message?: Pick<Message, 'id' | 'sealedFiles'>;
   row: RefObject<HTMLElement | null>;
   opener: AttachmentOpener;
   /** A device with a mouse: it says "Click". */
@@ -50,16 +52,29 @@ interface SealedAttachmentProps {
   onView: () => void;
 }
 
-export function SealedAttachment({ file, row, opener, pointerFirst, onView }: SealedAttachmentProps): JSX.Element {
+export function SealedAttachment({ file, message, row, opener, pointerFirst, onView }: SealedAttachmentProps): JSX.Element {
+  const messageId = message?.id;
+  const refs = message?.sealedFiles;
+  // Before the loads below, which need the ref
+  useEffect(() => {
+    if (messageId !== undefined && refs) keepFiles(messageId, refs);
+  }, [messageId, refs]);
   const kind = claimedKind(file.mimeType);
   const boxed = kind === 'image' || kind === 'video';
   const large = file.size > MAX_ORIGINAL_PREVIEW_BYTES;
   const near = useNearScreen(row);
   const thumb = useSealedFile(file.id, 'thumb', boxed && near && file.hasThumbnail);
   const still = thumb.status === 'ready' ? thumb.url : undefined;
-  const noThumb = !file.hasThumbnail || thumb.status === 'failed';
+  // Stays once it failed: a retry of the thumbnail does not call off the whole file
+  const [lost, setLost] = useState(false);
+  if (thumb.status === 'failed' && !lost) setLost(true);
+  const noThumb = !file.hasThumbnail || lost;
   const [asked, setAsked] = useState(false);
-  const full = useSealedFile(file.id, 'file', asked || (kind === 'image' && near && noThumb && !large));
+  const [again, setAgain] = useState(0);
+  const full = useSealedFile(file.id, 'file', asked || (kind === 'image' && near && noThumb && !large), {
+    press: asked,
+    again,
+  });
   const busy = useAttachmentBusy(opener, file.id);
 
   const base = { name: file.name, detail: file.detail, width: file.width, height: file.height };
@@ -80,10 +95,10 @@ export function SealedAttachment({ file, row, opener, pointerFirst, onView }: Se
   }
   if (full.status === 'failed') {
     const retry = () => {
-      setAsked(true);
       // A file tile saves what it loads
-      if (kind === 'file') save();
-      else openFile(file.id, 'file').catch(() => undefined);
+      if (kind === 'file') return save();
+      setAsked(true);
+      setAgain((count) => count + 1);
     };
     return say(FAILURES[full.why], full.why === 'missing' ? {} : { action: words.TRY_AGAIN, onOpen: retry });
   }
@@ -95,14 +110,15 @@ export function SealedAttachment({ file, row, opener, pointerFirst, onView }: Se
         : <AttachmentTile {...base} kind="file" onOpen={save} busy={busy} />;
     }
     if (kind === 'image') return <AttachmentTile {...base} kind="image" src={full.url} onOpen={onView} />;
-    return <AttachmentTile {...base} kind={kind} src={full.url} poster={still} onOpen={load} />;
+    // Without a press since the row appeared, the Play tile below: a player starts by itself
+    if (asked) return <AttachmentTile {...base} kind={kind} src={full.url} poster={still} onOpen={load} />;
   }
 
   // Not asked for yet, or a file already here
   const waiting = large && full.status === 'idle';
   if (kind === 'file') {
     return waiting
-      ? say(file.detail, { action: press, onOpen: save, busy })
+      ? say(file.detail, { action: words.SAVE, onOpen: save, busy })
       : <AttachmentTile {...base} kind="file" onOpen={save} busy={busy} />;
   }
   if (waiting && (kind === 'audio' || (noThumb && still === undefined))) return say(sized, { action: press, onOpen: load });

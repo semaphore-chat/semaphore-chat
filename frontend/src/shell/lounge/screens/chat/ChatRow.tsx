@@ -71,6 +71,7 @@ import { SealedAttachment } from './SealedAttachment';
 import { toSegments, type ToSegmentsOptions } from '../../../../data/chat/toSegments';
 import {
   sendFailureReason,
+  shownAttachments,
   toAttachmentViews,
   toLinkCards,
   toQuoteView,
@@ -372,7 +373,7 @@ function Quote({ replyTo, original }: { replyTo: NonNullable<Message['replyTo']>
 function Attachment({ file, message, row }: { file: AttachmentView; message: Message; row: { current: HTMLDivElement | null } }): JSX.Element {
   const { opener, openViewer, pointerFirst } = useShared();
   if (isSealedFileId(file.id)) {
-    return <SealedAttachment file={file} row={row} opener={opener} pointerFirst={pointerFirst} onView={() => openViewer(message, file.id)} />;
+    return <SealedAttachment file={file} message={message} row={row} opener={opener} pointerFirst={pointerFirst} onView={() => openViewer(message, file.id)} />;
   }
   if (file.kind === 'video') return <VideoAttachment file={file} />;
   if (file.kind === 'audio') return <AudioAttachment file={file} />;
@@ -876,7 +877,7 @@ function ChatRowBody({
     }),
     [tabStop, onRovingKeyDown, onRovingFocus, index],
   );
-  const files = toAttachmentViews(message.attachments);
+  const files = toAttachmentViews(shownAttachments(message));
   // A lone GIF link is drawn as the GIF, without its words or a preview card; one that fails falls back to both.
   // A failure is remembered by address for the session, so a row the list remounts does not retry it (and jump).
   const [, setGifFailures] = useState(0);

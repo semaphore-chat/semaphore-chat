@@ -4,24 +4,9 @@ import { getApiUrl } from "../config/env";
 import { getAccessToken } from "../utils/tokenService";
 import { fetchWithSession } from "../utils/authenticatedFetch";
 import { logger } from "../utils/logger";
-import { fileUrl, holdFile, isSealedFileId, openFile, type FilePart } from "../e2ee/chat/files";
 
 // Maximum number of cached blob URLs to prevent memory leaks
 const MAX_CACHE_SIZE = 100;
-
-/** A cache key of a file of an encrypted message (`sealed:…`, `thumb:sealed:…`): its copies are kept elsewhere. */
-function sealedKey(cacheKey: string): [string, FilePart] | null {
-  const thumb = cacheKey.startsWith("thumb:");
-  const id = thumb ? cacheKey.slice("thumb:".length) : cacheKey;
-  return isSealedFileId(id) ? [id, thumb ? "thumb" : "file"] : null;
-}
-
-async function openSealed(id: string, part: FilePart): Promise<string> {
-  await openFile(id, part);
-  const url = fileUrl(id, part);
-  if (!url) throw new Error("The file is no longer held");
-  return url;
-}
 
 interface CacheEntry {
   blobUrl: string;
@@ -72,8 +57,6 @@ export const FileCacheProvider: React.FC<FileCacheProviderProps> = ({
   const holdersRef = useRef<Map<string, number>>(new Map());
 
   const hold = useCallback((cacheKey: string) => {
-    const sealed = sealedKey(cacheKey);
-    if (sealed) return holdFile(...sealed);
     const holders = holdersRef.current;
     holders.set(cacheKey, (holders.get(cacheKey) ?? 0) + 1);
     let released = false;
@@ -118,8 +101,6 @@ export const FileCacheProvider: React.FC<FileCacheProviderProps> = ({
   }, [maxCacheSize]);
 
   const getBlob = useCallback((fileId: string): string | null => {
-    const sealed = sealedKey(fileId);
-    if (sealed) return fileUrl(...sealed);
     const entry = cacheRef.current.get(fileId);
     if (entry) {
       // Update lastAccessed time on access (LRU behavior)
@@ -130,7 +111,6 @@ export const FileCacheProvider: React.FC<FileCacheProviderProps> = ({
   }, []);
 
   const setBlob = useCallback((fileId: string, blobUrl: string) => {
-    if (sealedKey(fileId)) return;
     cacheRef.current.set(fileId, {
       blobUrl,
       lastAccessed: Date.now(),
@@ -139,8 +119,6 @@ export const FileCacheProvider: React.FC<FileCacheProviderProps> = ({
   }, [evictIfNeeded]);
 
   const hasBlob = useCallback((fileId: string): boolean => {
-    const sealed = sealedKey(fileId);
-    if (sealed) return fileUrl(...sealed) !== null;
     return cacheRef.current.has(fileId);
   }, []);
 
@@ -197,16 +175,12 @@ export const FileCacheProvider: React.FC<FileCacheProviderProps> = ({
   }, [evictIfNeeded]);
 
   const fetchBlob = useCallback(
-    (fileId: string) =>
-      isSealedFileId(fileId) ? openSealed(fileId, "file") : fetchWithCache(fileId, getApiUrl(`/file/${fileId}`)),
+    (fileId: string) => fetchWithCache(fileId, getApiUrl(`/file/${fileId}`)),
     [fetchWithCache],
   );
 
   const fetchThumbnail = useCallback(
-    (fileId: string) =>
-      isSealedFileId(fileId)
-        ? openSealed(fileId, "thumb")
-        : fetchWithCache(`thumb:${fileId}`, getApiUrl(`/file/${fileId}/thumbnail`)),
+    (fileId: string) => fetchWithCache(`thumb:${fileId}`, getApiUrl(`/file/${fileId}/thumbnail`)),
     [fetchWithCache],
   );
 

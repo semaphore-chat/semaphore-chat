@@ -77,6 +77,11 @@ describe('opening', () => {
     expect(refOf(id)).toEqual(named);
     await open({ ...sealed, sealed: undefined, deletedAt: new Date().toISOString() });
     expect(refOf(id)).toBeUndefined();
+    await open(sealed);
+    expect(refOf(id)).toEqual(named);
+    // Sign-out
+    clearOpened();
+    expect(refOf(id)).toBeUndefined();
   });
 
   it('gives back readable rows as they are, without reading anything', async () => {

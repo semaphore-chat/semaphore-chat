@@ -3,6 +3,7 @@
  * header and state (`MessageRow`), its reactions (`ReactionChip`), its reply quote (`MessageQuote`) and its files
  * (`AttachmentTile`). No React, no data fetching: a native shell can mirror them.
  */
+import { isSealedFileId, sealedFileId } from '../../e2ee/chat/files';
 import { spansToText } from '../../utils/mentionParser';
 import { stripBidiOverrides } from '../../utils/bidi';
 import type { LinkPreview, Message } from '../../types/message.type';
@@ -205,6 +206,15 @@ function attachmentKind(a: Message['attachments'][number]): AttachmentView['kind
   if (a.fileType === 'IMAGE') return 'image';
   const media = attachmentMediaType(a.mimeType);
   return media === 'video' || media === 'audio' ? media : 'file';
+}
+
+/**
+ * The files of a row. A file of an encrypted message (`sealed:…`) counts only on the open row of that very message;
+ * anywhere else such an id is no file.
+ */
+export function shownAttachments(message: Message): Message['attachments'] {
+  const own = message.sealedState?.state === 'open' ? sealedFileId(message.id, '') : null;
+  return message.attachments.filter((file) => !isSealedFileId(file.id) || (own !== null && file.id.startsWith(own)));
 }
 
 export function toAttachmentViews(attachments: Message['attachments']): AttachmentView[] {

@@ -121,8 +121,20 @@ export function useAttachmentOpener(onError?: (message: string) => void): Attach
         }
       })();
     };
+    // Saves waiting for their file: given up when the screen goes away
+    const saves = new Set<AbortController>();
     const saveSealed = async (id: string, name: string) => {
-      const outcome = await saveBytes(id, name, () => openFile(id, 'file'));
+      const abort = new AbortController();
+      saves.add(abort);
+      let outcome;
+      try {
+        outcome = await saveBytes(id, name, () => openFile(id, 'file', { signal: abort.signal, press: true }));
+      } catch (error) {
+        if (abort.signal.aborted) return;
+        throw error;
+      } finally {
+        saves.delete(abort);
+      }
       if (outcome !== 'tap-again') return;
       // Forgotten while the share sheet was asked for: nothing is kept for a next tap
       if (refOf(id)) showNotice(TAP_SAVE_AGAIN, 'info');
@@ -169,7 +181,10 @@ export function useAttachmentOpener(onError?: (message: string) => void): Attach
         });
       },
     };
-    const dispose = () => [...typedUrls.keys()].forEach(revoke);
+    const dispose = () => {
+      [...typedUrls.keys()].forEach(revoke);
+      saves.forEach((save) => save.abort());
+    };
     return { opener, dispose };
   });
   useEffect(() => dispose, [dispose]);
