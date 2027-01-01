@@ -1,11 +1,17 @@
 /** The tiles under my own message while its files are sealed, and after. */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { KitProvider } from '../../kit';
 import { sealedFileId } from '../../e2ee/chat/files';
 import { Uploads } from '../../shell/lounge/screens/chat/ChatRow';
 import type { Message } from '../../types/message.type';
 import { resetPendingUploadsForTests, setPendingUpload, type PendingFile } from '../../utils/pendingUploadStore';
+
+const start = vi.hoisted(() => vi.fn());
+vi.mock('../../utils/attachmentSend', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  startAttachmentUploads: start,
+}));
 
 const ready: PendingFile = {
   localId: 'f0',
@@ -41,6 +47,14 @@ describe('the uploads of an encrypted message', () => {
     show({ sendStatus: 'failed' }, { status });
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove notes.pdf' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['sealed', { sealed: 'bytes' }, true],
+    ['readable', {}, false],
+  ])('tells the sender that the stored row is %s', (_name, message, sealed) => {
+    show({ id: 'msg-1', clientId: 'pending-1', ...message });
+    expect(start).toHaveBeenCalledWith('pending-1', 'msg-1', sealed);
   });
 
   it('drops the tile once the message itself shows the file', () => {

@@ -754,12 +754,18 @@ describe('uploads that go wrong', () => {
 
   it('run once per file, whatever asks again', async () => {
     auto = false;
-    await go([secret()]);
-    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    await go([secret('a'), secret('b'), secret('c')]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(2));
+    // The third waits for its turn: asking again starts no second run of it
     void retryEncryptedSend(pending().clientId, send);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(uploads).toHaveLength(1);
-    expect(pending().files[0].status).toBe('uploading');
+    uploads[0].ok();
+    uploads[1].ok();
+    await vi.waitFor(() => expect(uploads).toHaveLength(3));
+    uploads[2].ok();
+    await vi.waitFor(() => expect(listPendingUploads()).toEqual([]));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(uploads).toHaveLength(3);
   });
 
   it('touch no list once the account signed out while the message was on its way', async () => {
