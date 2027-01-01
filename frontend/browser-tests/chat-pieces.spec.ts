@@ -14,6 +14,16 @@ const DESKTOP = { width: 1024, height: 900 };
 const pageOverflows = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
 
+test('attachment tiles: a very long name is cut and Retry and Remove stay on screen at 390 px', async ({ page }) => {
+  await openStory(page, 'kit-attachment-tile--failed-long-name', PHONE);
+  expect(await pageOverflows(page)).toBe(false);
+  for (const name of [/^Retry uploading/, /^Remove/]) {
+    for (const button of await page.getByRole('button', { name }).all()) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+  }
+});
+
 test('message rows: long content stays inside the column at 390 px', async ({ page }) => {
   await openStory(page, 'kit-message-row--long-content', PHONE);
   expect(await pageOverflows(page)).toBe(false);

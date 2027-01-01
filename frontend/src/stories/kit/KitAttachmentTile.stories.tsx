@@ -97,6 +97,26 @@ const Tray = () => (
   </ChatColumn>
 );
 
+/** Failed, queued and uploading files with names far too long for the row: the name is cut, the buttons stay. */
+export const FailedLongName = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <ChatColumn>
+      <MessageRow
+        author="me"
+        avatarColour="#8E75FF"
+        time="8:23 PM"
+        body={<MessageText segments={text('one failed, one going up')} />}
+        attachments={
+          <Stack gap="sm" align="start">
+            <AttachmentTile kind="file" name={`${'a-very-long-file-name-'.repeat(8)}.zip`} error="Upload failed: Network error while uploading" onRetry={noop} onRemove={noop} />
+            <AttachmentTile kind="file" name={`${'a-very-long-file-name-'.repeat(8)}.pdf`} detail="4 MB" progress={40} onRemove={noop} />
+          </Stack>
+        }
+      />
+    </ChatColumn>
+  </OnPalette>
+);
+
 export const Queued = () => (
   <OnPalette palette={PALETTES[0]}>
     <Tray />
