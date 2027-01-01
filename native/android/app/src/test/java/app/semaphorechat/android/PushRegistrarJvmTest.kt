@@ -28,6 +28,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.unifiedpush.android.connector.FailedReason
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
@@ -379,7 +380,7 @@ class PushRegistrarJvmTest {
         store.pending = PushEndpointKeys("https://push.example.test/topic-new", "key", "auth")
         val distributor = FakeDistributor(emptyList()).apply { saved = "org.example.distributor" }
         val registrar = PushRegistrar(store, distributor, "test")
-        runBlocking { registrar.registrationFailed("NETWORK") }
+        runBlocking { registrar.registrationFailed(FailedReason.VAPID_REQUIRED) }
         assertNull(store.endpoint)
         assertNull(store.endpointServer)
         assertNull(store.endpointPubKey)
@@ -387,6 +388,45 @@ class PushRegistrarJvmTest {
         assertNull(store.pending)
         assertNull("nothing may post for a refused registration", store.owner)
         assertEquals("another distributor may be chosen next time", 1, distributor.removed)
+    }
+
+    @Test
+    fun aTemporaryFailureKeepsTheChosenAppAndTheNextTryRegistersWithIt() {
+        val server = MemoryPushCore()
+        val distributor = FakeDistributor(listOf("org.example.a", "org.example.b")).apply { saved = "org.example.b" }
+        val registrar = PushRegistrar(MemoryPushStore(), distributor, "test")
+        runBlocking { registrar.registrationFailed(FailedReason.NETWORK) }
+        assertEquals("org.example.b", distributor.saved)
+        runBlocking { registrar.register(server, chat) }
+        assertEquals("org.example.b", distributor.saved)
+        assertEquals(1, distributor.registrations.size)
+    }
+
+    @Test
+    fun onlyAnAppThatCannotTakeOurRequestIsForgotten() {
+        for (reason in FailedReason.values()) {
+            val distributor = FakeDistributor(listOf("org.example.a")).apply { saved = "org.example.a" }
+            val store = storeAcceptedBy(chat)
+            runBlocking { PushRegistrar(store, distributor, "test").registrationFailed(reason) }
+            assertNull("$reason: nothing claims push works", store.endpoint)
+            assertEquals("$reason", if (reason == FailedReason.VAPID_REQUIRED) 1 else 0, distributor.removed)
+        }
+    }
+
+    @Test
+    fun aKeptPushAppThatIsUninstalledGivesWayToTheOneLeft() {
+        var installed = listOf("org.example.a", "org.example.b")
+        val fake = FakeDistributor(installed).apply { saved = "org.example.b" }
+        // The connector's contract: an uninstalled choice reads as none.
+        val phone = object : PushDistributor by fake {
+            override fun installed() = installed
+            override fun saved() = fake.saved?.takeIf { it in installed }
+        }
+        val registrar = PushRegistrar(MemoryPushStore(), phone, "test")
+        runBlocking { registrar.registrationFailed(FailedReason.NETWORK) }
+        installed = listOf("org.example.a")
+        runBlocking { registrar.register(MemoryPushCore(), chat) }
+        assertEquals("org.example.a", fake.saved)
     }
 
     @Test

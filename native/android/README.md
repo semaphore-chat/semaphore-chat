@@ -237,8 +237,11 @@ encrypts each notification to the connector's P-256 key (`aes128gcm`, RFC 8291).
   silently.
 - `onUnregistered` and `onRegistrationFailed` clear the accepted endpoint; in the foreground
   `PushController` re-evaluates delivery at once (which starts `ConnectionService`), and from the
-  background the socket starts at the next foreground. A failed registration also forgets the
-  saved distributor, so another one can be chosen next time.
+  background the socket starts at the next foreground. A failed registration keeps the saved
+  distributor (`NETWORK`, `INTERNAL_ERROR`, and `ACTION_REQUIRED`, where the person has something
+  to do in that app), except for `VAPID_REQUIRED`: we always send the key, so that app can't take
+  our request. Nothing is registered in answer to a failure; the next try is the connection coming
+  up while the background connection stands in, or the app being opened.
 - Settings > Notifications says how notifications arrive, in Element X's shape: "Push notifications
   are on (via ntfy)", "Using a background connection" and why (no distributor, no push key on the
   server, several distributors and none chosen, setup not finished), or "Notifications are off for
