@@ -48,7 +48,7 @@ impl AppRoot {
 
     /// Whether core has a say in signing out of this server.
     pub(super) fn has_keys_to_ask_about(&self, id: &ServerId, cx: &App) -> bool {
-        // Core's view, and the one on screen, which may be ahead of nothing but a test.
+        // Core's view, or the one on screen.
         let shown = self.server_root_of(id, cx).is_some_and(|server| {
             (server.read(cx).e2ee.as_ref())
                 .is_some_and(|e2ee| e2ee.screens.read(cx).view().phase != E2eePhase::Off)
@@ -185,10 +185,14 @@ impl AppRoot {
     ) {
         let name = self.has_several().then(|| self.server_name(&id, cx));
         let said = id.clone();
-        self.leaving = None;
         if remove {
+            // Its progress stays up until the server is gone, so nothing else starts meanwhile.
+            if let Some(leaving) = &self.leaving {
+                leaving.dialog.update(cx, |dialog, cx| dialog.running(cx));
+            }
             self.remove_now(id, window, cx);
         } else {
+            self.leaving = None;
             self.sign_out_of(&id, cx);
         }
         if kept {

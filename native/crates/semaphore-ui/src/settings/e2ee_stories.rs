@@ -1,13 +1,13 @@
 //! Settings > Sessions with encrypted chats on, and its dialogs.
 
-use super::E2eeScreens;
 use super::e2ee_fixtures::*;
+use super::{E2eeScreens, RemoveServerDialog, SignOutDialog};
 use crate::stories::{Story, light_theme};
 use gpui_kit::*;
 use semaphore_core::e2ee::words;
 use semaphore_core::model::{
-    E2eeAnswer, E2eeBusy, E2eeOlder, E2eeQuestion, E2eeStep, E2eeStopped, E2eeUnavailable,
-    E2eeView, E2eeWayOut,
+    E2eeAnswer, E2eeBusy, E2eeOlder, E2eeQuestion, E2eeRecovery, E2eeRecoveryOlder, E2eeStep,
+    E2eeStopped, E2eeUnavailable, E2eeView, E2eeWayOut,
 };
 
 fn page(view: E2eeView, cx: &mut App) -> AnyView {
@@ -74,6 +74,67 @@ fn older(older: E2eeOlder) -> E2eeView {
 }
 
 const WARN: E2eeAnswer = E2eeAnswer::NeedsProof { warn: true };
+
+fn with_key(recovery: E2eeRecovery) -> E2eeView {
+    E2eeView {
+        recovery,
+        ..listed()
+    }
+}
+
+fn key_on(older: E2eeRecoveryOlder, can_add_older: bool) -> E2eeView {
+    with_key(E2eeRecovery::On {
+        id: "d-key".into(),
+        older,
+        can_add_older,
+    })
+}
+
+fn no_key(offer: bool) -> E2eeView {
+    with_key(E2eeRecovery::None { offer })
+}
+
+fn replacing() -> E2eeView {
+    E2eeView {
+        older: Some(E2eeOlder::NeedsRecoveryKey),
+        ..key_on(E2eeRecoveryOlder::All, false)
+    }
+}
+
+/// The sessions page with one dialog of its own over it.
+struct Over {
+    page: AnyView,
+    dialog: AnyView,
+}
+
+impl Render for Over {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .relative()
+            .size_full()
+            .child(self.page.clone())
+            .child(self.dialog.clone())
+    }
+}
+
+fn over(dialog: AnyView, cx: &mut App) -> AnyView {
+    let page = page(listed(), cx);
+    cx.new(|_| Over { page, dialog }).into()
+}
+
+fn signing_out(
+    server: Option<&str>,
+    removing: Option<&str>,
+    cx: &mut App,
+    then: impl FnOnce(&mut SignOutDialog, &mut Context<SignOutDialog>),
+) -> AnyView {
+    let (server, removing) = (server.map(str::to_owned), removing.map(str::to_owned));
+    let dialog = cx.new(|_| SignOutDialog::new(server, removing));
+    dialog.update(cx, then);
+    over(dialog.into(), cx)
+}
+
+const LONG_SERVER: &str = "The Board Game Society of the Northern Harbour and Surrounding Villages";
 
 pub(super) fn stories() -> Vec<Story> {
     macro_rules! story {
@@ -204,6 +265,127 @@ pub(super) fn stories() -> Vec<Story> {
             pressed(listed(), window, cx, |screens, _, cx| {
                 screens.sign_out_others(vec!["d-phone".into()], cx)
             })
+        }),
+        // The recovery key's row.
+        story!("key-none", |_, _, cx| page(no_key(false), cx)),
+        story!("key-offer", |_, _, cx| page(no_key(true), cx)),
+        story!("key-turning-on", |_, _, cx| {
+            page(with_key(E2eeRecovery::TurningOn), cx)
+        }),
+        story!("key-saving", |_, _, cx| {
+            page(with_key(E2eeRecovery::Saving { id: "d-key".into() }), cx)
+        }),
+        story!("key-on", |_, _, cx| {
+            page(key_on(E2eeRecoveryOlder::All, false), cx)
+        }),
+        story!("key-some-missing", |_, _, cx| {
+            page(key_on(E2eeRecoveryOlder::SomeMissing, true), cx)
+        }),
+        story!("key-on-elsewhere-light", |_, _, cx| {
+            light_theme(cx);
+            page(key_on(E2eeRecoveryOlder::Unknown, true), cx)
+        }),
+        // Making, showing and removing it.
+        story!("key-replace", |_, window, cx| {
+            pressed(replacing(), window, cx, |screens, _, cx| {
+                screens.make_key(cx)
+            })
+        }),
+        story!("key-replace-light", |_, window, cx| {
+            light_theme(cx);
+            pressed(replacing(), window, cx, |screens, _, cx| {
+                screens.make_key(cx)
+            })
+        }),
+        story!("key-making", |_, window, cx| {
+            pressed(no_key(false), window, cx, |screens, _, _| {
+                screens.show_no_key(None)
+            })
+        }),
+        story!("key-not-made", |_, window, cx| {
+            pressed(no_key(false), window, cx, |screens, _, _| {
+                screens.show_no_key(Some(E2eeAnswer::Underway))
+            })
+        }),
+        story!("key-shown", |_, window, cx| {
+            pressed(no_key(false), window, cx, |screens, _, cx| {
+                screens.show_key(false, cx)
+            })
+        }),
+        story!("key-shown-replacing-named", |_, window, cx| {
+            pressed(replacing(), window, cx, |screens, _, cx| {
+                screens.set_server(Some(LONG_SERVER.into()), cx);
+                screens.show_key(true, cx)
+            })
+        }),
+        story!("key-shown-light", |_, window, cx| {
+            light_theme(cx);
+            pressed(no_key(false), window, cx, |screens, _, cx| {
+                screens.show_key(true, cx)
+            })
+        }),
+        story!("key-check", |_, window, cx| {
+            pressed(no_key(false), window, cx, |screens, window, cx| {
+                screens.show_key_check(None, window, cx)
+            })
+        }),
+        story!("key-check-mismatch", |_, window, cx| {
+            pressed(no_key(false), window, cx, |screens, window, cx| {
+                screens.show_key_check(Some(E2eeAnswer::Mismatch), window, cx)
+            })
+        }),
+        story!("key-sent", |_, window, cx| {
+            pressed(no_key(false), window, cx, |screens, window, cx| {
+                screens.show_key_check(Some(E2eeAnswer::Underway), window, cx)
+            })
+        }),
+        story!("key-remove", |_, window, cx| {
+            let view = key_on(E2eeRecoveryOlder::All, false);
+            pressed(view, window, cx, |screens, _, cx| {
+                screens.ask_remove_key(cx)
+            })
+        }),
+        story!("key-remove-older-light", |_, window, cx| {
+            light_theme(cx);
+            pressed(replacing(), window, cx, |screens, _, cx| {
+                screens.ask_remove_key(cx)
+            })
+        }),
+        // Signing out and removing a server.
+        story!("sign-out-running", |_, _, cx| {
+            signing_out(None, None, cx, |_, _| {})
+        }),
+        story!("sign-out-last", |_, _, cx| {
+            signing_out(None, None, cx, |dialog, cx| {
+                dialog.ask(Some(words::LAST_DEVICE_WARNING), false, None, cx)
+            })
+        }),
+        story!("sign-out-last-key-not-ready-light", |_, _, cx| {
+            light_theme(cx);
+            signing_out(None, None, cx, |dialog, cx| {
+                dialog.ask(Some(words::LAST_DEVICE_WARNING), true, None, cx)
+            })
+        }),
+        story!("sign-out-sending-named", |_, _, cx| {
+            signing_out(Some(LONG_SERVER), None, cx, |dialog, cx| {
+                dialog.ask(Some(words::OLDER_STILL_SENDING), false, None, cx)
+            })
+        }),
+        story!("sign-out-delete-failed", |_, _, cx| {
+            signing_out(None, None, cx, |dialog, cx| {
+                dialog.ask(Some(words::MAY_HOLD_ONLY_KEYS), false, None, cx);
+                dialog.failed(words::KEYS_NOT_DELETED, cx)
+            })
+        }),
+        story!("remove-server-last", |_, _, cx| {
+            signing_out(None, Some(LONG_SERVER), cx, |dialog, cx| {
+                dialog.ask(Some(words::LAST_DEVICE_WARNING), false, None, cx)
+            })
+        }),
+        story!("remove-server-unreachable", |_, _, cx| {
+            let dialog =
+                cx.new(|_| RemoveServerDialog::new("Board Game Society".into(), true).with_keys());
+            over(dialog.into(), cx)
         }),
         // Starting over.
         story!("start-over-checking", |_, window, cx| {

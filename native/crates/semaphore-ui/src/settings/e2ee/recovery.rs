@@ -84,6 +84,44 @@ impl Stage {
     }
 }
 
+#[cfg(any(test, feature = "stories"))]
+impl E2eeScreens {
+    /// A new key on screen, as a story shows it: made-up groups, no draft in core.
+    pub(in crate::settings) fn show_key(&mut self, replaces: bool, cx: &mut Context<Self>) {
+        self.next += 1;
+        let seq = self.next;
+        self.own = Some(Own::Recovery(Stage::Making { seq }));
+        let key = MadeKey {
+            draft: 1,
+            key: Secret("ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789".to_owned().into()),
+            replaces,
+        };
+        self.made(seq, Ok(key), cx);
+    }
+
+    /// The step after it, with what core last answered.
+    pub(in crate::settings) fn show_key_check(
+        &mut self,
+        answer: Option<E2eeAnswer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_key(false, cx);
+        self.check_key(window, cx);
+        if let Some(answer) = answer {
+            self.confirmed(answer, true, cx);
+        }
+    }
+
+    pub(in crate::settings) fn show_no_key(&mut self, answer: Option<E2eeAnswer>) {
+        let stage = match answer {
+            Some(answer) => Stage::Failed(words::answer_line(answer).unwrap_or(words::FAILED)),
+            None => Stage::Making { seq: 0 },
+        };
+        self.own = Some(Own::Recovery(stage));
+    }
+}
+
 /// The recovery key on my list.
 pub(in crate::settings) fn key_of(recovery: &E2eeRecovery) -> Option<&str> {
     match recovery {

@@ -729,6 +729,7 @@ impl AppRoot {
             self.url_of(&id, cx),
             self.builder(cx),
         ) else {
+            self.leaving = None;
             return;
         };
         if let Some(dialog) = dialog {
@@ -801,6 +802,7 @@ impl AppRoot {
             shared,
             heard,
         } = removal;
+        self.leaving = None;
         // Only the question this answers: another may be up by now.
         if matches!(self.several.dialog, Some(ServerDialog::Remove { .. })) {
             self.several.dialog = None;

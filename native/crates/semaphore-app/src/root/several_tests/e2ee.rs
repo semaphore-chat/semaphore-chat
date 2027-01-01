@@ -489,6 +489,7 @@ fn removing_a_server_asks_before_anything_of_it_goes(cx: &mut TestAppContext) {
     until(cx, &rig, "removed", |root, cx| {
         root.server_root_of(&b, cx).is_none() && root.several.removing.is_none()
     });
+    assert!(!drawn(cx, &rig, "sign-out-running"));
     let said = format!("e2ee-keys-kept-{b:?}");
     let text = toast(cx, &rig, &said).expect("said");
     assert!(text.starts_with("Beta: This device keeps"), "{text}");

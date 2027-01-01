@@ -3,7 +3,7 @@
 //! reports; the owner talks to the server's core and outlives that server's screens.
 
 use super::{Guard, line};
-use crate::kit::{Button, Dialog, Severity, Skeleton, spacing};
+use crate::kit::{Button, Dialog, DialogSize, Severity, Skeleton, spacing};
 use crate::shell::SIGN_OUT_TITLE;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -79,6 +79,12 @@ impl SignOutDialog {
             busy: None,
             number: self.asked_so_far,
         });
+        cx.notify();
+    }
+
+    /// Back to progress: nothing is left to ask, and what follows takes a moment.
+    pub fn running(&mut self, cx: &mut Context<Self>) {
+        self.asked = None;
         cx.notify();
     }
 
@@ -216,6 +222,8 @@ impl Render for SignOutDialog {
         let keep = self.guarded(keep, SignOutChoice::Keep, &guard, cx);
         let delete = self.guarded(delete, SignOutChoice::Delete, &guard, cx);
         named(Dialog::new("e2ee-leave", title))
+            // The labels are long.
+            .size(DialogSize::Md)
             .body(body)
             .action(cancel)
             .action(keep)
