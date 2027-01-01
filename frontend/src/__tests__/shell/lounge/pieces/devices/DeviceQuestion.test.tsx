@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../../msw/server';
+import { useLocation } from 'react-router-dom';
 import { renderWithProviders } from '../../../../test-utils';
-import { Dialog, KitProvider, Menu } from '../../../../../kit';
+import { AppFrame, Dialog, KitProvider, Menu } from '../../../../../kit';
 import { E2eeSourceContext, useE2eeSource } from '../../../../../data/e2eeDevices';
 import {
   DeviceQuestionHost,
@@ -16,6 +17,7 @@ import { SessionsSection } from '../../../../../shell/lounge/screens/settings/Se
 import {
   createFakeE2ee,
   e2eeDevice,
+  e2eeRecovery,
   e2eeSnapshot,
   e2eeWaiting,
   THIS_DEVICE,
@@ -577,5 +579,105 @@ describe('Settings > Sessions', () => {
     const leader = e2eeSnapshot({ phase: 'waiting', devices: [] });
     show(createFakeE2ee(e2eeSnapshot({ phase: 'follower', devices: [], leader })), <SessionsSection />);
     expect(await screen.findByText('Waiting for your yes on another device')).toBeInTheDocument();
+  });
+});
+
+const Where = () => <span data-testid="where">{useLocation().pathname}</span>;
+
+describe('a recovery key', () => {
+  const app = () => [e2eeDevice(THIS_DEVICE, 's-this', true), e2eeDevice('d2', 's-work')];
+  const withKey = (more: Parameters<typeof e2eeSnapshot>[0] = {}) =>
+    e2eeSnapshot({ devices: [...app(), e2eeRecovery('r1')], ...more });
+  const ASK =
+    "Remove your recovery key? If you lose all your devices, your encrypted messages can't be brought back.";
+  const ADDED = 'Recovery key added. Not you? Remove it and change your password.';
+  const askToRemove = async (source: FakeE2ee) => {
+    const result = show(source, <SessionsSection />);
+    await result.user.click(await screen.findByRole('button', { name: 'Remove recovery key' }));
+    return { ...result, dialog: await screen.findByRole('dialog', { name: 'Recovery key' }) };
+  };
+  const confirm = (dialog: HTMLElement) => within(dialog).getByRole('button', { name: 'Remove' });
+
+  it('is announced with its own sentence, not as a device', async () => {
+    const tells = [{ id: 3, what: { type: 'device_added' as const, device: 'r1', by: 'd2' } }];
+    const source = createFakeE2ee(withKey({ tells }));
+    const { user } = show(source, <AppFrame><Where /></AppFrame>);
+    expect(await screen.findByText(ADDED)).toBeInTheDocument();
+    expect(screen.queryByText(/can read your encrypted chats now/)).toBeNull();
+    expect(source.taps).toEqual([['dismiss', 3]]);
+    await user.click(screen.getByRole('button', { name: 'See my devices' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/settings/sessions');
+  });
+
+  it('is said to be there, and is no row among the devices', async () => {
+    show(createFakeE2ee(withKey()), <SessionsSection />);
+    expect(await screen.findByText('You have a recovery key.')).toBeInTheDocument();
+    expect(await screen.findByText('Chrome on Windows')).toBeInTheDocument();
+    expect(screen.getAllByText(/Can read your encrypted chats/)).toHaveLength(2);
+    expect(screen.queryByText('Signed-out device')).toBeNull();
+    expect(screen.queryByText(/Make a recovery key/)).toBeNull();
+  });
+
+  it('without one, says where to make it', async () => {
+    show(createFakeE2ee(e2eeSnapshot({ devices: app() })), <SessionsSection />);
+    expect(await screen.findByText('Make a recovery key in the desktop or Android app.')).toBeInTheDocument();
+    expect(screen.queryByText('You have a recovery key.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove recovery key' })).toBeNull();
+  });
+
+  it('is asked about before it is removed, and Cancel removes nothing', async () => {
+    const source = createFakeE2ee(withKey());
+    const { user, dialog } = await askToRemove(source);
+    expect(within(dialog).getByText(ASK)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(source.taps).toEqual([]);
+  });
+
+  it('shows that the removal is working', async () => {
+    const source = createFakeE2ee(withKey(), { answer: 'never' });
+    const { user, dialog } = await askToRemove(source);
+    await user.click(confirm(dialog));
+    expect(source.taps).toEqual([['remove', ['r1']]]);
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('once removed, the question closes and the line says where to make one', async () => {
+    const source = createFakeE2ee(withKey());
+    const { user, dialog } = await askToRemove(source);
+    await user.click(confirm(dialog));
+    act(() => source.set({ devices: app() }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText('Make a recovery key in the desktop or Android app.')).toBeInTheDocument();
+    expect(screen.queryByText('You have a recovery key.')).toBeNull();
+  });
+
+  it.each([null, { type: 'session_only' as const }, { type: 'stale' as const }])(
+    'says so when it was not removed: %j',
+    async (answer) => {
+      const source = createFakeE2ee(withKey(), { answer });
+      const { user, dialog } = await askToRemove(source);
+      await user.click(confirm(dialog));
+      expect(await within(dialog).findByText("Couldn't do that. Try again.")).toBeInTheDocument();
+    },
+  );
+
+  it('removes only the key that was asked about when the list changed meanwhile', async () => {
+    const source = createFakeE2ee(withKey());
+    const { user, dialog } = await askToRemove(source);
+    act(() => source.set({ devices: [...app(), e2eeRecovery('r2')] }));
+    await user.click(confirm(dialog));
+    expect(source.taps).toEqual([['remove', ['r1']]]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText('You have a recovery key.')).toBeInTheDocument();
+  });
+
+  it('keeps the question open when the key left the list meanwhile', async () => {
+    const source = createFakeE2ee(withKey());
+    const { user, dialog } = await askToRemove(source);
+    act(() => source.set({ devices: app() }));
+    await user.click(confirm(dialog));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText('Make a recovery key in the desktop or Android app.')).toBeInTheDocument();
   });
 });
