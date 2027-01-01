@@ -45,12 +45,42 @@ pub struct Rows {
     pub also: Vec<Vec<u8>>,
     /// `me` gives entries nothing can read.
     pub garbled: bool,
+    /// Sending keys, oldest first.
+    pub keys: Vec<FakeKey>,
+    /// Every post of seals that was taken: the target and the key refs.
+    pub sealed_posts: Vec<(String, Vec<String>)>,
+    /// Keys whose chat is gone: a seal of one is answered `unknown`.
+    pub gone_chats: std::collections::HashSet<String>,
+    /// The most refs one read of keys asked for.
+    pub most_read: usize,
+    /// A look for missing keys pays no heed to where it should start.
+    pub same_page: bool,
+    /// A look that starts after a key is answered 400.
+    pub forget_before: bool,
+    /// Keys a read gives beside those asked for.
+    pub unasked: Vec<String>,
+}
+
+/// One sending key: its ref, its header and a seal by device.
+#[derive(Clone)]
+pub struct FakeKey {
+    pub key_ref: String,
+    pub header: String,
+    pub seals: HashMap<String, String>,
 }
 
 pub const PASSWORD: &str = "correct horse";
 
 fn id_of(sign: &semaphore_e2ee::SignKey) -> String {
     uuid::Uuid::from_bytes(*semaphore_e2ee::device_id(sign).as_bytes()).to_string()
+}
+
+/// The ids of the active entries of a user's list.
+fn active_of(rows: &Rows, user: &str) -> Vec<String> {
+    rows.lists.get(user).map_or_else(Vec::new, |bytes| {
+        let list = List::read(user_bytes(user), bytes).unwrap();
+        list.active().iter().map(|s| id_of(&s.sign)).collect()
+    })
 }
 
 /// The device rows as the server has them: the status follows the newest list.
@@ -122,6 +152,8 @@ pub struct Server {
     held: watch::Sender<Vec<&'static str>>,
     /// Operations held from the call after this many on.
     hold_after: Mutex<HashMap<&'static str, usize>>,
+    /// Errors the next calls of an operation get, without being done.
+    next: Mutex<HashMap<&'static str, Vec<E2eeCallError>>>,
 }
 
 impl Default for Server {
@@ -135,6 +167,7 @@ impl Default for Server {
             refuse: Mutex::default(),
             held: watch::Sender::new(Vec::new()),
             hold_after: Mutex::default(),
+            next: Mutex::default(),
         }
     }
 }
@@ -143,6 +176,7 @@ fn failed(status: Option<u16>, code: Option<&str>) -> E2eeCallError {
     E2eeCallError::Failed {
         status,
         code: code.map(str::to_owned),
+        retry_after_ms: None,
     }
 }
 
@@ -153,6 +187,22 @@ impl Server {
 
     pub fn refuse(&self, op: &'static str, status: u16, code: &'static str) {
         self.refuse.lock().unwrap().insert(op, (status, code));
+    }
+
+    /// The next `count` calls of an operation fail so, without being done.
+    pub fn fail_next(&self, op: &'static str, count: usize, status: u16, wait_ms: Option<u64>) {
+        let code = match status {
+            409 => Some("CONFLICT"),
+            429 => Some("RATE_LIMITED"),
+            404 => Some("NOT_FOUND"),
+            _ => Some("BAD_REQUEST"),
+        };
+        let error = E2eeCallError::Failed {
+            status: Some(status),
+            code: code.map(str::to_owned),
+            retry_after_ms: wait_ms,
+        };
+        self.next.lock().unwrap().insert(op, vec![error; count]);
     }
 
     pub fn allow(&self, op: &'static str) {
@@ -228,6 +278,9 @@ impl Server {
         held.wait_for(|held| !held.contains(&op)).await.unwrap();
         if let Some((status, code)) = self.refuse.lock().unwrap().get(op) {
             return Err(failed(Some(*status), Some(code)));
+        }
+        if let Some(error) = self.next.lock().unwrap().get_mut(op).and_then(Vec::pop) {
+            return Err(error);
         }
         let answer = {
             let mut rows = self.rows.lock().unwrap();
@@ -554,6 +607,120 @@ impl E2eeBackend for FakeBackend {
                 Ok(parsed(json!({
                     "createdAt": "2026-01-01T00:00:00Z", "deviceId": device_id, "note": note,
                 })))
+            })
+            .await
+    }
+
+    async fn e2ee_missing_keys(
+        &self,
+        session: &E2eeSession,
+        device: String,
+        before: Option<String>,
+        limit: Option<std::num::NonZeroU64>,
+    ) -> Result<Vec<wire::EeKeyHeaderDto>, E2eeCallError> {
+        let user = session.user.clone();
+        self.e2ee
+            .check(session)?
+            .ask("missing", session, |rows| {
+                let bad = || failed(Some(400), Some("BAD_REQUEST"));
+                let active = active_of(rows, &user);
+                if !active.contains(&device) {
+                    return Err(bad());
+                }
+                if rows.forget_before && before.is_some() {
+                    return Err(bad());
+                }
+                let end = match before.as_ref().filter(|_| !rows.same_page) {
+                    None => rows.keys.len(),
+                    Some(before) => rows
+                        .keys
+                        .iter()
+                        .position(|key| key.key_ref == *before)
+                        .ok_or_else(bad)?,
+                };
+                let limit = limit.map_or(300, |limit| limit.get() as usize);
+                Ok(rows.keys[..end]
+                    .iter()
+                    .rev()
+                    .filter(|key| !key.seals.contains_key(&device))
+                    .filter(|key| active.iter().any(|id| key.seals.contains_key(id)))
+                    .take(limit)
+                    .map(|key| parsed(json!({ "ref": key.key_ref, "header": key.header })))
+                    .collect())
+            })
+            .await
+    }
+
+    async fn e2ee_keys(
+        &self,
+        session: &E2eeSession,
+        refs: Vec<String>,
+    ) -> Result<Vec<wire::EeKeyDto>, E2eeCallError> {
+        self.e2ee
+            .check(session)?
+            .ask("keys", session, |rows| {
+                rows.most_read = rows.most_read.max(refs.len());
+                let by_ref: HashMap<&str, &FakeKey> = rows
+                    .keys
+                    .iter()
+                    .map(|key| (key.key_ref.as_str(), key))
+                    .collect();
+                Ok(refs
+                    .iter()
+                    .chain(&rows.unasked)
+                    .filter_map(|key_ref| by_ref.get(key_ref.as_str()))
+                    .map(|key| {
+                        let seals: Vec<Value> = key
+                            .seals
+                            .iter()
+                            .map(|(device, sealed)| json!({ "device": device, "sealed": sealed }))
+                            .collect();
+                        parsed(json!({
+                            "ref": key.key_ref, "header": key.header, "seals": seals,
+                        }))
+                    })
+                    .collect())
+            })
+            .await
+    }
+
+    async fn e2ee_post_seals(
+        &self,
+        session: &E2eeSession,
+        device: String,
+        seals: Vec<wire::EeKeyRefSealDto>,
+    ) -> Result<Vec<wire::EeKeySealResultDto>, E2eeCallError> {
+        let user = session.user.clone();
+        self.e2ee
+            .check(session)?
+            .ask("seals", session, |rows| {
+                if !active_of(rows, &user).contains(&device) {
+                    return Err(failed(Some(400), Some("BAD_REQUEST")));
+                }
+                let refs = seals.iter().map(|seal| seal.key_ref.clone()).collect();
+                rows.sealed_posts.push((device.clone(), refs));
+                let mut by_ref: HashMap<String, &mut FakeKey> = HashMap::new();
+                for key in &mut rows.keys {
+                    by_ref.insert(key.key_ref.clone(), key);
+                }
+                Ok(seals
+                    .iter()
+                    .map(|seal| {
+                        let found = by_ref.get_mut(seal.key_ref.as_str());
+                        let status = match found {
+                            Some(key) if !rows.gone_chats.contains(&seal.key_ref) => {
+                                if key.seals.contains_key(&device) {
+                                    "present"
+                                } else {
+                                    key.seals.insert(device.clone(), seal.sealed.to_string());
+                                    "stored"
+                                }
+                            }
+                            _ => "unknown",
+                        };
+                        parsed(json!({ "ref": seal.key_ref, "status": status }))
+                    })
+                    .collect())
             })
             .await
     }

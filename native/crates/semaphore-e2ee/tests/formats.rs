@@ -2,13 +2,15 @@
 //! `vectors/formats.py` makes without the crate. Every good case that says what went in must come
 //! out as the same bytes; every refused one at the same reader step with the same outcome.
 
+use proptest::prelude::*;
 use semaphore_e2ee::{
     Body, CHUNK_LEN, Change, ChatId, Content, DeviceId, DeviceNote, Expected, FileDecryptor,
     FileEncryptor, FileKey, Handover, Hash, Head, Header, HeaderContext, List, Member, MessageId,
     NoteContext, Outcome, Random, ReadError, Record, RecordContext, RecordKind, RecoveryKey, Role,
     SealKey, SealSecret, SealedKind, SendingKey, SessionId, SignKey, SigningKey, Subject, Switch,
-    UserId, WriteError, check_session, decrypt_file, encrypt_file, file_len, key_ref, open_seal,
-    read_message, read_note, seal_key, seal_message, session_body, write_note, write_record,
+    UserId, WriteError, check_session, decrypt_file, encrypt_file, file_len, key_ref, open_outer,
+    open_seal, read_message, read_note, seal_key, seal_message, seal_outer, session_body,
+    write_note, write_record,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -161,6 +163,123 @@ fn header_vectors() {
     }
     for (name, case) in cases(&file, "bad") {
         let error = read_header(&file, case).expect_err(name);
+        assert_eq!(refused(error), expected_refusal(case), "{name}: {error}");
+    }
+}
+
+fn header_bytes(file: &Value, name: &str) -> Vec<u8> {
+    bytes(&file["headers"][name]["bytes"])
+}
+
+#[test]
+fn the_outer_reader_names_what_the_full_reader_names() {
+    for file in [header_file(), seal_file(), message_file()] {
+        let stored: Vec<&Value> = match file["headers"].as_object() {
+            Some(headers) => headers.values().collect(),
+            None => cases(&file, "good").map(|(_, case)| case).collect(),
+        };
+        assert!(!stored.is_empty());
+        for stored in stored {
+            let full = read_header(&file, stored).unwrap();
+            let outer = Header::read_outer(&bytes(&stored["bytes"])).unwrap();
+            assert_eq!(&outer, full.outer());
+            assert_eq!(outer.key_ref(), full.key_ref());
+            assert_eq!(outer.chat(), full.chat());
+            assert_eq!(outer.user(), full.user());
+            assert_eq!(outer.device(), full.device());
+            assert_eq!(outer.key_id(), full.key_id());
+            assert_eq!(outer.record(), full.record());
+            assert_eq!(outer.members(), full.members());
+        }
+    }
+}
+
+#[test]
+fn the_outer_reader_refuses_a_bad_shape_as_the_full_reader_does() {
+    let file = header_file();
+    for (name, case) in cases(&file, "bad") {
+        let data = bytes(&case["bytes"]);
+        match Header::read_outer(&data) {
+            // What the full reader refuses for the shape, the outer one refuses the same way.
+            Err(error) => assert_eq!(refused(error), expected_refusal(case), "{name}: {error}"),
+            // The rest is what only a reader with a context and lists can see.
+            Ok(_) => assert!(case["step"].as_u64().unwrap() > 1, "{name}"),
+        }
+    }
+}
+
+#[test]
+fn cut_or_damaged_headers_never_panic_in_the_outer_reader() {
+    let file = header_file();
+    for (name, case) in cases(&file, "good") {
+        let good = bytes(&case["bytes"]);
+        let named = Header::read_outer(&good).unwrap();
+        for cut in 0..good.len() {
+            Header::read_outer(&good[..cut]).expect_err(name);
+        }
+        Header::read_outer(&[good.as_slice(), &[0]].concat()).expect_err(name);
+        for at in 0..good.len() {
+            let mut data = good.clone();
+            data[at] ^= 0xff;
+            // A changed byte is refused, or the header has another name.
+            if let Ok(other) = Header::read_outer(&data) {
+                assert_ne!(other.key_ref(), named.key_ref(), "{name}, byte {at}");
+            }
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn arbitrary_bytes_never_panic_in_the_outer_reader(
+        mut data in proptest::collection::vec(any::<u8>(), 0..600),
+        dm in any::<bool>(),
+    ) {
+        // Also past the first two checks, where the lengths are read.
+        if dm && data.len() >= 2 {
+            data[0] = 1;
+            data[1] = 1;
+        }
+        let _ = Header::read_outer(&data);
+    }
+}
+
+#[test]
+fn an_opened_key_seals_again_through_the_outer_reader() {
+    let file = seal_file();
+    for (name, case) in cases(&file, "good") {
+        let (input, context) = (&case["in"], &case["context"]);
+        let stored = header_bytes(&file, input["header"].as_str().unwrap());
+        let outer = Header::read_outer(&stored).unwrap();
+        let key = SendingKey::for_tests(&array(&input["sending_key"]));
+        let sealed = seal_outer(
+            &mut once(bytes(&input["ikm"])),
+            &outer,
+            &key,
+            &list(&file, input["list"].as_str().unwrap()),
+            DeviceId(array(&input["device"])),
+        )
+        .unwrap();
+        assert_eq!(hex(&sealed), case["bytes"].as_str().unwrap(), "{name}");
+        let opened = open_outer(
+            &sealed,
+            &outer,
+            DeviceId(array(&context["device"])),
+            &SealSecret::from_bytes(&array(&context["secret"])),
+        )
+        .unwrap();
+        assert_eq!(opened.key_id(), key.key_id(), "{name}");
+    }
+    for (name, case) in cases(&file, "bad") {
+        let context = &case["context"];
+        let stored = header_bytes(&file, context["header"].as_str().unwrap());
+        let error = open_outer(
+            &bytes(&case["bytes"]),
+            &Header::read_outer(&stored).unwrap(),
+            DeviceId(array(&context["device"])),
+            &SealSecret::from_bytes(&array(&context["secret"])),
+        )
+        .expect_err(name);
         assert_eq!(refused(error), expected_refusal(case), "{name}: {error}");
     }
 }

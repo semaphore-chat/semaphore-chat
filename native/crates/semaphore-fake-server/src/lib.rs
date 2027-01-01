@@ -1084,6 +1084,27 @@ impl FakeServer {
             .fail_route_with_retry_after(operation, status, code, Some(retry_after_ms));
     }
 
+    /// Store an encrypted DM's sending key with its seals, each `(user id, device id, sealed
+    /// key)`, as the newest key. Returns its ref, or `None` if `header` is not a header.
+    pub fn put_sending_key(
+        &self,
+        dm_id: &str,
+        header: &[u8],
+        seals: &[(&str, &str, &[u8])],
+    ) -> Option<String> {
+        lock(&self.inner.e2ee).keys.put(dm_id, header, seals)
+    }
+
+    /// Change the stored seal of `key_ref` for `device_id`, so that it no longer opens.
+    pub fn damage_seal(&self, key_ref: &str, device_id: &str) -> bool {
+        lock(&self.inner.e2ee).keys.damage_seal(key_ref, device_id)
+    }
+
+    /// Apply the real server's rate limits to the sending key routes (off until asked).
+    pub fn throttle_sending_keys(&self, on: bool) {
+        lock(&self.inner.e2ee).keys.throttle(on);
+    }
+
     /// Cut the next file download after `after` bytes, once, as a dropped connection.
     pub fn cut_file_download(&self, after: u64) {
         self.inner.cut_file_download(after);

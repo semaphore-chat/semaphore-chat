@@ -1,9 +1,11 @@
-//! Encrypted DMs (backend `e2ee.service.ts`, `e2ee-keys.service.ts`'s handover routes): the
-//! per-user device rows, all generations of their signed lists, and handover notes.
+//! Encrypted DMs (backend `e2ee.service.ts`, `e2ee-keys.service.ts`): the per-user device rows,
+//! all generations of their signed lists, handover notes, and in [`keys`] sending keys.
 //!
 //! Every list and entry is checked with `semaphore-e2ee`; session proofs, consents and device
 //! ids use its verifiers and helpers too. The fake keeps no locks or retries of the backend's
 //! transactions: each call runs under the one e2ee lock.
+
+pub(crate) mod keys;
 
 use crate::{Inner, lock};
 use base64::Engine;
@@ -101,6 +103,7 @@ pub(crate) struct E2ee {
     pub lists: Vec<ListRow>,
     pub devices: Vec<DeviceRow>,
     pub notes: Vec<HandoverRow>,
+    pub keys: keys::Keys,
     next_seq: u64,
 }
 
@@ -110,6 +113,7 @@ impl E2ee {
             lists: Vec::new(),
             devices: Vec::new(),
             notes: Vec::new(),
+            keys: keys::Keys::default(),
             next_seq: 0,
         }
     }

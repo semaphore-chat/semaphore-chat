@@ -970,7 +970,7 @@ impl State {
     }
 
     /// Whether this device may speak for the list.
-    fn vouches(&self) -> bool {
+    pub fn vouches(&self) -> bool {
         self.readable_keys() && !self.claimed_me()
     }
 

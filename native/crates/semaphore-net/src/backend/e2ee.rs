@@ -7,6 +7,7 @@
 //! calls do, but never continues as another account.
 
 use std::future::Future;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -55,6 +56,7 @@ fn call_error(error: BackendError) -> E2eeCallError {
         return E2eeCallError::Failed {
             status: None,
             code: None,
+            retry_after_ms: None,
         };
     }
     let code = error.code.as_str();
@@ -62,6 +64,7 @@ fn call_error(error: BackendError) -> E2eeCallError {
     E2eeCallError::Failed {
         status: Some(error.status),
         code,
+        retry_after_ms: error.retry_after_ms,
     }
 }
 
@@ -100,6 +103,7 @@ impl HttpBackend {
             .ok_or(E2eeCallError::Failed {
                 status: None,
                 code: None,
+                retry_after_ms: None,
             })?;
         Ok((client, state.seen()))
     }
@@ -247,6 +251,46 @@ impl E2eeBackend for HttpBackend {
         let device_id = device_id.as_str();
         self.e2ee_call(session, |c| async move {
             c.e2ee_keys_controller_get_handover(device_id).await
+        })
+        .await
+    }
+
+    async fn e2ee_missing_keys(
+        &self,
+        session: &E2eeSession,
+        device: String,
+        before: Option<String>,
+        limit: Option<NonZeroU64>,
+    ) -> Result<Vec<wire::EeKeyHeaderDto>, E2eeCallError> {
+        let (device, before) = (device.as_str(), before.as_deref());
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_keys_controller_get_missing_keys(before, device, limit)
+                .await
+        })
+        .await
+    }
+
+    async fn e2ee_keys(
+        &self,
+        session: &E2eeSession,
+        refs: Vec<String>,
+    ) -> Result<Vec<wire::EeKeyDto>, E2eeCallError> {
+        let refs = &refs;
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_keys_controller_get_keys(refs).await
+        })
+        .await
+    }
+
+    async fn e2ee_post_seals(
+        &self,
+        session: &E2eeSession,
+        device: String,
+        seals: Vec<wire::EeKeyRefSealDto>,
+    ) -> Result<Vec<wire::EeKeySealResultDto>, E2eeCallError> {
+        let body = &wire::PostEeKeySealsDto { device, seals };
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_keys_controller_post_seals(body).await
         })
         .await
     }

@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 const REFUSE: &str = "DeviceLinkController_refuse";
 const STATUS: &str = "DeviceLinkController_status";
+const SWITCH: &str = "sign-in-with-code";
 
 struct App {
     rig: AppRig,
@@ -219,7 +220,6 @@ fn opening_sessions_asks_the_server_again_whether_codes_are_offered(cx: &mut Tes
 
 #[gpui_kit::test]
 fn a_switch_that_could_not_be_saved_stays_as_it_was_and_says_so(cx: &mut TestAppContext) {
-    const SWITCH: &str = "sign-in-with-code";
     const SAVE: &str = "InstanceController_updateSettings";
     const SAID: &str = "Couldn't save the setting. Try again.";
     let app = app(cx, |_| {});
@@ -245,4 +245,29 @@ fn a_switch_that_could_not_be_saved_stays_as_it_was_and_says_so(cx: &mut TestApp
     });
     assert_eq!(app.requests(SAVE), 1);
     assert_eq!(on(cx), Some(true));
+}
+
+/// What the server can do is read after signing in, so the admin page can be open before it.
+#[gpui_kit::test]
+fn the_sign_in_page_opened_before_the_server_answered_comes_up(cx: &mut TestAppContext) {
+    const PROBE: &str = "InstanceController_getPublicSettings";
+    let app = app(cx, |server| {
+        server.hold_responses(PROBE, Some(Duration::from_secs(60)));
+    });
+    app.go(
+        cx,
+        Route::Admin {
+            page: AdminPage::SignIn,
+        },
+    );
+    app.until(cx, "the settings", |app, _| {
+        app.core.sign_in_settings().code_sign_in.is_some()
+    });
+    app.pump(cx);
+    assert!(!app.core.instance_permissions().admin.sign_in);
+    assert!(!app.has(cx, SWITCH));
+    app.until(cx, "the probe", |app, _| app.server.held_responses() == 1);
+    app.server.hold_responses(PROBE, None);
+    app.server.release_responses();
+    app.until(cx, "the switch", |app, cx| app.has(cx, SWITCH));
 }

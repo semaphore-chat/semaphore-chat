@@ -53,7 +53,7 @@ fn bytes<const N: usize>(text: &str) -> Option<[u8; N]> {
     from_base64url(text)?[..].try_into().ok()
 }
 
-fn id_text(sign: &SignKey) -> String {
+pub(super) fn id_text(sign: &SignKey) -> String {
     uuid::Uuid::from_bytes(*device_id(sign).as_bytes()).to_string()
 }
 
@@ -77,7 +77,7 @@ fn consented(row: &wire::EeDeviceDto, list: &List) -> Option<(Subject, [u8; 64],
 }
 
 /// The request that adds `list`'s entries from `from` on to the server's list.
-fn entries_from(list: &List, from: u32) -> Option<wire::AddEeListEntriesDto> {
+pub(super) fn entries_from(list: &List, from: u32) -> Option<wire::AddEeListEntriesDto> {
     let entries = (from..=list.number())
         .map(|number| list.entry(number).map(base64url))
         .collect::<Option<Vec<_>>>()?;

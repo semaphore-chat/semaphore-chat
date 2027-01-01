@@ -44,6 +44,8 @@ base64 = "0.22"
 # Upload tests compare what the fake server hashed.
 sha2 = "0.10"
 semaphore-fake-server = { path = "../semaphore-fake-server" }
+# Keys, lists and headers of the sending key tests.
+semaphore-e2ee = { path = "../semaphore-e2ee" }
 # W3: sign in with browser end to end on the real loopback listener.
 semaphore-platform-desktop = { path = "../semaphore-platform-desktop" }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

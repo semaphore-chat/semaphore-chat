@@ -1056,6 +1056,45 @@ describe('Encrypted DMs: sending keys, seals and handover notes (e2e)', () => {
     ]);
   });
 
+  it('takes seals for a recovery key and lists what it lacks', async () => {
+    const pair = await setupPair();
+    const payload = keyPayload(
+      pair,
+      pair.a1,
+      aliceId,
+      pair.aliceBuilder,
+      pair.bobBuilder,
+    );
+    await postKey(alice, payload.body).expect(200);
+    const ref = b64(payload.header.keyRef);
+
+    const recovery = createDevice();
+    await addDevice(
+      alice,
+      'alice',
+      aliceId,
+      pair.generation,
+      pair.aliceBuilder,
+      pair.a1,
+      recovery,
+      2,
+    );
+    const missing = () =>
+      as(alice).get(`/api/e2ee/keys/missing?device=${recovery.id}`).expect(200);
+    expect(
+      ((await missing()).body as Array<{ ref: string }>).map((row) => row.ref),
+    ).toEqual([ref]);
+
+    const stored = await as(alice)
+      .post('/api/e2ee/keys/seals', {
+        device: recovery.id,
+        seals: [{ keyRef: ref, sealed: b64(createSeal()) }],
+      })
+      .expect(200);
+    expect(stored.body).toEqual([{ ref, status: 'stored' }]);
+    expect((await missing()).body).toEqual([]);
+  });
+
   it('deletes only the seal of the current session device', async () => {
     const pair = await setupPair();
     const payload = keyPayload(

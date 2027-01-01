@@ -1,5 +1,9 @@
 //! `Core::e2ee`: where this device stands with encrypted chats.
 
+use std::fmt;
+
+use zeroize::Zeroizing;
+
 pub use semaphore_e2ee::Role as E2eeRole;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,12 +23,83 @@ pub struct E2eeView {
     pub line: Option<String>,
     /// Whether "Try again" ([`Core::e2ee_retry`](crate::Core::e2ee_retry)) can help.
     pub can_retry: bool,
+    /// Where my recovery key stands. It is not one of `devices`.
+    pub recovery: E2eeRecovery,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum E2eeRecovery {
+    /// None can be made now: this device is not on its list, or the list is in doubt.
+    #[default]
+    Unavailable,
+    /// `offer`: ask for one now.
+    None { offer: bool },
+    /// Typed back, and not on the list yet.
+    TurningOn,
+    /// On; older messages are still being added to it.
+    Saving { id: String },
+    On {
+        id: String,
+        /// How much of the older messages this device put into it.
+        older: E2eeRecoveryOlder,
+        /// Whether to offer "Add older messages from this device", which is
+        /// [`Core::e2ee_send_older`](crate::Core::e2ee_send_older) with `id`.
+        can_add_older: bool,
+    },
+}
+
+/// What a recovery key that is on holds of the older messages, as far as this device knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2eeRecoveryOlder {
+    /// This device added them and none was missing: "Your recovery key is ready."
+    All,
+    /// This device added them and some could not be.
+    SomeMissing,
+    /// This device never added them, for instance as another one made the key.
+    Unknown,
+}
+
+/// A new recovery key as the person writes it down. Wiped on drop, never printed by `Debug`.
+pub struct RecoveryText(Zeroizing<String>);
+
+impl RecoveryText {
+    pub(crate) fn new(text: Zeroizing<String>) -> Self {
+        Self(text)
+    }
+
+    /// 8 groups of 4, with dashes.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for RecoveryText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RecoveryText(..)")
+    }
+}
+
+/// What [`Core::e2ee_recovery_make`](crate::Core::e2ee_recovery_make) came to.
+#[derive(Debug)]
+pub enum E2eeRecoveryMade {
+    /// The only time the key is given. `draft` goes back with the last two groups.
+    Shown {
+        draft: u64,
+        key: RecoveryText,
+        /// There is a recovery key, which this one would end.
+        replaces: bool,
+    },
+    No(E2eeAnswer),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct E2eeNotice {
     pub key: String,
     pub text: String,
+    /// The words of a button that opens my devices.
+    pub action: Option<String>,
+    /// A warning: it is drawn as one and stays until the person closes it.
+    pub danger: bool,
 }
 
 /// "New sign-in. Is this you?". A button is drawn when its words are there.
@@ -40,6 +115,10 @@ pub struct E2eeQuestion {
     /// Whether to draw a phone.
     pub phone: bool,
     pub warning: Option<String>,
+    /// The switch "Show older messages too", on until the person turns it off; its value goes
+    /// with the yes. `None`: no switch.
+    pub older_label: Option<String>,
+    pub older_hint: Option<String>,
     pub yes: Option<String>,
     pub no: Option<String>,
     /// The button that closes it, after a no.
@@ -123,6 +202,8 @@ pub enum E2eeAnswer {
     WrongPassword,
     /// This device's clock and the server's are more than a day apart.
     ClockWrong,
+    /// The groups typed are not the key's last two.
+    Mismatch,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -170,6 +251,11 @@ pub struct E2eeDevice {
     /// The device that let it in.
     pub added_by: String,
     pub removing: bool,
-    /// What to say under the row: a removal that is taking long.
+    /// What to say under the row: a removal that is taking long, or older messages that the
+    /// last sending from here left out.
     pub note: Option<String>,
+    /// Older messages are on their way to it.
+    pub sending_older: bool,
+    /// Whether to offer "Send older messages to this device".
+    pub can_send_older: bool,
 }

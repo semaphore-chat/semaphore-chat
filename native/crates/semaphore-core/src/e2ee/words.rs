@@ -1,10 +1,63 @@
 //! What people read about their devices and encrypted chats: the web's words
 //! (`frontend/src/data/e2eeDeviceWords.ts`), with the lines only a browser needs replaced by the
-//! apps' own. Nothing about older messages is here until they can be sent.
+//! apps' own.
 
 use crate::model::{E2eePhase, E2eeStopped, E2eeUnavailable};
 
 pub const QUESTION_TITLE: &str = "New sign-in. Is this you?";
+// Older messages
+pub const OLDER_LABEL: &str = "Show older messages too";
+pub const OLDER_HINT: &str = "Your encrypted messages from before today";
+pub const SEND_OLDER: &str = "Send older messages to this device";
+pub const SENDING_OLDER: &str = "Sending older messages";
+pub const OLDER_STILL_SENDING: &str = "Older messages are still being sent to your other device.";
+/// Android only: nothing is sent while the app is in the background.
+pub const OLDER_KEEP_OPEN: &str = "Keep this app open to send them faster.";
+/// Under a device's row, after a sending that left some out.
+pub const SOME_NOT_SENT: &str =
+    "Some older messages couldn't be sent. Send them from another device.";
+
+/// The name of the "Send older messages" button of a device's row, for a screen reader.
+pub fn send_older_to(device: &str) -> String {
+    format!("{SEND_OLDER}: {device}")
+}
+
+pub fn sending_older_to(device: &str) -> String {
+    format!("{SENDING_OLDER}: {device}")
+}
+
+// The recovery key
+pub const LOSS_WARNING: &str = "If you lose all your devices and your recovery key, nobody can bring these messages back for you. Keep a copy of anything important somewhere else.";
+pub const RECOVERY_KEY: &str = "Recovery key";
+pub const RECOVERY_WHAT: &str =
+    "It brings your encrypted messages back if you lose all your devices.";
+pub const RECOVERY_MAKE: &str = "Make a recovery key";
+pub const RECOVERY_MAKE_NEW: &str = "Make a new recovery key";
+pub const LATER: &str = "Later";
+pub const RECOVERY_WRITE_DOWN: &str =
+    "Write this down and keep it somewhere safe. It's shown only once.";
+pub const RECOVERY_HOUSE_KEY: &str = "Keep it like a house key. Whoever finds it and can get into your account can read your encrypted messages.";
+pub const RECOVERY_WROTE_IT: &str = "I wrote it down";
+pub const RECOVERY_CHECK: &str = "Type the last two groups.";
+pub const RECOVERY_MISMATCH: &str = "That doesn't match. Check what you wrote down.";
+pub const RECOVERY_TURNING_ON: &str = "Turning it on…";
+pub const RECOVERY_SAVING: &str = "Adding your older messages. Keep this device until that's done.";
+pub const RECOVERY_ON: &str = "Your recovery key is ready.";
+pub const RECOVERY_SOME_MISSING: &str =
+    "Some older messages aren't in it. Add them from a device that has them.";
+pub const RECOVERY_ADD_OLDER: &str = "Add older messages from this device";
+/// After a cancel of a key that was sent already.
+pub const RECOVERY_SENT: &str = "It was already sent. Keep what you wrote down.";
+pub const RECOVERY_REPLACES: &str = "Your old recovery key will stop working. An old copy of the server's data still opens with it.";
+pub const HAVE_RECOVERY_KEY: &str = "You have a recovery key.";
+pub const REMOVE_RECOVERY_KEY: &str = "Remove recovery key";
+pub const RECOVERY_REMOVE_ASK: &str = "Remove your recovery key? If you lose all your devices, your encrypted messages can't be brought back.";
+pub const RECOVERY_ADDED: &str = "Recovery key added. Not you? Remove it and change your password.";
+/// The button of [`RECOVERY_ADDED`].
+pub const SEE_DEVICES: &str = "See my devices";
+/// In place of [`CANT_BE_BROUGHT_BACK`] for someone with a recovery key.
+pub const RECOVERY_LOST_TOO: &str = "If you start over, your recovery key stops working and your encrypted messages can't be brought back.";
+
 pub const NEW_DEVICE: &str = "A new device";
 pub const SIGNED_IN_NOW: &str = "Signed in just now";
 pub const YES_WARNING: &str =
@@ -169,9 +222,38 @@ mod tests {
             CANT_BE_BROUGHT_BACK,
             START_OVER,
             CLOCK_WRONG,
+            OLDER_LABEL,
+            OLDER_HINT,
+            SEND_OLDER,
+            SENDING_OLDER,
+            OLDER_STILL_SENDING,
+            RECOVERY_KEY,
+            HAVE_RECOVERY_KEY,
+            REMOVE_RECOVERY_KEY,
+            RECOVERY_REMOVE_ASK,
+            RECOVERY_ADDED,
+            RECOVERY_LOST_TOO,
         ] {
             let quoted = [format!("'{words}'"), format!("\"{words}\"")];
             assert!(quoted.iter().any(|words| web.contains(words)), "{words}");
+        }
+        let chat = include_str!("../../../../../frontend/src/data/chat/encryptionWords.ts");
+        assert!(chat.contains(&format!("'{SEE_DEVICES}'")), "{SEE_DEVICES}");
+        // The web builds these two from the sentences above.
+        for (made, name) in [
+            (send_older_to("${device}"), "SEND_OLDER"),
+            (sending_older_to("${device}"), "SENDING_OLDER"),
+        ] {
+            let said = if name == "SEND_OLDER" {
+                SEND_OLDER
+            } else {
+                SENDING_OLDER
+            };
+            assert_eq!(made, format!("{said}: ${{device}}"));
+            assert!(
+                web.contains(&format!("`${{{name}}}: ${{device}}`")),
+                "{name}"
+            );
         }
         let listed = DENIED_LISTED.replace("this device can", "this browser can");
         assert!(web.contains(&format!("\"{listed}\"")), "{listed}");

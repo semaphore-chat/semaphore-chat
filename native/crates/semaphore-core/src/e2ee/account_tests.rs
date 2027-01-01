@@ -904,3 +904,157 @@ async fn setting_up_again_needs_no_read_of_the_secret() {
         assert!(mem.get().file.is_none() && mem.get().secret.is_none());
     }
 }
+
+#[tokio::test]
+async fn the_marks_of_older_keys_are_read_both_ways_round() {
+    /// The file as a build without the marks reads it.
+    #[derive(serde::Deserialize)]
+    #[allow(dead_code)]
+    struct Before {
+        v: u64,
+        saves: u64,
+        address: String,
+        user: String,
+        registered: Option<Registered>,
+        old: Vec<String>,
+        state: String,
+    }
+
+    let mem = Mem::default();
+    first(&mem, 1).await;
+    // Without marks the file is the one written before there were any.
+    let text = mem.get().file.unwrap();
+    assert!(!text.contains("history"));
+    let mut file: serde_json::Value = serde_json::from_str(&text).unwrap();
+    file["history"] = serde_json::json!({ "someone": { "task": 4, "before": "ref" } });
+    let marked = file.to_string();
+    let _: Before = serde_json::from_str(&marked).unwrap();
+
+    let read = read_file(&who(), Ok(Some(marked))).unwrap().unwrap();
+    let secret = mem.get().secret;
+    let Opening::Open(plan) = open(&who(), Some(read), Ok(secret)) else {
+        panic!("it opens");
+    };
+    let mut device = plan.then.unwrap();
+    // A mark without `missing`, and a file without `older`, are from before there were any.
+    assert_eq!(
+        device.history_mark("someone", 4),
+        Some(("ref".into(), false))
+    );
+    assert_eq!(device.history_mark("someone", 5), None);
+    assert_eq!(device.older_missing("someone"), None);
+    // No such task is to be done, so the next write leaves the mark out.
+    device.set_history_mark("other", 7, Some("ref".into()), true);
+    execute(&mem, save(device)).await.unwrap();
+    assert!(!mem.get().file.unwrap().contains("history"));
+}
+
+/// Changes the state in `mem`'s file.
+fn edit_state(mem: &Mem, change: impl FnOnce(&mut serde_json::Value)) {
+    let mut file: serde_json::Value = serde_json::from_str(&mem.get().file.unwrap()).unwrap();
+    let mut state = serde_json::from_str(file["state"].as_str().unwrap()).unwrap();
+    change(&mut state);
+    file["state"] = state.to_string().into();
+    mem.set(|inner| inner.file = Some(file.to_string()));
+}
+
+/// My list as the state holds it, with these entries.
+fn with_list(state: &mut serde_json::Value, entries: &[(&str, Kind)]) {
+    let entries: Vec<_> = (entries.iter().enumerate())
+        .map(|(at, (device, kind))| {
+            serde_json::json!({
+                "hash": format!("hash{at}"), "kind": kind, "role": "app",
+                "device": device, "seal": "seal", "by": "mine",
+            })
+        })
+        .collect();
+    state["people"][who().user()] = serde_json::json!({
+        "lists": [{ "generation": 1, "entries": entries }],
+        "restarts": 0, "claims": [], "claims_over": false, "contradicted": [], "wanted": [],
+        "offered": null, "too_new": false, "met": 0,
+    });
+}
+
+#[tokio::test]
+async fn a_mark_keeps_whether_something_was_missing_while_its_task_is_there() {
+    let mem = Mem::default();
+    first(&mem, 1).await;
+    edit_state(&mem, |state| {
+        state["todo"] = serde_json::json!([
+            { "id": 4, "do": { "type": "seal_history", "device": "one" } },
+            { "id": 5, "do": { "type": "seal_history", "device": "two" } },
+        ]);
+    });
+    let mut device = ready(&mem).await;
+    device.set_history_mark("one", 4, Some("a".into()), true);
+    device.set_history_mark("two", 5, Some("b".into()), false);
+    execute(&mem, save(device)).await.unwrap();
+    // One that says nothing is missing is written as before there was anything to say.
+    assert_eq!(mem.get().file.unwrap().matches("\"missing\"").count(), 1);
+
+    let mut device = ready(&mem).await;
+    assert_eq!(device.history_mark("one", 4), Some(("a".into(), true)));
+    assert_eq!(device.history_mark("one", 5), None);
+    assert_eq!(device.history_mark("two", 5), Some(("b".into(), false)));
+    device.set_history_mark("one", 4, None, true);
+    execute(&mem, save(device)).await.unwrap();
+    let device = ready(&mem).await;
+    assert_eq!(device.history_mark("one", 4), None);
+    assert_eq!(device.history_mark("two", 5), Some(("b".into(), false)));
+}
+
+#[tokio::test]
+async fn what_older_keys_came_to_is_kept_while_the_device_is_on_the_list() {
+    let mem = Mem::default();
+    first(&mem, 1).await;
+    edit_state(&mem, |state| {
+        with_list(
+            state,
+            &[
+                ("mine", Kind::First),
+                ("one", Kind::Add),
+                ("two", Kind::Add),
+            ],
+        );
+    });
+    let mut device = ready(&mem).await;
+    assert!(!mem.get().file.unwrap().contains("\"older\""));
+    for (to, missing) in [("one", true), ("two", false), ("stranger", true)] {
+        assert_eq!(device.older_missing(to), None, "{to}");
+        device.set_older_missing(to, missing);
+        assert_eq!(device.older_missing(to), Some(missing), "{to}");
+    }
+    execute(&mem, save(device)).await.unwrap();
+    let mut device = ready(&mem).await;
+    assert_eq!(device.older_missing("one"), Some(true));
+    assert_eq!(device.older_missing("two"), Some(false));
+    assert_eq!(device.older_missing("stranger"), None, "never on the list");
+    // A later sending has the last word.
+    device.set_older_missing("one", false);
+    device.set_older_missing("two", true);
+    execute(&mem, save(device)).await.unwrap();
+
+    edit_state(&mem, |state| {
+        with_list(
+            state,
+            &[
+                ("mine", Kind::First),
+                ("one", Kind::Add),
+                ("two", Kind::Add),
+                ("one", Kind::NewSealKey),
+                ("two", Kind::Remove),
+            ],
+        );
+    });
+    let device = ready(&mem).await;
+    execute(&mem, save(device)).await.unwrap();
+    let device = ready(&mem).await;
+    assert_eq!(device.older_missing("one"), Some(false));
+    assert_eq!(device.older_missing("two"), None, "removed");
+
+    // Without the field the file reads as before there was one.
+    let mut file: serde_json::Value = serde_json::from_str(&mem.get().file.unwrap()).unwrap();
+    assert!(file.as_object_mut().unwrap().remove("older").is_some());
+    mem.set(|inner| inner.file = Some(file.to_string()));
+    assert_eq!(ready(&mem).await.older_missing("one"), None);
+}

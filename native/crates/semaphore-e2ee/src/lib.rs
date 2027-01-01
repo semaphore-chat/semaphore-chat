@@ -27,7 +27,7 @@ mod text;
 
 pub use error::{ReadError, Reason, WriteError};
 pub use file::{CHUNK_LEN, FileDecryptor, FileEncryptor, decrypt_file, encrypt_file, file_len};
-pub use header::{Header, HeaderContext, Member, key_ref};
+pub use header::{Header, HeaderContext, HeaderOuter, Member, key_ref};
 
 pub(crate) use list::verify_consent;
 pub use list::{
@@ -42,7 +42,7 @@ pub use note::{Handover, NoteChat, NoteContext, NoteList, NotePerson, read_note,
 pub use record::{Change, Record, RecordContext, RecordKind, Switch, write_record};
 pub use recovery::RecoveryKey;
 pub use scan::DeviceNote;
-pub use seal::{SealSecret, open_seal, seal_key};
+pub use seal::{SealSecret, open_outer, open_seal, seal_key, seal_outer};
 pub use session::{check_session, session_body};
 pub use text::{base64url, from_base64url};
 

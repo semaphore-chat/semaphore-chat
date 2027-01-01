@@ -61,23 +61,126 @@ pub struct HeaderContext<'a> {
     pub lists: &'a [&'a List],
 }
 
-/// A header that passed steps 1 to 7. Steps 8 and 9 refuse nothing: compare
-/// [`Header::record`] and [`Header::members`] with what the app knows.
+/// What a header's own bytes say, with its key ref: [`Header::read_outer`].
+///
+/// Only the shape is checked. Use [`Header::read`] wherever the writer matters. It is enough to
+/// open a sealed sending key and to seal it again for a device.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Header {
+pub struct HeaderOuter {
     key_ref: Hash,
     chat: ChatId,
     user: UserId,
     device: DeviceId,
-    writer: SignKey,
     key_id: Hash,
     record: (u32, Hash),
     members: [Member; 2],
+}
+
+impl HeaderOuter {
+    pub fn key_ref(&self) -> Hash {
+        self.key_ref
+    }
+
+    pub fn chat(&self) -> ChatId {
+        self.chat
+    }
+
+    /// The user the header names as its writer. Nothing vouches for it.
+    pub fn user(&self) -> UserId {
+        self.user
+    }
+
+    /// The device the header names as its writer. Nothing vouches for it.
+    pub fn device(&self) -> DeviceId {
+        self.device
+    }
+
+    pub fn key_id(&self) -> Hash {
+        self.key_id
+    }
+
+    /// Number and hash of the newest record the header names.
+    pub fn record(&self) -> (u32, Hash) {
+        self.record
+    }
+
+    pub fn members(&self) -> &[Member; 2] {
+        &self.members
+    }
+
+    /// The fields of bytes that passed [`shape`].
+    fn new(bytes: &[u8], key_ref: Hash, record: (u32, Hash), members: [Member; 2]) -> Self {
+        Self {
+            key_ref,
+            chat: ChatId(array(bytes, 2)),
+            user: UserId(array(bytes, 18)),
+            device: DeviceId(array(bytes, 34)),
+            key_id: Hash(array(bytes, 50)),
+            record,
+            members,
+        }
+    }
+}
+
+/// A header that passed steps 1 to 7. Steps 8 and 9 refuse nothing: compare
+/// [`Header::record`] and [`Header::members`] with what the app knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Header {
+    outer: HeaderOuter,
+    writer: SignKey,
     head_unknown: bool,
 }
 
 fn array<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
     bytes[at..at + N].try_into().expect("size was checked")
+}
+
+/// Reader step 1: what the bytes alone must be. The members and the newest record they name.
+fn shape(bytes: &[u8]) -> Result<(Vec<Member>, (u32, Hash)), ReadError> {
+    let refuse = |step, reason| Err(ReadError::new(step, reason));
+
+    // Step 1: version, size, place, extension, members sorted without repeats.
+    match bytes.first() {
+        None => return refuse(1, Reason::Size),
+        Some(&VERSION) => {}
+        Some(&other) => return refuse(1, Reason::Version(other)),
+    }
+    if bytes.len() < FIXED + 2 + SIGNATURE {
+        return refuse(1, Reason::Size);
+    }
+    check_place(1, bytes[1])?;
+    let count = usize::from(u16::from_be_bytes(array(bytes, 118)));
+    let extension_at = FIXED + MEMBER * count;
+    if bytes.len() < extension_at + 2 + SIGNATURE {
+        return refuse(1, Reason::Size);
+    }
+    let extension = usize::from(u16::from_be_bytes(array(bytes, extension_at)));
+    if extension > MAX_EXTENSION {
+        return refuse(1, Reason::Extension);
+    }
+    if bytes.len() != extension_at + 2 + extension + SIGNATURE {
+        return refuse(1, Reason::Size);
+    }
+    let members: Vec<Member> = bytes[FIXED..extension_at]
+        .as_chunks::<MEMBER>()
+        .0
+        .iter()
+        .map(|raw| Member {
+            user: UserId(array(raw, 0)),
+            head: Head::from_bytes(&array(raw, 16)),
+        })
+        .collect();
+    if members
+        .windows(2)
+        .any(|pair| pair[0].user.0 >= pair[1].user.0)
+    {
+        return refuse(1, Reason::Members);
+    }
+    let record = (u32::from_be_bytes(array(bytes, 82)), Hash(array(bytes, 86)));
+    if record.0 == 0 {
+        return refuse(1, Reason::RecordNumber);
+    }
+    Ok((members, record))
 }
 
 impl Header {
@@ -128,6 +231,15 @@ impl Header {
         Self::read_steps(bytes, context, false)
     }
 
+    /// The shape of a header and what it names, for someone who has no checked writer to hold it
+    /// against. Vouches for nothing about who wrote a message: see [`HeaderOuter`].
+    pub fn read_outer(bytes: &[u8]) -> Result<HeaderOuter, ReadError> {
+        let (members, record) = shape(bytes)?;
+        let members =
+            <[Member; 2]>::try_from(members).map_err(|_| ReadError::new(3, Reason::Members))?;
+        Ok(HeaderOuter::new(bytes, key_ref(bytes), record, members))
+    }
+
     /// As [`Header::read`], but a header whose writer's own head is on no accepted list is
     /// returned too if its signature fits a device that an accepted list of the writer names:
     /// [`Header::head_unknown`] then says so. Such a header opens nothing.
@@ -145,47 +257,8 @@ impl Header {
     ) -> Result<Self, ReadError> {
         let refuse = |step, reason| Err(ReadError::new(step, reason));
 
-        // Step 1: version, size, place, extension, members sorted without repeats.
-        match bytes.first() {
-            None => return refuse(1, Reason::Size),
-            Some(&VERSION) => {}
-            Some(&other) => return refuse(1, Reason::Version(other)),
-        }
-        if bytes.len() < FIXED + 2 + SIGNATURE {
-            return refuse(1, Reason::Size);
-        }
-        check_place(1, bytes[1])?;
-        let count = usize::from(u16::from_be_bytes(array(bytes, 118)));
-        let extension_at = FIXED + MEMBER * count;
-        if bytes.len() < extension_at + 2 + SIGNATURE {
-            return refuse(1, Reason::Size);
-        }
-        let extension = usize::from(u16::from_be_bytes(array(bytes, extension_at)));
-        if extension > MAX_EXTENSION {
-            return refuse(1, Reason::Extension);
-        }
-        if bytes.len() != extension_at + 2 + extension + SIGNATURE {
-            return refuse(1, Reason::Size);
-        }
-        let members: Vec<Member> = bytes[FIXED..extension_at]
-            .as_chunks::<MEMBER>()
-            .0
-            .iter()
-            .map(|raw| Member {
-                user: UserId(array(raw, 0)),
-                head: Head::from_bytes(&array(raw, 16)),
-            })
-            .collect();
-        if members
-            .windows(2)
-            .any(|pair| pair[0].user.0 >= pair[1].user.0)
-        {
-            return refuse(1, Reason::Members);
-        }
-        let record = (u32::from_be_bytes(array(bytes, 82)), Hash(array(bytes, 86)));
-        if record.0 == 0 {
-            return refuse(1, Reason::RecordNumber);
-        }
+        // Step 1.
+        let (members, record) = shape(bytes)?;
 
         // Step 2: it is the header that was asked for.
         let reference = key_ref(bytes);
@@ -257,14 +330,8 @@ impl Header {
         .map_err(|error| ReadError::new(7, Reason::Signature(error)))?;
 
         Ok(Self {
-            key_ref: reference,
-            chat,
-            user,
-            device,
+            outer: HeaderOuter::new(bytes, reference, record, members),
             writer: key,
-            key_id: Hash(array(bytes, 50)),
-            record,
-            members,
             head_unknown: list.is_none(),
         })
     }
@@ -276,19 +343,24 @@ impl Header {
     }
 
     pub fn key_ref(&self) -> Hash {
-        self.key_ref
+        self.outer.key_ref()
     }
 
     pub fn chat(&self) -> ChatId {
-        self.chat
+        self.outer.chat()
     }
 
     pub fn user(&self) -> UserId {
-        self.user
+        self.outer.user()
     }
 
     pub fn device(&self) -> DeviceId {
-        self.device
+        self.outer.device()
+    }
+
+    /// The part of the header that the outer reader gives.
+    pub fn outer(&self) -> &HeaderOuter {
+        &self.outer
     }
 
     /// The sign key of the writing device, as its list names it.
@@ -297,15 +369,15 @@ impl Header {
     }
 
     pub fn key_id(&self) -> Hash {
-        self.key_id
+        self.outer.key_id()
     }
 
     /// Number and hash of the newest record the writer knew.
     pub fn record(&self) -> (u32, Hash) {
-        self.record
+        self.outer.record()
     }
 
     pub fn members(&self) -> &[Member; 2] {
-        &self.members
+        self.outer.members()
     }
 }

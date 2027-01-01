@@ -6,11 +6,12 @@ mod common;
 
 use common::w6_instance::*;
 use common::*;
+use semaphore_core::CoreEvent;
 use semaphore_core::commands::instance_admin::instance::attention_items;
 use semaphore_core::model::{
     AdminActionKind, AdminOp, AdminPage, AttentionId, AttentionItem, AttentionSeverity,
     AttentionTarget, InstanceSettingsPatch, InstanceSettingsView, InstanceStats, InstanceStorage,
-    LoadState, RegistrationMode, ServerHealth, StorageByKind, StorageDistribution,
+    LoadState, RegistrationMode, ServerHealth, StorageByKind, StorageDistribution, ViewKey,
 };
 use serde_json::{Value, json};
 
@@ -707,4 +708,52 @@ async fn a_new_connection_reads_the_settings_again() {
     rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(rig.backend.w4.count("w6a_settings"), 2);
+}
+
+/// The sign-in page is the owner's on a server that has one, which a probe says: one answered
+/// after signing in says to read the permissions again, and one that changes nothing of it doesn't.
+#[tokio::test]
+async fn a_probe_that_brings_the_sign_in_page_announces_the_permissions() {
+    const URL: &str = "https://chat.example.com";
+    let public = |name: &str, password_sign_in: Option<bool>| {
+        let mut settings = json!({
+            "name": name, "registrationMode": "OPEN", "maxFileSizeBytes": 1000,
+            "gifSearchEnabled": false, "appBrowserLogin": false,
+            "attachmentTypeCaps": {
+                "imageBytes": 1, "videoBytes": 1, "audioBytes": 1, "documentBytes": 1,
+            },
+            "maxMessageLength": 4000, "passwordResetEnabled": true, "desktopBrowserLogin": true,
+            "apiLevel": 1,
+        });
+        if let Some(on) = password_sign_in {
+            settings["passwordSignIn"] = json!(on);
+        }
+        settings
+    };
+    let rig = Rig::new();
+    let mut me = user_json(ME);
+    me["role"] = json!("OWNER");
+    rig.backend.w3.answer("profile", me);
+    let mut rig = rig.signed_in().await;
+    rig.settle().await;
+    assert!(!rig.core.instance_permissions().admin.sign_in);
+
+    for (name, password_sign_in, offered, announced) in [
+        ("Without", None, false, false),
+        ("With", Some(true), true, true),
+        ("Renamed", Some(false), true, false),
+        ("Without again", None, false, true),
+    ] {
+        rig.backend
+            .w3
+            .answer("public_settings", public(name, password_sign_in));
+        rig.events.take();
+        rig.core.probe_server(URL.into()).await.unwrap();
+        let said = rig.events.take().contains(&CoreEvent::ViewChanged {
+            view: ViewKey::InstancePermissions,
+        });
+        assert_eq!(said, announced, "{name}");
+        let caps = rig.core.instance_permissions().admin;
+        assert_eq!(caps.sign_in, offered, "{name}");
+    }
 }

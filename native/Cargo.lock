@@ -8672,6 +8672,7 @@ dependencies = [
  "rustls-platform-verifier",
  "semaphore-api",
  "semaphore-core",
+ "semaphore-e2ee",
  "semaphore-fake-server",
  "semaphore-platform-desktop",
  "semaphore-wire",

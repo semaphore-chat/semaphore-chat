@@ -1116,3 +1116,42 @@ proptest! {
         prop_assert!(List::read(user, &doubled).is_err());
     }
 }
+
+#[test]
+fn consent_of_gives_the_consent_of_the_entry_that_added_a_device() {
+    let list = sample();
+    let added: Vec<(DeviceId, [u8; 64])> = (2..=list.number())
+        .filter_map(|number| {
+            let raw = list.entry(number).unwrap();
+            let (kind, subject) = list.subject(number).unwrap();
+            (kind == Kind::Add).then(|| {
+                let consent = raw[142..206].try_into().unwrap();
+                (device_id(&subject.sign), consent)
+            })
+        })
+        .collect();
+    assert!(!added.is_empty());
+    for (device, consent) in &added {
+        assert_eq!(list.consent_of(*device), Some(*consent));
+    }
+
+    // The first device joined by no add entry, and a device the list never named has none.
+    let (_, first) = list.subject(1).unwrap();
+    assert_eq!(list.consent_of(device_id(&first.sign)), None);
+    assert_eq!(list.consent_of(device_id(&key_n(900).public())), None);
+
+    // A recovery key's consent is there too, also after it was removed.
+    let signer = key_n(1);
+    let mut list = List::start(user(1), 5, &signer, &seal_n(1), &[]).unwrap();
+    let recovery = key_n(901);
+    let consent = recovery.consent(list.user(), list.identity(), Role::Recovery, &seal_n(901));
+    let subject = Subject {
+        sign: recovery.public(),
+        seal: seal_n(901),
+        role: Role::Recovery,
+    };
+    list.append_add(&signer, subject, consent, &[]).unwrap();
+    assert_eq!(list.consent_of(device_id(&subject.sign)), Some(consent));
+    list.append_remove(&signer, subject, &[]).unwrap();
+    assert_eq!(list.consent_of(device_id(&subject.sign)), Some(consent));
+}

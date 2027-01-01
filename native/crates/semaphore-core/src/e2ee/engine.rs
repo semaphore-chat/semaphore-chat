@@ -10,6 +10,8 @@
 //! stop safe, and a file write that has begun finishes by itself.
 //!
 //! - `devices`: my other devices. Who waits, letting one in, notes, sessions, leaving.
+//! - `history`: older messages for another device, a request at a time and after everything else.
+//! - `recovery`: making my recovery key and taking it off.
 //! - `taps`: what a person tapped. One at a time; a call under way for a task is given up for it,
 //!   which is as if its answer were lost.
 //!
@@ -55,9 +57,12 @@ const LEAVE_LIMIT: Duration = Duration::from_secs(30);
 const END_LIMIT: Duration = Duration::from_secs(30);
 
 mod devices;
+mod history;
+mod recovery;
 mod taps;
 
 use devices::{Session, Waiting};
+pub(super) use recovery::Drafts;
 use taps::{maybe_taken, session_over};
 
 type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -77,6 +82,10 @@ enum RetryKey {
     Sync,
     SignIn,
     Sessions,
+    /// Older keys that are sent without a task of the rules.
+    Reseal,
+    /// The post of a recovery key whose answer is not known.
+    Recovery,
     Task(u64),
 }
 
@@ -97,6 +106,17 @@ impl Retries {
         entry.1 = PAUSES
             .get(entry.0 - 1)
             .map(|secs| Instant::now() + Duration::from_secs(*secs));
+    }
+
+    /// [`Self::fail`], and no earlier than the server asked; what it named is waited for also
+    /// past the last pause.
+    fn fail_after(&mut self, key: RetryKey, asked: Option<Duration>) {
+        self.fail(key);
+        if let Some(asked) = asked {
+            let entry = self.0.entry(key).or_default();
+            let until = Instant::now() + asked;
+            entry.1 = Some(entry.1.map_or(until, |due| due.max(until)));
+        }
     }
 
     /// Given up until something new happens.
@@ -161,7 +181,8 @@ fn has_runner(action: &Action) -> bool {
         | Action::RemoveSelf
         | Action::EndSession { .. }
         | Action::DeleteKeys
-        | Action::DeleteState => true,
+        | Action::DeleteState
+        | Action::SealHistory { .. } => true,
         // Starting over is carried out by its tap only.
         Action::StartList { proof, .. } => !proof,
         _ => false,
@@ -178,6 +199,7 @@ fn kind(action: &Action) -> &'static str {
         Action::AddEntry { .. } => "add_entry",
         Action::RemoveEntry { .. } => "remove_entry",
         Action::WriteNote { .. } => "write_note",
+        Action::SealHistory { .. } => "seal_history",
         Action::FetchNote => "fetch_note",
         _ => "other",
     }
@@ -197,7 +219,7 @@ enum Refusal {
 fn refusal(error: &E2eeCallError) -> Refusal {
     match error {
         E2eeCallError::SessionChanged | E2eeCallError::NotSent => Refusal::Retry,
-        E2eeCallError::Failed { status, code } => match (*status, code.as_deref()) {
+        E2eeCallError::Failed { status, code, .. } => match (*status, code.as_deref()) {
             (_, Some("E2EE_OFF")) => Refusal::Off,
             (_, Some("E2EE_SESSION_NOT_ON_DEVICE")) => Refusal::NotOnDevice,
             // The limit of a day, unlike the limit of a second, is not waited out.
@@ -213,6 +235,10 @@ fn refusal(error: &E2eeCallError) -> Refusal {
 /// What a call to the server brought.
 enum Answered {
     Sessions(Result<Vec<wire::SessionInfoDto>, E2eeCallError>),
+    /// One request of sending older messages.
+    Older(history::Brought),
+    /// A recovery key was sent again.
+    Recovery(Result<(), E2eeCallError>),
     /// Another user's lists, after the server said they changed.
     Other {
         user: String,
@@ -291,6 +317,8 @@ impl Answered {
         let error = match self {
             Self::Me(result) => result.as_ref().err(),
             Self::Sessions(result) => result.as_ref().err(),
+            Self::Older(brought) => brought.error(),
+            Self::Recovery(result) => result.as_ref().err(),
             Self::Other { result, .. } => result.as_ref().err(),
             Self::AddLook { result, .. } => result.as_ref().err(),
             Self::NoteLook { result, .. }
@@ -329,6 +357,7 @@ async fn answered<T>(
         .unwrap_or(Err(E2eeCallError::Failed {
             status: None,
             code: None,
+            retry_after_ms: None,
         }))
 }
 
@@ -421,6 +450,7 @@ impl Drop for TapWay<'_> {
     fn drop(&mut self) {
         self.0.read(|state| {
             state.e2ee.set_taps(None);
+            state.e2ee.recovery().clear();
             state.e2ee.set_leaving(false);
         });
     }
@@ -496,6 +526,9 @@ struct Run<'a> {
     off: bool,
     retries: Retries,
     server: Option<Pending<Answered>>,
+    history: history::History,
+    /// Until when the server asked not to be sent a recovery key again.
+    recovery_wait: Option<Instant>,
     secret: Option<Pending<Kept>>,
 }
 
@@ -537,7 +570,10 @@ impl Run<'_> {
             if self.off {
                 break;
             }
-            let next = [self.retries.next(began), question_due]
+            let asked_wait = self.history.waits_until().filter(|due| *due > began);
+            let recovery_wait = self.recovery_wait.filter(|due| *due > began);
+            let waits = asked_wait.into_iter().chain(recovery_wait).min();
+            let next = [self.retries.next(began), question_due, waits]
                 .into_iter()
                 .flatten()
                 .min();
@@ -567,6 +603,7 @@ impl Run<'_> {
         self.named.clear();
         self.need_sessions = false;
         self.drop_call();
+        self.history.forget();
         self.secret = None;
     }
 
@@ -977,7 +1014,11 @@ impl Run<'_> {
                 _ => {}
             }
         }
-        false
+        if self.server.is_none() {
+            self.post_recovery();
+        }
+        // Older messages come after everything else, and only with the server free.
+        self.server.is_none() && self.send_older()
     }
 
     fn is_registered(&self) -> bool {
@@ -1150,6 +1191,8 @@ impl Run<'_> {
             self.core.read(|state| state.e2ee.wake());
         }
         match answered {
+            Answered::Older(brought) => self.older_brought(brought).await,
+            Answered::Recovery(result) => self.recovery_posted(result).await,
             Answered::Me(Ok(me)) => {
                 self.synced(me).await;
             }
@@ -1421,6 +1464,7 @@ impl Run<'_> {
         if stored {
             self.retries.done(RetryKey::Sync);
             self.read_waiting(&me.devices);
+            self.settle_pending_recovery();
             self.end_stale_start().await;
         }
         stored
@@ -1476,6 +1520,7 @@ impl Run<'_> {
     /// Publishes the view; gives when the question is to be looked at again.
     fn publish(&mut self) -> Option<Instant> {
         self.track();
+        self.drop_stale_draft();
         let mut view = self.view();
         let now_ms = self.core.now_ms();
         let (question, notices, due) = self.core.read(|state| {
@@ -1536,6 +1581,15 @@ impl Run<'_> {
             else {
                 return None;
             };
+            let key = format!("{own}:{}", task.id);
+            if self.is_recovery_key(device) {
+                return Some(E2eeNotice {
+                    key,
+                    text: words::RECOVERY_ADDED.to_owned(),
+                    action: Some(words::SEE_DEVICES.to_owned()),
+                    danger: true,
+                });
+            }
             let added = devices.iter().find(|d| d.id == *device)?;
             if ready.iter().any(|(id, _)| id == device) {
                 return None;
@@ -1557,13 +1611,17 @@ impl Run<'_> {
                 return None;
             };
             Some(E2eeNotice {
-                key: format!("{own}:{}", task.id),
+                key,
                 text: words::can_read_now(name),
+                action: None,
+                danger: false,
             })
         });
         let ready = ready.iter().map(|(device, name)| E2eeNotice {
             key: format!("{own}:ready:{device}"),
             text: words::is_ready(name),
+            action: None,
+            danger: false,
         });
         told.chain(ready).collect()
     }
@@ -1618,7 +1676,8 @@ impl Run<'_> {
         {
             let before = devices.iter().position(|d| d.id == entry.device);
             let added_by = before.map(|at| devices.remove(at).added_by);
-            if entry.kind == semaphore_e2ee::Kind::Remove {
+            // A recovery key is no device.
+            if entry.kind == semaphore_e2ee::Kind::Remove || entry.role == Role::Recovery {
                 continue;
             }
             let session_id = self.sessions.get(&entry.device).cloned().flatten();
@@ -1632,6 +1691,8 @@ impl Run<'_> {
                 added_by: added_by.unwrap_or_else(|| entry.by.clone()),
                 removing: own.removing.iter().any(|r| r.device == entry.device),
                 note: None,
+                sending_older: false,
+                can_send_older: false,
             });
         }
         // "Still being removed": past its time, or its session is ended already.
@@ -1643,7 +1704,25 @@ impl Run<'_> {
                 device.note = Some(words::STILL_REMOVING.to_owned());
             }
         }
+        for device in devices.iter_mut().filter(|device| !device.this_device) {
+            device.sending_older = device_todo(&self.device).iter().any(
+                |task| matches!(&task.action, Action::SealHistory { device: to } if *to == device.id),
+            );
+            let some_missing = self.older_missing(&device.id) == Some(true);
+            if some_missing && !device.sending_older && device.note.is_none() {
+                device.note = Some(words::SOME_NOT_SENT.to_owned());
+            }
+            device.can_send_older = phase == E2eePhase::Listed
+                && device.role == semaphore_e2ee::Role::App
+                && !device.sending_older
+                && self.hand_over(&device.id).is_some();
+            // Android stops the sending with the app.
+            if device.sending_older && device.note.is_none() && cfg!(target_os = "android") {
+                device.note = Some(words::OLDER_KEEP_OPEN.to_owned());
+            }
+        }
         E2eeView {
+            recovery: self.recovery_view(phase),
             phase,
             device_id: Some(own.device.clone()),
             devices,
@@ -1955,6 +2034,8 @@ impl Core {
             off: false,
             retries: Retries::default(),
             server: None,
+            history: history::History::default(),
+            recovery_wait: None,
             secret: None,
         }
         .run()

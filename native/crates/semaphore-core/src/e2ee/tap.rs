@@ -13,7 +13,7 @@ use tokio::time::timeout;
 use zeroize::Zeroizing;
 
 use crate::Core;
-use crate::model::{E2eeAnswer, E2eeSignOut};
+use crate::model::{E2eeAnswer, E2eeRecoveryMade, E2eeSignOut, RecoveryText};
 
 /// How long a tap waits to be claimed; a claimed one is then given as long again to end.
 pub(crate) const TAP_LIMIT: Duration = Duration::from_secs(10);
@@ -70,6 +70,9 @@ pub(crate) enum Tap {
         revision: u64,
         older: bool,
     },
+    SendOlder {
+        device: String,
+    },
     Ask {
         device: String,
     },
@@ -84,10 +87,29 @@ pub(crate) enum Tap {
         device: String,
     },
     SignOut(E2eeSignOut),
+    /// The new key goes back by itself, beside the answer.
+    RecoveryMake {
+        shown: oneshot::Sender<Shown>,
+    },
+    /// What was typed is wiped when this is dropped.
+    RecoveryConfirm {
+        draft: u64,
+        typed: Zeroizing<String>,
+    },
+    RecoveryLater,
+    RecoveryRemove {
+        id: String,
+    },
     /// The password is wiped when this is dropped.
     StartOver {
         password: Option<Zeroizing<String>>,
     },
+}
+
+pub(crate) struct Shown {
+    pub draft: u64,
+    pub key: RecoveryText,
+    pub replaces: bool,
 }
 
 pub(crate) struct Tapped {
@@ -101,8 +123,8 @@ pub(crate) type Taps = mpsc::UnboundedSender<Tapped>;
 impl Core {
     /// "Yes, that is me", on the open question. `revision` is
     /// [`E2eeQuestion::revision`] of what the person pressed: anything else by now answers
-    /// [`E2eeAnswer::Stale`]. `older` is "show older messages", which no screen offers until
-    /// they can be sent.
+    /// [`E2eeAnswer::Stale`]. `older` is "Show older messages too": false
+    /// sends the device no older keys.
     ///
     /// [`E2eeQuestion::revision`]: crate::model::E2eeQuestion::revision
     pub async fn e2ee_yes(&self, device: String, revision: u64, older: bool) -> E2eeAnswer {
@@ -112,6 +134,14 @@ impl Core {
             older,
         };
         self.e2ee_tap(tap, E2eeAnswer::Failed).await
+    }
+
+    /// "Send older messages to this device", on a listed device's row, and with my recovery
+    /// key's id "Add older messages from this device". [`E2eeAnswer::Taken`]
+    /// once it is stored as to be done; [`E2eeAnswer::Stale`] if it may not be done anymore.
+    pub async fn e2ee_send_older(&self, device: String) -> E2eeAnswer {
+        self.e2ee_tap(Tap::SendOlder { device }, E2eeAnswer::Failed)
+            .await
     }
 
     /// "No": it is stored first, so that session is ended and the device is taken off the list
@@ -156,6 +186,67 @@ impl Core {
     /// "Start over": without a password, asks whether one is needed and whether to warn.
     pub async fn e2ee_start_over(&self, password: Option<Zeroizing<String>>) -> E2eeAnswer {
         self.e2ee_tap(Tap::StartOver { password }, E2eeAnswer::Failed)
+            .await
+    }
+
+    /// "Make a recovery key", also to replace the one there is: gives the new key, which counts
+    /// once its last two groups are typed back ([`Self::e2ee_recovery_confirm`]). Nothing is
+    /// sent or stored. Making again drops the key made before, unless that one was sent and is
+    /// not settled: [`E2eeAnswer::Underway`] then, and nothing changes.
+    pub async fn e2ee_recovery_make(&self) -> E2eeRecoveryMade {
+        let (shown, mut key) = oneshot::channel();
+        let tap = Tap::RecoveryMake { shown };
+        let answer = self.e2ee_tap(tap, E2eeAnswer::Failed).await;
+        match key.try_recv() {
+            Ok(Shown {
+                draft,
+                key,
+                replaces,
+            }) => E2eeRecoveryMade::Shown {
+                draft,
+                key,
+                replaces,
+            },
+            Err(_) => E2eeRecoveryMade::No(answer),
+        }
+    }
+
+    /// "I wrote it down", with the key's last two groups. [`E2eeAnswer::Taken`] once the key is
+    /// on my list. [`E2eeAnswer::Underway`]: the server's answer is not known, and it is tried
+    /// again by itself. [`E2eeAnswer::Mismatch`]: other groups. [`E2eeAnswer::Stale`]: the draft
+    /// is gone, or the recovery key it would replace is no longer the one on the list.
+    pub async fn e2ee_recovery_confirm(
+        &self,
+        draft: u64,
+        last_groups: Zeroizing<String>,
+    ) -> E2eeAnswer {
+        let typed = last_groups;
+        self.e2ee_tap(Tap::RecoveryConfirm { draft, typed }, E2eeAnswer::Failed)
+            .await
+    }
+
+    /// Closes the screen of a new key, without waiting for the engine. [`E2eeAnswer::Taken`]:
+    /// the draft is dropped, and nothing of it was sent. [`E2eeAnswer::Underway`]: it was sent
+    /// already, so it stays and is tried until the server has answered
+    /// ([`words::RECOVERY_SENT`](crate::e2ee::words::RECOVERY_SENT)). [`E2eeAnswer::Stale`]:
+    /// there is no such draft.
+    pub fn e2ee_recovery_cancel(&self, draft: u64) -> E2eeAnswer {
+        self.read(|state| {
+            let answer = state.e2ee.recovery().cancel(draft);
+            state.e2ee.wake();
+            answer
+        })
+    }
+
+    /// "Later": the offer of a recovery key does not come back.
+    pub async fn e2ee_recovery_later(&self) -> E2eeAnswer {
+        self.e2ee_tap(Tap::RecoveryLater, E2eeAnswer::Failed).await
+    }
+
+    /// Takes my recovery key off the list, after the person said so. `id` is the one the view
+    /// names; [`E2eeAnswer::Stale`] for anything else.
+    pub async fn e2ee_recovery_remove(&self, id: String) -> E2eeAnswer {
+        self.e2ee_tap(Tap::RecoveryRemove { id }, E2eeAnswer::Failed)
             .await
     }
 
