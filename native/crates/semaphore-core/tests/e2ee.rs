@@ -13,6 +13,8 @@ mod history;
 mod limits;
 #[path = "e2ee/recovery.rs"]
 mod recovery_make;
+#[path = "e2ee/recovery_use.rs"]
+mod recovery_use;
 #[path = "e2ee/scan.rs"]
 mod scan;
 
