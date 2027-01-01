@@ -703,6 +703,19 @@ describe('uploads that go wrong', () => {
     ]);
   });
 
+  it('give the server ten minutes to store what it has in full', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    auto = false;
+    await go([secret()]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    uploads[0].progress(1);
+    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1_000);
+    expect(uploads[0].aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(uploads[0].aborted).toBe(true);
+    await vi.waitFor(() => expect(pending().files[0].status).toBe('failed'));
+  });
+
   it('fail as a network failure where the id is no UUID', async () => {
     auto = false;
     await go([secret()]);

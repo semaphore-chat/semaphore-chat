@@ -20,6 +20,8 @@ export const THUMB_TIMEOUT_MS = 5_000;
 export const UPLOADS_AT_ONCE = 2;
 /** An upload that makes no progress for this long has failed. */
 export const STALL_MS = 60_000;
+/** All of it is sent: how long the server may take to store it, as long as the web server waits for that. */
+export const STORE_MS = 10 * 60_000;
 
 /** The picked file can't be read here any more (moved, changed or not allowed). */
 export class FileReadError extends Error {
@@ -227,9 +229,9 @@ async function store(sealed: Sealed, signal: AbortSignal, onProgress?: (fraction
   const cancel = () => stalled.abort();
   signal.addEventListener('abort', cancel);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const restart = () => {
+  const restart = (fraction = 0) => {
     clearTimeout(timer);
-    timer = setTimeout(cancel, STALL_MS);
+    timer = setTimeout(cancel, fraction < 1 ? STALL_MS : STORE_MS);
   };
   try {
     alive(signal);
@@ -238,7 +240,7 @@ async function store(sealed: Sealed, signal: AbortSignal, onProgress?: (fraction
       resourceType: 'ENCRYPTED_ATTACHMENT',
       signal: stalled.signal,
       onProgress: (fraction) => {
-        restart();
+        restart(fraction);
         onProgress?.(fraction);
       },
     });
