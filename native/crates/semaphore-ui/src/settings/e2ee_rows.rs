@@ -197,23 +197,22 @@ impl SessionsSettings {
             return row;
         }
         let sem = cx.sem();
+        // The button keeps its name while they go, and the line says that they do.
+        let sending = state.older == Some(true);
         let older = state
             .older
             .zip(state.device.clone())
             .map(|(sending, device)| {
-                let (label, named) = if sending {
-                    (words::SENDING_OLDER, words::sending_older_to(name))
-                } else {
-                    (words::SEND_OLDER, words::send_older_to(name))
-                };
-                let button =
-                    Button::new(SharedString::from(format!("e2ee-older-{device}")), label)
-                        .soft()
-                        .accessibility_label(named)
-                        .unavailable(sending)
-                        .on_click(self.on_screens(move |screens, _, cx| {
-                            screens.send_older(device.clone(), cx)
-                        }));
+                let button = Button::new(
+                    SharedString::from(format!("e2ee-older-{device}")),
+                    words::SEND_OLDER,
+                )
+                .soft()
+                .accessibility_label(words::send_older_to(name))
+                .loading(sending)
+                .on_click(
+                    self.on_screens(move |screens, _, cx| screens.send_older(device.clone(), cx)),
+                );
                 div().flex().child(button)
             });
         let body = div()
@@ -225,6 +224,22 @@ impl SessionsSettings {
                 div()
                     .px(spacing(2.))
                     .child(text(Variant::Body2, note).text_color(sem.role.text_secondary))
+            }))
+            .children(sending.then(|| {
+                let id = SharedString::from(format!(
+                    "e2ee-sending-{}",
+                    state.device.as_deref().unwrap_or_default()
+                ));
+                div()
+                    .id(id)
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(words::sending_older_to(name))
+                    .px(spacing(2.))
+                    .child(
+                        text(Variant::Body2, words::SENDING_OLDER)
+                            .text_color(sem.role.text_secondary),
+                    )
             }))
             .children(older.map(|older| older.px(spacing(2.))));
         match &state.waiting {
@@ -262,7 +277,7 @@ impl SessionsSettings {
                 )
                 .small()
                 .variant(IconButtonVariant::Ghost)
-                .disabled(device.removing || screens.running(&id))
+                .loading(device.removing || screens.running(&id))
                 .on_click(self.on_screens({
                     let id = id.clone();
                     move |screens, _, cx| screens.end(id.clone(), RowEnd::Remove, cx)
@@ -348,6 +363,7 @@ impl SessionsSettings {
             buttons.push(
                 Button::new(way_id(way), way_label(way, view))
                     .soft()
+                    .loading(way == E2eeWayOut::ThatWasMe && screens.that_was_me_running())
                     .on_click(
                         self.on_screens(move |screens, window, cx| screens.open(way, window, cx)),
                     ),
@@ -409,6 +425,10 @@ impl SessionsSettings {
                     buttons.push(
                         button("e2ee-recovery-later", words::LATER)
                             .ghost()
+                            .loading(
+                                self.screens()
+                                    .is_some_and(|screens| screens.read(cx).later_running()),
+                            )
                             .on_click(self.on_screens(|screens, _, cx| screens.recovery_later(cx))),
                     );
                 }

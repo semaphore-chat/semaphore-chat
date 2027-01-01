@@ -19,6 +19,8 @@ pub(super) struct ServerE2ee {
     name: Option<String>,
     /// The notices already toasted.
     told: HashSet<String>,
+    /// The toasts shown, which go with the session.
+    toasts: HashSet<String>,
     _subscription: Subscription,
 }
 
@@ -88,6 +90,7 @@ impl ServerRoot {
             screens: screens.clone(),
             name: None,
             told: HashSet::new(),
+            toasts: HashSet::new(),
             _subscription: subscription,
         });
         screens
@@ -168,8 +171,10 @@ impl ServerRoot {
                 return;
             };
             e2ee.told.insert(notice.key.clone());
+            let id = notice_id(&self.id, &notice.key);
+            e2ee.toasts.insert(id.clone());
             let message = named(e2ee.name.as_deref(), &notice.text);
-            let mut request = ToastRequest::new(message).id(format!("e2ee-{}", notice.key));
+            let mut request = ToastRequest::new(message).id(id);
             if notice.danger {
                 request = request.danger();
             }
@@ -207,9 +212,12 @@ impl ServerRoot {
 
     /// A toast of this server. What says the same replaces it; what says something else, about
     /// another device or from another server, stands beside it.
-    pub(super) fn say_e2ee(&self, text: &str, danger: bool, cx: &mut Context<Self>) {
-        let name = self.e2ee.as_ref().and_then(|e2ee| e2ee.name.as_deref());
+    pub(super) fn say_e2ee(&mut self, text: &str, danger: bool, cx: &mut Context<Self>) {
         let id = said_id(&self.id, text);
+        if let Some(e2ee) = &mut self.e2ee {
+            e2ee.toasts.insert(id.clone());
+        }
+        let name = self.e2ee.as_ref().and_then(|e2ee| e2ee.name.as_deref());
         let mut request = ToastRequest::new(named(name, text)).id(id);
         request = if danger {
             request.danger()
@@ -219,6 +227,21 @@ impl ServerRoot {
         let toasts = self.toasts();
         cx.defer(move |cx| {
             toasts.show(request, cx);
+        });
+    }
+
+    /// The session is over: what it said goes with it.
+    pub(super) fn dismiss_e2ee_toasts(&mut self, cx: &mut Context<Self>) {
+        let Some(e2ee) = &mut self.e2ee else {
+            return;
+        };
+        let ids: Vec<String> = e2ee.toasts.drain().collect();
+        let toasts = self.toasts();
+        // After the ones still on their way to being shown.
+        cx.defer(move |cx| {
+            for id in ids {
+                toasts.dismiss(&id, cx);
+            }
         });
     }
 
@@ -306,6 +329,10 @@ impl ServerRoot {
             E2eeUiEvent::Say { .. } => {}
         }
     }
+}
+
+pub(super) fn notice_id(server: &semaphore_core::servers::ServerId, key: &str) -> String {
+    format!("e2ee-{server:?}-{key}")
 }
 
 pub(super) fn said_id(server: &semaphore_core::servers::ServerId, text: &str) -> String {

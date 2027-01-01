@@ -394,8 +394,9 @@ impl E2eeScreens {
         }
     }
 
-    /// Drops the open dialog with what it holds, and a new key's draft with it.
+    /// Drops the open dialog with what it holds: a typed key, and a new key's draft.
     fn close_own(&mut self, cx: &mut Context<Self>) {
+        self.typed = None;
         if let Some(Own::Recovery(stage)) = self.own.take()
             && let Some(draft) = stage.draft()
         {
@@ -492,6 +493,14 @@ impl E2eeScreens {
         self.pending.values().any(
             |pending| matches!(pending, Pending::Row { device: of, .. } if of.as_str() == device),
         )
+    }
+
+    pub(super) fn that_was_me_running(&self) -> bool {
+        (self.pending.values()).any(|pending| matches!(pending, Pending::ThatWasMe))
+    }
+
+    pub(super) fn later_running(&self) -> bool {
+        (self.pending.values()).any(|pending| matches!(pending, Pending::RecoveryLater))
     }
 
     /// Whether "Sign out all other devices" still takes their entries off the list.
@@ -654,6 +663,10 @@ impl E2eeScreens {
         else {
             return;
         };
+        // The list may have changed under the dialog.
+        if !(self.view.devices.iter()).any(|d| d.id == *device && !still_moving_from(d)) {
+            return;
+        }
         let (key, device) = (key.clone(), device.clone());
         self.open_recover(None, window, cx);
         let seq = self.next + 1;
@@ -1111,7 +1124,7 @@ impl E2eeScreens {
             let button = Button::new("e2ee-question-no", no.clone())
                 .soft()
                 .loading(busy == Some(E2eeBusy::No))
-                .disabled(held || busy == Some(E2eeBusy::Yes));
+                .unavailable(held || busy == Some(E2eeBusy::Yes));
             let question = question.clone();
             dialog = dialog
                 .action(self.guarded(button, guard, cx, move |this, cx| this.no(&question, cx)));
@@ -1120,7 +1133,7 @@ impl E2eeScreens {
             let button = Button::new("e2ee-question-yes", yes.clone())
                 .primary()
                 .loading(busy == Some(E2eeBusy::Yes))
-                .disabled(held || busy == Some(E2eeBusy::No));
+                .unavailable(held || busy == Some(E2eeBusy::No));
             let question = question.clone();
             dialog = dialog
                 .action(self.guarded(button, guard, cx, move |this, cx| this.yes(&question, cx)));
@@ -1138,10 +1151,11 @@ impl E2eeScreens {
         }
     }
 
-    fn cancel(&self, cx: &mut Context<Self>, disabled: bool) -> Button {
+    /// `waits`: a tap that can't be taken back runs.
+    fn cancel(&self, cx: &mut Context<Self>, waits: bool) -> Button {
         Button::new("e2ee-cancel", words::CANCEL)
             .ghost()
-            .disabled(disabled)
+            .unavailable(waits)
             .on_click(cx.listener(|this, _, _, cx| this.close_dialogs(cx)))
     }
 
@@ -1236,9 +1250,10 @@ impl E2eeScreens {
                             .label_hidden()
                             .on_change(move |index, window, cx| pick(&index, window, cx)),
                     );
+                let can = at.is_some_and(|at| !still_moving_from(apps[at]));
                 let remove = Button::new("e2ee-choose-remove", words::REMOVE)
                     .danger()
-                    .disabled(at.is_none())
+                    .disabled(!can)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.remove_and_recover(window, cx)),
                     );
@@ -1470,6 +1485,11 @@ impl E2eeScreens {
             }
         };
         self.answered(waiting, answer, window, cx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn holds_typed(&self) -> bool {
+        self.typed.is_some()
     }
 
     /// The choice of a device to remove, as after a full list.

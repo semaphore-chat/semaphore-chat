@@ -461,7 +461,7 @@ impl E2eeScreens {
                     .children(said.map(|said| line("e2ee-line", Severity::Danger, said)));
                 let back = Button::new("e2ee-key-back", words::BACK)
                     .soft()
-                    .disabled(busy)
+                    .unavailable(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.back_to_key(cx)));
                 let done = Button::new("e2ee-key-confirm", words::DONE)
                     .primary()

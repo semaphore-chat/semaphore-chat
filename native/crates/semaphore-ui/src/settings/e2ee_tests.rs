@@ -202,6 +202,8 @@ fn try_again_and_that_was_me_are_sent_once(cx: &mut TestAppContext) {
     page.click(cx, "e2ee-way-that-was-me");
     let (seq, tap) = one_tap(&page);
     assert_eq!(tap, E2eeTap::ThatWasMe);
+    // It shows that it runs.
+    assert!(page.has(cx, "button-spinner"));
     answer(&page, cx, seq, E2eeAnswer::Stale);
     assert_eq!(asks(&page), [said(words::CHANGED, true)]);
 }
@@ -325,7 +327,16 @@ fn a_row_sends_older_messages_once_and_not_while_sending(cx: &mut TestAppContext
     );
     answer(&page, cx, seq, E2eeAnswer::Taken);
     assert!(asks(&page).is_empty());
+    assert!(!page.has(cx, "e2ee-sending-d-phone"));
     show(&page, cx, ten());
+    // The words stay in the row, and the button keeps its name.
+    assert!(page.has(cx, "e2ee-sending-d-phone"));
+    let (name, off) = page.with(cx, |_, window, _| {
+        let button = window.find("e2ee-older-d-phone");
+        (button.label().map(str::to_owned), button.disabled())
+    });
+    assert!(name.is_some_and(|name| name.starts_with(words::SEND_OLDER)));
+    assert_ne!(off, Some(true), "still reachable");
     page.click(cx, "e2ee-older-d-phone");
     assert!(taps(&page).is_empty());
 }
@@ -891,7 +902,7 @@ fn the_next_devices_question_starts_with_no_button_focused(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn a_second_question_shows_its_buttons_off_while_the_first_is_answered(cx: &mut TestAppContext) {
+fn a_second_question_takes_no_press_while_the_first_is_answered(cx: &mut TestAppContext) {
     let page = open(cx, asking(Some(question())));
     settle(cx);
     page.click(cx, "e2ee-question-yes");
@@ -899,15 +910,18 @@ fn a_second_question_shows_its_buttons_off_while_the_first_is_answered(cx: &mut 
     let mut next = question();
     (next.device, next.revision) = ("d-other".into(), 2);
     show(&page, cx, asking(Some(next)));
-    let off = |page: &Page, cx: &mut TestAppContext| {
-        page.with(cx, |_, window, _| {
-            ["e2ee-question-yes", "e2ee-question-no"]
-                .map(|id| window.find(id).disabled() == Some(true))
-        })
-    };
-    assert_eq!(off(&page, cx), [true, true]);
+    settle(cx);
+    let disabled = page.with(cx, |_, window, _| {
+        ["e2ee-question-yes", "e2ee-question-no"].map(|id| window.find(id).disabled() == Some(true))
+    });
+    // They only wait, so they stay where Tab finds them.
+    assert_eq!(disabled, [false, false]);
+    page.click(cx, "e2ee-question-yes");
+    page.click(cx, "e2ee-question-no");
+    assert!(taps(&page).is_empty());
     answer(&page, cx, seq, E2eeAnswer::Taken);
-    assert_eq!(off(&page, cx), [false, false]);
+    page.click(cx, "e2ee-question-yes");
+    assert_eq!(taps(&page).len(), 1);
 }
 
 #[gpui_kit::test]
@@ -1016,4 +1030,74 @@ fn going_to_the_page_again_starts_at_its_top(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(offset, point(px(0.), px(0.)));
+}
+
+#[gpui_kit::test]
+fn a_typed_key_goes_with_its_dialog(cx: &mut TestAppContext) {
+    for gone in ["cancel", "switched", "way"] {
+        let page = recovering(cx);
+        let (seq, _) = submit_key(&page, cx);
+        assert!(screens(&page, cx, |s, _, _| s.holds_typed()), "{gone}");
+        match gone {
+            "cancel" => page.click(cx, "e2ee-cancel"),
+            "switched" => screens(&page, cx, |s, _, cx| s.close_dialogs(cx)),
+            // Core ends the wait before it answers.
+            _ => show(&page, cx, E2eeView::default()),
+        }
+        if gone != "way" {
+            assert!(!screens(&page, cx, |s, _, _| s.holds_typed()), "{gone}");
+        }
+        answer(&page, cx, seq, E2eeAnswer::Full);
+        assert!(!screens(&page, cx, |s, _, _| s.holds_typed()), "{gone}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_picked_device_is_removed_only_while_it_still_can_be(cx: &mut TestAppContext) {
+    let mut view = waiting(&[E2eeWayOut::UseRecoveryKey, E2eeWayOut::StartOver]);
+    view.devices
+        .push(device("d-old", "Firefox on macOS", Some("s-laptop")));
+    let page = open(cx, view.clone());
+    page.click(cx, "e2ee-way-recovery");
+    let (seq, _) = submit_key(&page, cx);
+    answer(&page, cx, seq, E2eeAnswer::Full);
+    page.with(cx, |_, window, cx| {
+        window.click(ElementId::named_usize("e2ee-choose-radio", 0), cx);
+    });
+    view.devices[0].note = Some(words::OLDER_MOVE_WAITS.into());
+    show(&page, cx, view);
+    let off = page.with(cx, |_, window, _| {
+        window.find("e2ee-choose-remove").disabled()
+    });
+    assert_eq!(off, Some(true));
+    page.click(cx, "e2ee-choose-remove");
+    assert!(taps(&page).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_sent_start_over_and_a_removal_under_way_stay_reachable(cx: &mut TestAppContext) {
+    let page = open(cx, waiting(&[E2eeWayOut::StartOver]));
+    page.click(cx, "e2ee-way-start-over");
+    let (seq, _) = one_tap(&page);
+    answer(&page, cx, seq, WARN);
+    type_in(&page, cx, "e2ee-password", "secret");
+    page.click(cx, "e2ee-start-over");
+    one_tap(&page);
+    let off = |page: &Page, cx: &mut TestAppContext, id: &'static str| {
+        page.with(cx, move |_, window, _| {
+            window.find(id).disabled() == Some(true)
+        })
+    };
+    assert!(!off(&page, cx, "e2ee-cancel"));
+    page.click(cx, "e2ee-cancel");
+    page.with(cx, |_, window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+    assert!(page.has(cx, "e2ee-password"), "neither closes it");
+
+    let mut view = listed();
+    view.devices[2].removing = true;
+    let page = open(cx, view);
+    assert!(!off(&page, cx, "e2ee-remove-d-old"));
+    page.click(cx, "e2ee-remove-d-old");
+    assert!(taps(&page).is_empty());
 }

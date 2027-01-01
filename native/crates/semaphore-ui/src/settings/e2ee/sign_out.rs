@@ -209,16 +209,16 @@ impl Render for SignOutDialog {
             );
         let cancel = Button::new("sign-out-cancel", words::CANCEL)
             .ghost()
-            .disabled(busy.is_some())
+            .unavailable(busy.is_some())
             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
         let keep = Button::new("sign-out-keep", words::SIGN_OUT_KEEP)
             .soft()
             .loading(busy == Some(SignOutChoice::Keep))
-            .disabled(busy == Some(SignOutChoice::Delete));
+            .unavailable(busy == Some(SignOutChoice::Delete));
         let delete = Button::new("sign-out-delete", words::SIGN_OUT_DELETE)
             .danger()
             .loading(busy == Some(SignOutChoice::Delete))
-            .disabled(busy == Some(SignOutChoice::Keep));
+            .unavailable(busy == Some(SignOutChoice::Keep));
         let keep = self.guarded(keep, SignOutChoice::Keep, &guard, cx);
         let delete = self.guarded(delete, SignOutChoice::Delete, &guard, cx);
         named(Dialog::new("e2ee-leave", title))

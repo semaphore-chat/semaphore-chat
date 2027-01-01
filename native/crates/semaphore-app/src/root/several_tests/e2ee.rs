@@ -1,7 +1,7 @@
 //! Encrypted chats with two servers: whose dialog shows, and what names its server.
 
 use super::*;
-use crate::root::e2ee::said_id;
+use crate::root::e2ee::{notice_id, said_id};
 use crate::root::server_root::{ServerEvent, ServerRoot};
 use semaphore_core::model::{
     E2eeAnswer, E2eeNotice, E2eePhase, E2eeQuestion, E2eeSignOut, E2eeStep, E2eeView, E2eeWayOut,
@@ -110,7 +110,7 @@ fn a_waiting_servers_question_and_toast_name_it(cx: &mut TestAppContext) {
     give(cx, &rig, &b, asking());
     assert!(drawn(cx, &rig, "e2ee-question-who"));
     assert_eq!(
-        toast(cx, &rig, "e2ee-k").as_deref(),
+        toast(cx, &rig, &notice_id(&b, "k")).as_deref(),
         Some("Beta: A device was added.")
     );
     assert_eq!(rank(cx, &rig, &a), 0);
@@ -514,4 +514,25 @@ fn the_question_goes_with_a_session_the_server_ended(cx: &mut TestAppContext) {
     until(cx, &rig, "the question goes", |root, _| {
         root.leaving.is_none()
     });
+}
+
+#[gpui_kit::test]
+fn what_a_session_said_goes_with_it(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    // The same notice from two servers is two toasts.
+    give(cx, &rig, &a, asking());
+    give(cx, &rig, &b, asking());
+    let server = root_of(cx, &rig, &a);
+    server.update(cx, |server, cx| {
+        server.say_e2ee("It did not work.", true, cx)
+    });
+    let (notice, said) = (notice_id(&a, "k"), said_id(&a, "It did not work."));
+    assert!(toast(cx, &rig, &notice).is_some());
+    assert!(toast(cx, &rig, &said).is_some());
+    server.update(cx, |server, cx| server.end_session(cx));
+    assert_eq!(toast(cx, &rig, &notice), None);
+    assert_eq!(toast(cx, &rig, &said), None);
+    assert!(toast(cx, &rig, &notice_id(&b, "k")).is_some());
 }
