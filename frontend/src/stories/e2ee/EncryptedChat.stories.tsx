@@ -4,7 +4,7 @@
  */
 import { useEffect, useState, type JSX } from 'react';
 import { http, HttpResponse, type HttpHandler } from 'msw';
-import { useToasts } from '../../kit';
+import { AppFrame } from '../../kit';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
 import { CANT_REACT, TOO_MANY_REACTIONS } from '../../data/chat/encryptionWords';
 import { E2eeSourceContext } from '../../data/e2eeDevices';
@@ -15,6 +15,7 @@ import { LoungeFrame } from '../../shell/lounge/frame/LoungeFrame';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import { defineComponent } from '../fixtures/componentStory';
 import { createFakeE2ee, e2eeChatView, e2eeLine, e2eeSnapshot, type FakeAnswers } from '../fixtures/e2ee';
+import { HeldToast } from '../fixtures/heldToast';
 import { KitFrameStage } from '../fixtures/kitStory';
 import { loungeCommunityHandlers } from '../fixtures/loungeCommunityHandlers';
 import { loungeInboxHandlers } from '../fixtures/loungeInbox';
@@ -388,16 +389,12 @@ const Conflicts = () => (
 export const EditedElsewhere = () => <Conflicts />;
 
 /** What a refused reaction says. */
-const Refused = () => {
-  const toasts = useToasts();
-  useEffect(() => {
-    toasts.show({ tone: 'danger', message: CANT_REACT });
-    toasts.show({ tone: 'danger', message: TOO_MANY_REACTIONS });
-  }, [toasts]);
-  return null;
-};
-export const RefusedReaction = () => (
+const Refused = ({ words }: { words: string }) => (
   <KitFrameStage mode="dark">
-    <Refused />
+    <AppFrame>
+      <HeldToast request={{ id: 'reaction', tone: 'danger', message: words }} />
+    </AppFrame>
   </KitFrameStage>
 );
+export const RefusedReaction = () => <Refused words={CANT_REACT} />;
+export const TooManyReactions = () => <Refused words={TOO_MANY_REACTIONS} />;
