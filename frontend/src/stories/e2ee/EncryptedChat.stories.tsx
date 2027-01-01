@@ -4,7 +4,9 @@
  */
 import { useEffect, useState, type JSX } from 'react';
 import { http, HttpResponse, type HttpHandler } from 'msw';
+import { AppFrame } from '../../kit';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
+import { CANT_REACT, TOO_MANY_REACTIONS } from '../../data/chat/encryptionWords';
 import { E2eeSourceContext } from '../../data/e2eeDevices';
 import type { ChatView, E2eeSnapshot } from '../../e2ee/device';
 import { EditConflict } from '../../shell/lounge/screens/chat/ChatRow';
@@ -13,6 +15,7 @@ import { LoungeFrame } from '../../shell/lounge/frame/LoungeFrame';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import { defineComponent } from '../fixtures/componentStory';
 import { createFakeE2ee, e2eeChatView, e2eeLine, e2eeSnapshot, type FakeAnswers } from '../fixtures/e2ee';
+import { HeldToast } from '../fixtures/heldToast';
 import { KitFrameStage } from '../fixtures/kitStory';
 import { loungeCommunityHandlers } from '../fixtures/loungeCommunityHandlers';
 import { loungeInboxHandlers } from '../fixtures/loungeInbox';
@@ -359,6 +362,22 @@ export const DetailsTurningOff = story({ view: { ...encrypted, turning: 'off' },
 export const TooLongToSend = story({ view: encrypted, draft: 'a long one '.repeat(20000) });
 export const Inbox = story({ view: encrypted, path: INBOX_PATH });
 
+const set = (userId: string, ...emoji: string[]) => ({ userId, revision: 0, emoji, state: 'open' as const });
+const reactions = (over: Record<number, object>) => ({ view: encrypted, rows: { over } });
+
+export const SealedReactions = story(reactions({ 3: { openedReactions: [set(THEM, '👍', '🎉'), set('me', '👍')] } }));
+export const SealedAndReadableReactions = story(
+  reactions({ 4: { reactions: [{ emoji: '👍', userIds: [THEM] }], openedReactions: [set('me', '👍', '❤️')] } }),
+);
+/** On a message from before the chat was turned on. */
+export const ReactionsOnAReadableMessage = story(
+  reactions({ 1: { reactions: [{ emoji: '😂', userIds: ['me'] }], openedReactions: [set(THEM, '😂', '❤️')] } }),
+);
+/** No reaction is offered: the readable ones show, and can't be pressed. */
+export const ReactionsOnAMessageNotOpen = story(
+  reactions({ 4: { ...sealedRow('waiting'), reactions: [{ emoji: '👍', userIds: [THEM] }] } }),
+);
+
 const Conflicts = () => (
   <KitFrameStage mode="dark">
     <div style={{ display: 'grid', gap: 32, padding: 16, maxWidth: 560 }}>
@@ -368,3 +387,14 @@ const Conflicts = () => (
   </KitFrameStage>
 );
 export const EditedElsewhere = () => <Conflicts />;
+
+/** What a refused reaction says. */
+const Refused = ({ words }: { words: string }) => (
+  <KitFrameStage mode="dark">
+    <AppFrame>
+      <HeldToast request={{ id: 'reaction', tone: 'danger', message: words }} />
+    </AppFrame>
+  </KitFrameStage>
+);
+export const RefusedReaction = () => <Refused words={CANT_REACT} />;
+export const TooManyReactions = () => <Refused words={TOO_MANY_REACTIONS} />;

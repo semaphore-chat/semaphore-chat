@@ -38,6 +38,7 @@ import { byOperation } from '../utils/operationKey';
 import { mergeRow } from '../e2ee/chat/rows';
 import { forgetFiles } from '../e2ee/chat/files';
 import { dropOpened } from '../e2ee/chat/openedStore';
+import { takeServerSets } from '../e2ee/chat/opener';
 
 // Writes go to differently shaped caches (lists and thread replies).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -411,8 +412,26 @@ async function readAll(queryClient: QueryClient, query: Query, sync: ListSync, r
 async function resync(queryClient: QueryClient, query: Query, kind: ListKind, sync: ListSync, run: Run) {
   const { queryKey } = query;
   for (;;) {
-    const read = kind.begin(query.state.data, sync.anchors);
+    const before = query.state.data;
+    const read = kind.begin(before, sync.anchors);
     if (!(await readAll(queryClient, query, sync, run, read))) return;
+
+    const list = messageListFromKey(queryKey);
+    let forget: ((message: Message) => Message) | undefined;
+    if (list?.type === 'dm') {
+      const pages = read.pages as MessagesPage[];
+      const taking = takeServerSets(
+        list.id,
+        pages.flatMap((page) => page.messages),
+        (before as MessagesInfiniteData).pages.flatMap((page) => page.messages),
+      );
+      if (taking) {
+        const taken = await taking;
+        if (sync.run !== run) return;
+        for (const page of pages) page.messages = page.messages.map((row) => taken.read.get(row.id) ?? row);
+        forget = taken.forget;
+      }
+    }
 
     // It would otherwise write back its old pages.
     if (query.state.fetchStatus !== 'idle') {
@@ -421,7 +440,12 @@ async function resync(queryClient: QueryClient, query: Query, kind: ListKind, sy
     }
     const cached = queryClient.getQueryData(queryKey);
     const usable = cached !== undefined && !kind.detached(cached);
-    const merged = usable ? read.merge(cached) : undefined;
+    let held = cached;
+    if (usable && forget) {
+      const { pages } = cached as MessagesInfiniteData;
+      held = { ...(cached as MessagesInfiniteData), pages: pages.map((page) => ({ ...page, messages: page.messages.map(forget) })) };
+    }
+    const merged = usable ? read.merge(held) : undefined;
     if (usable && merged === undefined) continue;
     sync.run = undefined;
     sync.anchors = undefined;

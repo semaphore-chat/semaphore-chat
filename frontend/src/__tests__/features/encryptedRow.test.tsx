@@ -1,4 +1,4 @@
-/** An encrypted chat's rows as `ChatRow` draws them: never empty, marks, why unsent, and closed reactions. */
+/** An encrypted chat's rows as `ChatRow` draws them: never empty, marks, why unsent, and reactions. */
 import { describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import { renderWithProviders } from '../test-utils';
@@ -6,15 +6,19 @@ import { KitProvider } from '../../kit';
 import { FileCacheProvider } from '../../contexts/AvatarCacheContext';
 import { ChatRow, ChatRowContext, type ChatRowProps, type ChatRowShared } from '../../shell/lounge/screens/chat/ChatRow';
 import { createEditingStore } from '../../data/chat/editingStore';
-import { acceptRestarts, editDm } from '../../data/chat/dmSend';
+import { acceptRestarts, editDm, reactDm } from '../../data/chat/dmSend';
 import * as words from '../../data/chat/encryptionWords';
 import { e2eeChatView } from '../../stories/fixtures/e2ee';
+import { MessageActionsSheet } from '../../shell/lounge/screens/chat/MessageActionsSheet';
+import { ReactionPeopleSheet } from '../../shell/lounge/screens/chat/ReactionPeopleSheet';
 import type { Message } from '../../types/message.type';
 
 vi.mock('../../data/chat/dmSend', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   acceptRestarts: vi.fn(),
   editDm: vi.fn(),
+  reactDm: vi.fn(async () => "Can't change your reactions here yet."),
+  reactsSealed: vi.fn(() => true),
 }));
 
 const noop = () => undefined;
@@ -131,14 +135,34 @@ describe('a row of an encrypted chat', () => {
     expect(screen.getByRole('button', { name: words.SEND })).toBeInTheDocument();
   });
 
-  it('adds no reaction, and lets one’s own be taken back', () => {
-    show(message({ reactions: [{ emoji: '👍', userIds: ['them'] }, { emoji: '🎉', userIds: ['me'] }] as never }), {}, {
-      reactionsClosed: true,
-    });
+  it('shows sealed and readable reactions together, with its people', () => {
+    show(
+      message({
+        sealedState: { state: 'open' } as Message['sealedState'],
+        reactions: [{ emoji: '👍', userIds: ['them'] }] as never,
+        openedReactions: [
+          { userId: 'me', revision: 0, emoji: ['👍', '🎉'], state: 'open' },
+          { userId: 'them', revision: 0, emoji: [], state: 'damaged' },
+        ],
+      }),
+    );
+    expect(screen.getByRole('button', { name: '👍 reaction, 2' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '🎉 reaction, 1' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('takes a press to the sealed way, adding or taking back by what is shown, and says why it was refused', async () => {
+    const { user } = show(
+      message({ openedReactions: [{ userId: 'me', revision: 0, emoji: ['🎉'], state: 'open' }] }),
+    );
+    await user.click(screen.getByRole('button', { name: '🎉 reaction, 1' }));
+    expect(reactDm).toHaveBeenCalledWith(expect.objectContaining({ emoji: '🎉', add: false }));
+    expect(await screen.findByText(words.CANT_REACT)).toBeInTheDocument();
+  });
+
+  it.each(['waiting', 'too_new', 'damaged'] as const)('offers no reaction on a message that is %s', (state) => {
+    show(message({ sealedState: { state } as Message['sealedState'], reactions: [{ emoji: '👍', userIds: ['them'] }] as never }));
     expect(screen.queryByRole('button', { name: 'Add reaction' })).not.toBeInTheDocument();
-    const [theirs, mine] = screen.getAllByRole('button', { pressed: false }).concat(screen.queryAllByRole('button', { pressed: true }));
-    expect(theirs).toHaveAttribute('aria-disabled', 'true');
-    expect(mine).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: '👍 reaction, 1' })).toHaveAttribute('aria-disabled', 'true');
   });
 });
 
@@ -223,5 +247,26 @@ describe('a `sealed:` id on a row', () => {
   ])('is no file on %s', (_name, more) => {
     show(row(more as Partial<Message>));
     expect(screen.queryByRole('button', { name: /notes\.pdf/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('the sheets of a message with a sealed set', () => {
+  const sealed = () => message({ openedReactions: [{ userId: 'me', revision: 0, emoji: ['👍'], state: 'open' }] });
+  const inKit = (ui: React.ReactElement) =>
+    renderWithProviders(
+      <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+        {ui}
+      </KitProvider>,
+    );
+
+  it('who reacted lists it', async () => {
+    inKit(<ReactionPeopleSheet request={{ message: sealed() }} me="me" emoji={{} as never} onDone={noop} />);
+    expect(await screen.findByRole('region', { name: /👍.*, 1/ })).toBeInTheDocument();
+  });
+
+  it('the actions offer to see it, with my quick reaction pressed', async () => {
+    inKit(<MessageActionsSheet message={sealed()} me="me" communityId="" onDone={noop} onEdit={noop} onShowReactions={noop} />);
+    expect(await screen.findByText('See reactions')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'React with thumbs up' })).toHaveAttribute('aria-pressed', 'true');
   });
 });

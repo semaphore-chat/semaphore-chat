@@ -66,6 +66,8 @@ import { useMessagePermissions } from '../../../../hooks/useMessagePermissions';
 import { useAuthorColour } from '../../../../data/roleStyles';
 import { useMessageActions } from '../../../../data/chat/useMessageActions';
 import { rowOpen } from '../../../../e2ee/chat/rows';
+import { shownReactions } from '../../../../e2ee/chat/reactions';
+import { useReactionPress } from './useReactionPress';
 import { isSealedFileId } from '../../../../e2ee/chat/files';
 import { SealedAttachment } from './SealedAttachment';
 import { toSegments, type ToSegmentsOptions } from '../../../../data/chat/toSegments';
@@ -135,8 +137,6 @@ export interface ChatRowShared {
   openActions(message: Message, request: OpenActionsRequest, anchor?: HTMLElement | null): void;
   /** Not touch-first: rows have the hover toolbar and reactions say who reacted on hover. */
   pointerFirst: boolean;
-  /** An encrypted chat: no reaction is added; one's own can be taken back. */
-  reactionsClosed?: boolean;
   encryption?: RowEncryption;
   /** The toolbar's Reply (quote reply); undefined inside a thread. */
   reply?: (message: Message) => void;
@@ -511,8 +511,11 @@ function Reactions({ message, row }: { message: Message; row: { current: HTMLDiv
   const shared = useShared();
   const announce = useAnnounce();
   const { canReact } = useMessagePermissions({ message, currentUserId: shared.me, communityId: shared.communityId });
-  const { handleReactionClick } = useMessageActions(message, shared.me);
-  const reactions = toReactionViews(message.reactions, shared.me, shared.segments);
+  const react = useReactionPress(useMessageActions(message, shared.me).handleReactionClick);
+  const all = shownReactions(message);
+  const reactions = toReactionViews(all, shared.me, shared.segments);
+  // No reaction is offered on a message that is not open here
+  const open = rowOpen(message);
   if (reactions.length === 0) return null;
   return (
     <>
@@ -525,9 +528,9 @@ function Reactions({ message, row }: { message: Message; row: { current: HTMLDiv
           label={reaction.label}
           count={reaction.count}
           mine={reaction.mine}
-          aria-disabled={!canReact || !shared.writable || (shared.reactionsClosed && !reaction.mine)}
-          onUnavailablePress={() => announce(shared.reactionsClosed ? words.NO_NEW_REACTIONS : "You can't react in this channel")}
-          onToggle={() => void handleReactionClick(reaction.key)}
+          aria-disabled={!canReact || !shared.writable || !open}
+          onUnavailablePress={() => announce(open ? "You can't react in this channel" : words.CANT_REACT)}
+          onToggle={() => react(reaction.key)}
           onShowPeople={() => {
             // Focus comes back to the chip that asked when it had focus, else to the row (a touch long press focuses nothing).
             const active = document.activeElement;
@@ -538,7 +541,7 @@ function Reactions({ message, row }: { message: Message; row: { current: HTMLDiv
         );
         if (!shared.pointerFirst) return chip;
         return (
-          <WhoReacted key={reaction.key} userIds={message.reactions.find((r) => r.emoji === reaction.key)?.userIds} what={reaction.emoji} me={shared.me}>
+          <WhoReacted key={reaction.key} userIds={all.find((r) => r.emoji === reaction.key)?.userIds} what={reaction.emoji} me={shared.me}>
             {chip}
           </WhoReacted>
         );
@@ -594,7 +597,7 @@ function RowToolbar({ message, row }: { message: Message; row: { current: HTMLDi
   const { reply, openThread, openActions, pickReaction } = shared;
   return (
     <>
-      {canReact && !shared.reactionsClosed && <IconButton icon="SmilePlus" size="sm" variant="ghost" label="Add reaction" onClick={() => pickReaction(message, row.current)} />}
+      {canReact && rowOpen(message) && <IconButton icon="SmilePlus" size="sm" variant="ghost" label="Add reaction" onClick={() => pickReaction(message, row.current)} />}
       {reply !== undefined && rowOpen(message) && <IconButton icon="Reply" size="sm" variant="ghost" label="Reply" onClick={() => reply(message)} />}
       {openThread !== undefined && rowOpen(message) && (
         <IconButton icon="MessageSquare" size="sm" variant="ghost" label="Reply in thread" onClick={() => openThread(message, row.current)} />
@@ -1021,7 +1024,7 @@ function ChatRowBody({
             </Stack>
           ) : undefined
         }
-        reactions={!view.optimistic && message.reactions.length > 0 ? <Reactions message={message} row={rowRef} /> : undefined}
+        reactions={!view.optimistic && shownReactions(message).length > 0 ? <Reactions message={message} row={rowRef} /> : undefined}
         footer={
           // Only marks need a column: alone, the line stands in the slot itself and the row keeps its height
           marks.length > 0 ? (

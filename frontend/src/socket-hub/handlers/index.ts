@@ -32,6 +32,7 @@ export const handlerRegistry: {
   // Reactions
   [ServerEvents.REACTION_ADDED]: [messageHandlers.handleReactionAdded],
   [ServerEvents.REACTION_REMOVED]: [messageHandlers.handleReactionRemoved],
+  [ServerEvents.SEALED_REACTION_CHANGED]: [messageHandlers.handleSealedReactionChanged],
 
   // Pins
   [ServerEvents.MESSAGE_PINNED]: [messageHandlers.handleMessagePinned],

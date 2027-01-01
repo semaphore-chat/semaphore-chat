@@ -77,8 +77,12 @@ export const NOT_ME = "It wasn't me";
 export const NO_KEYS = "Can't read this browser's keys. Try again.";
 export const UPDATE_TO_WRITE = 'Update Semaphore Chat to write here.';
 
-// What is not possible yet
-export const NO_NEW_REACTIONS = "Reactions can't be added in encrypted chats yet.";
+// Reactions that did not change
+export const CANT_REACT = "Can't change your reactions here yet.";
+export const TOO_MANY_REACTIONS = 'You can add up to 20 reactions to a message.';
+/** The tab that does the encryption work runs an older version. */
+export const RELOAD_FOR_REACTIONS = "Can't change your reactions here. Reload your other tab.";
+
 export const FORKED_HINT = 'This can happen after the server was restored, or if someone has a device you removed.';
 export const STARTED_OVER_ELSEWHERE = 'Your encrypted chats were started over on another device.';
 

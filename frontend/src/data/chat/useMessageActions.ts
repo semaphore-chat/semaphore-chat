@@ -36,7 +36,10 @@ import { logger } from "../../utils/logger";
 import { serverErrorMessage } from "../../utils/serverErrorMessage";
 import { draftLength, tooLongText, useMessageLimit, type DraftLength } from "./messageLimit";
 import { byOperation } from '../../utils/operationKey';
-import { editDm, guardDm } from "./dmSend";
+import { editDm, guardDm, reactDm, reactsSealed } from './dmSend';
+import { CANT_REACT } from './encryptionWords';
+import { ChatEncryptedError } from '../../e2ee/chat/post';
+import { shownReactions } from '../../e2ee/chat/reactions';
 import { fitsEncrypted } from "../../e2ee/chat/outbox";
 import { TOO_LONG } from "./encryptionWords";
 import type { CreateMessageSpanDto } from "../../api-client/types.gen";
@@ -167,7 +170,8 @@ export interface UseMessageActionsReturn {
   handleCancelDelete: () => void;
   handleConfirmThreadDelete: () => Promise<void>;
   handleCancelThreadDelete: () => void;
-  handleReactionClick: (emoji: string) => Promise<void>;
+  /** Resolves with the words to say where an encrypted chat refused the change, else null. */
+  handleReactionClick: (emoji: string) => Promise<string | null>;
   handleEmojiSelect: (emoji: string) => Promise<void>;
   handlePin: () => Promise<void>;
   handleUnpin: () => Promise<void>;
@@ -432,37 +436,65 @@ export function useMessageActions(
 
   const addReaction = useCallback(async (emoji: string) => {
     if (message.directMessageGroupId) {
-      // A reaction goes out readable: not into an encrypted chat
-      const held = guardDm(message.directMessageGroupId, "Reactions can't be added in encrypted chats yet.");
+      // A readable reaction never goes into an encrypted chat
+      const held = guardDm(message.directMessageGroupId, CANT_REACT);
       if (held) await held;
     }
-    await addReactionApi({ body: { messageId: message.id, emoji } });
+    return addReactionApi({ body: { messageId: message.id, emoji } });
   }, [message.id, message.directMessageGroupId, addReactionApi]);
 
-  const handleReactionClick = useCallback(async (emoji: string) => {
-    if (!currentUserId) return;
+  /** Readable as ever, or sealed where the DM has to be (data/chat/dmSend.ts). */
+  const changeReaction = useCallback(async (emoji: string, add: boolean): Promise<string | null> => {
+    const remove = () => removeReactionApi({ body: { messageId: message.id, emoji } });
+    const sealed = (refused?: 'encrypted' | 'unknown') =>
+      reactDm({
+        message,
+        emoji,
+        add,
+        refused,
+        apply: (change) => applyToMessage(queryClient, message, change),
+        readable: {
+          add: async () => (await addReaction(emoji)).reactions,
+          remove: async () => (await remove()).reactions,
+        },
+      });
+    if (reactsSealed(message)) return sealed();
+    try {
+      await (add ? addReaction(emoji) : remove());
+      return null;
+    } catch (error) {
+      const refused =
+        (error as { errorCode?: unknown } | null)?.errorCode === 'CHAT_ENCRYPTED'
+          ? 'encrypted'
+          : error instanceof ChatEncryptedError
+            ? 'unknown'
+            : null;
+      if (add && message.directMessageGroupId && refused) return sealed(refused);
+      throw error;
+    }
+  }, [message, queryClient, addReaction, removeReactionApi]);
 
-    const reaction = message.reactions.find(r => r.emoji === emoji);
+  const handleReactionClick = useCallback(async (emoji: string) => {
+    if (!currentUserId) return null;
+
+    const reaction = shownReactions(message).find(r => r.emoji === emoji);
     const userHasReacted = reaction?.userIds?.includes(currentUserId) ?? false;
 
     try {
-      if (userHasReacted) {
-        await removeReactionApi({ body: { messageId: message.id, emoji } });
-      } else {
-        await addReaction(emoji);
-      }
+      return await changeReaction(emoji, !userHasReacted);
     } catch (error) {
       logger.error("Failed to update reaction:", error);
+      return null;
     }
-  }, [currentUserId, message.reactions, message.id, addReaction, removeReactionApi]);
+  }, [currentUserId, message, changeReaction]);
 
   const handleEmojiSelect = useCallback(async (emoji: string) => {
     try {
-      await addReaction(emoji);
+      await changeReaction(emoji, true);
     } catch (error) {
       logger.error("Failed to add reaction:", error);
     }
-  }, [addReaction]);
+  }, [changeReaction]);
 
   const handlePin = useCallback(async () => {
     try {

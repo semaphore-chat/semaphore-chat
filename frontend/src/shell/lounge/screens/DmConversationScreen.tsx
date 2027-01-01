@@ -597,11 +597,9 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
       editing,
       retrySend,
       removeFailed,
-      reactionsClosed: !can.react,
     }),
     [
       rowEncryption,
-      can.react,
       conversation.me,
       writable,
       segments,

@@ -9,17 +9,32 @@
  * Headless: no UI imports. Never logs content.
  */
 import type { Socket } from 'socket.io-client';
-import { e2eeDrop, e2eeOpenChat, e2eeSend, getE2eeSnapshot, subscribeE2ee, type E2eeSnapshot } from '../../e2ee/device';
+import {
+  e2eeDrop,
+  e2eeOpenChat,
+  e2eeReact,
+  e2eeSend,
+  getE2eeSnapshot,
+  subscribeE2ee,
+  type E2eeSnapshot,
+} from '../../e2ee/device';
 import { getE2eeNeed } from '../../e2ee/device/need';
 import type { e2ee } from '@semaphore-chat/shared';
 import type { SendBlocked, SendRequest } from '../../e2ee/chat/outbox';
 import { openMessages } from '../../e2ee/chat/opener';
-import { openedOf } from '../../e2ee/chat/openedStore';
+import { dropSet, keepSet, openedOf, setOf } from '../../e2ee/chat/openedStore';
+import { applyChange, mergeSets, withoutPending, withoutSet, withPending } from '../../e2ee/chat/reactions';
 import { assertReadableDm, ChatEncryptedError, editDm as putDm, emitDm, postGroup, type PostReply } from '../../e2ee/chat/post';
 import { leaveForGroup, leaveWhileOff, leaveWithoutEngine, type NoEngine, type ReadableLeave } from '../../e2ee/chat/withoutEngine';
 import type { Seen } from '../../e2ee/rules';
-import type { Message, Span } from '../../types/message.type';
-import { RELOAD_FOR_FILES, RELOAD_TO_SAVE } from './encryptionWords';
+import type { Message, OpenedReactions, Reaction, Span } from '../../types/message.type';
+import {
+  CANT_REACT,
+  RELOAD_FOR_FILES,
+  RELOAD_FOR_REACTIONS,
+  RELOAD_TO_SAVE,
+  TOO_MANY_REACTIONS,
+} from './encryptionWords';
 import { randomUuid } from '../../utils/deviceId';
 import { logger } from '../../utils/logger';
 import {
@@ -157,6 +172,7 @@ function writer(): () => boolean {
 export function clearDmSends(): void {
   session += 1;
   unsent.clear();
+  reacting.clear();
   watching?.();
   watching = null;
 }
@@ -531,6 +547,226 @@ export async function editDm(input: {
   }
   if (result.stored) return { type: 'conflict', stored: await opened(result.stored), error: result.error };
   return no(result.error);
+}
+
+/** The reaction changes of a message go one after another, in the order pressed. */
+interface Reacting {
+  tail: Promise<unknown>;
+  /** The readable reactions as the last answer of this run had them. */
+  readable: readonly Reaction[] | null;
+}
+
+const reacting = new Map<string, Reacting>();
+
+/** How often a change is applied again where another device of mine stored meanwhile. */
+const REAPPLIES = 4;
+
+/** Whether a reaction on this message of a DM goes through `reactDm`: else it is readable, as ever. */
+export function reactsSealed(message: Message): boolean {
+  const chat = message.directMessageGroupId;
+  if (!chat || getE2eeNeed() === 'none') return false;
+  return sealingNow(chat) !== null || !!message.sealedReactions?.length || reacting.has(message.id);
+}
+
+export interface DmReaction {
+  /** As the screen shows it. */
+  readonly message: Message;
+  readonly emoji: string;
+  readonly add: boolean;
+  /** Write into every cache that holds the message; resolves once written, which waits for a page being loaded. */
+  readonly apply: (change: (row: Message) => Message) => void | Promise<void>;
+  /**
+   * How the readable route already refused this press: the server says the chat is encrypted, or it could not be
+   * learned that the chat is readable. Nothing more goes the readable way then.
+   */
+  readonly refused?: 'encrypted' | 'unknown';
+  /** The readable routes, which answer with the message's reactions. `add` asks `guardDm` first. */
+  readonly readable: {
+    add(): Promise<readonly Reaction[]>;
+    remove(): Promise<readonly Reaction[]>;
+  };
+}
+
+/** The server's word that a readable reaction came too late: the chat is encrypted. */
+const serverSaysEncrypted = (error: unknown) =>
+  (error as { errorCode?: unknown } | null)?.errorCode === 'CHAT_ENCRYPTED';
+
+/**
+ * Add or take back my reaction on a message of a DM. The set shown changes at once and goes back if the change
+ * fails. Resolves with the words to say where it was refused, else null. Never logs the reaction.
+ */
+export function reactDm(input: DmReaction): Promise<string | null> {
+  const { message, emoji, add, apply } = input;
+  const me = getAccessTokenUserId();
+  if (!me) return Promise.resolve(null);
+  const chat = message.directMessageGroupId!;
+  const still = writer();
+  // What is on the screen as the reaction is pressed
+  const restarts = viewOf().chats[chat]?.seen.restarts ?? {};
+  const pending = { id: randomUuid(), userId: me, emoji, add };
+  // Later writes come after this one: taking the change off must not overtake putting it on
+  const drawn = Promise.resolve(apply((row) => withPending(row, pending))).catch(() => {});
+  const queue = reacting.get(message.id) ?? { tail: Promise.resolve(), readable: null };
+  reacting.set(message.id, queue);
+  const result = queue.tail
+    .then(() => drawn)
+    .then(() => (still() ? react(input, { me, chat, still, restarts, queue, pending: pending.id }) : null))
+    .catch((error: unknown) => {
+      logger.warn('[e2ee] a reaction could not be changed', (error as Error)?.name);
+      return null;
+    })
+    .finally(() => {
+      void apply((row) => withoutPending(row, pending.id));
+      if (queue.tail === tail) reacting.delete(message.id);
+    });
+  const tail: Promise<unknown> = result;
+  queue.tail = tail;
+  return result;
+}
+
+interface Turn {
+  readonly me: string;
+  readonly chat: string;
+  readonly still: () => boolean;
+  readonly restarts: Seen['restarts'];
+  readonly queue: Reacting;
+  readonly pending: string;
+}
+
+async function react(input: DmReaction, turn: Turn): Promise<string | null> {
+  const { message, emoji, add, readable } = input;
+  const { me, chat, queue } = turn;
+  const mine = (queue.readable ?? message.reactions).some((one) => one.emoji === emoji && one.userIds.includes(me));
+  if (!add) {
+    // One's own readable reaction can always be taken back, whatever the chat is now
+    if (mine) {
+      queue.readable = await readable.remove();
+      const set = await mySet(message, chat, me);
+      if (!set?.emoji.includes(emoji)) return null;
+    }
+    return changeSet(input, turn);
+  }
+  if (mine) return null;
+  const sealing = sealingNow(chat);
+  if (sealing === 'turning_on') return CANT_REACT;
+  if (input.refused === 'unknown' && sealing !== 'sealed') return CANT_REACT;
+  if (sealing === null && !input.refused) {
+    try {
+      queue.readable = await readable.add();
+      return null;
+    } catch (error) {
+      if (!serverSaysEncrypted(error)) {
+        if (!(error instanceof ChatEncryptedError)) throw error;
+        // Not known to be encrypted, only not known to be readable
+        if (sealingNow(chat) !== 'sealed') return CANT_REACT;
+      }
+    }
+  }
+  return changeSet(input, turn);
+}
+
+interface MySet {
+  readonly revision: number;
+  readonly state: OpenedReactions['state'];
+  readonly emoji: readonly string[];
+}
+
+/** Open one stored set of mine; `waiting` where that takes too long. */
+async function openMine(
+  message: Message,
+  chat: string,
+  row: { userId: string; sealed: string; revision: number },
+): Promise<MySet> {
+  const [opened] = await openMessages(chat, [
+    { ...message, sealed: undefined, sealedState: undefined, spans: [], sealedReactions: [row], openedReactions: undefined },
+  ]);
+  return opened.openedReactions?.find((one) => one.userId === row.userId) ?? { ...row, state: 'waiting', emoji: [] };
+}
+
+/** My newest stored set of the message, as far as this tab knows; null where there is none. */
+async function mySet(message: Message, chat: string, me: string): Promise<MySet | null> {
+  const onRow = message.sealedReactions?.find((one) => one.userId === me);
+  const kept = setOf(message.id, me);
+  if (kept && (!onRow || kept.revision >= onRow.revision)) {
+    if (kept.state === 'open' || kept.state === 'damaged') return kept;
+    return openMine(message, chat, { userId: me, sealed: kept.sealed, revision: kept.revision });
+  }
+  return onRow ? openMine(message, chat, onRow) : null;
+}
+
+/** The sealed way: apply the one change to my newest set, and again to whatever another device stored meanwhile. */
+async function changeSet(input: DmReaction, turn: Turn): Promise<string | null> {
+  const { message, emoji, add, apply } = input;
+  const { me, chat, still } = turn;
+  const way = await settle();
+  if (!still()) return null;
+  if (way?.kind !== 'engine') return CANT_REACT;
+  const to = await reaches(chat, way);
+  if (!to || to.group || !still()) return CANT_REACT;
+  // A leading tab of an older version knows no reactions
+  const here = getE2eeSnapshot();
+  if (here.phase === 'follower' && !here.leader?.reacts) return RELOAD_FOR_REACTIONS;
+  const view = viewOf().chats[chat];
+  // Where a message would first ask the person, a reaction is refused
+  if (view?.mode === 'asked' || sealingNow(chat) === 'turning_on') return CANT_REACT;
+
+  let set = await mySet(message, chat, me);
+  for (let attempt = 0; attempt <= REAPPLIES; attempt++) {
+    if (!still()) return null;
+    // Sending over a set that can't be read would erase what is in it; a damaged one holds nothing
+    if (set && set.state !== 'open' && set.state !== 'damaged') return CANT_REACT;
+    const next = applyChange(set?.state === 'open' ? set.emoji : [], emoji, add);
+    if (next === 'full') return TOO_MANY_REACTIONS;
+    if (next === 'same') {
+      const held = set;
+      if (held) void apply((row) => mergeSets(row, { openedReactions: [{ ...held, userId: me }] }));
+      return null;
+    }
+    const answer = await e2eeReact({
+      chat,
+      with: to.other,
+      id: randomUuid(),
+      spans: [],
+      replyToId: null,
+      pendingAttachments: 0,
+      seen: { encrypted: true, restarts: turn.restarts },
+      retry: false,
+      edit: null,
+      reaction: { message: message.id, emoji: next, revision: set ? set.revision + 1 : 0 },
+    });
+    if (!still()) return null;
+    if (answer?.type === 'reacted') {
+      const { sealed, revision } = answer;
+      const opened = { userId: me, revision, emoji: next, state: 'open' as const };
+      keepSet(message.id, { ...opened, chat, sealed });
+      // In one write with the end of the pending change, so that nothing flickers
+      void apply((row) =>
+        mergeSets(withoutPending(row, turn.pending), {
+          sealedReactions: [{ userId: me, sealed, revision }],
+          openedReactions: [opened],
+        }),
+      );
+      return null;
+    }
+    if (answer?.type !== 'reaction_stale') {
+      // No answer, or a server that failed: the set goes back, as in a readable chat
+      const lost = !answer || (answer.type === 'post_failed' && (answer.status === null || answer.status >= 500));
+      return lost ? null : CANT_REACT;
+    }
+    // The server holds less than the set this change was made on, as after it went back to a backup: its own is taken
+    const gone = set && (!answer.sealed || answer.revision < set.revision) ? set.revision : null;
+    if (gone !== null) dropSet(message.id, me, gone);
+    const stored = answer.sealed ? { userId: me, sealed: answer.sealed, revision: answer.revision } : null;
+    set = stored ? await openMine(message, chat, stored) : null;
+    if (gone !== null) {
+      const taken = stored && set
+        ? { sealedReactions: [stored], openedReactions: [{ userId: me, revision: set.revision, state: set.state, emoji: set.emoji }] }
+        : {};
+      // Written before anything newer: a write of the set that follows must come after it
+      await apply((row) => mergeSets(withoutSet(row, me, gone), taken));
+    }
+  }
+  return CANT_REACT;
 }
 
 /**
