@@ -333,6 +333,12 @@ pub struct E2eeWords {
     pub cancel: String,
     pub password: String,
     pub checking: String,
+    pub copy: String,
+    pub recovery_copied: String,
+    pub back: String,
+    pub signing_out_here: String,
+    pub keys_kept: String,
+    pub remove_server_keeps_keys: String,
 }
 
 #[uniffi::export]
@@ -410,6 +416,12 @@ pub fn e2ee_words() -> E2eeWords {
         cancel: words::CANCEL.to_owned(),
         password: words::PASSWORD.to_owned(),
         checking: words::CHECKING.to_owned(),
+        copy: words::COPY.to_owned(),
+        recovery_copied: words::RECOVERY_COPIED.to_owned(),
+        back: words::BACK.to_owned(),
+        signing_out_here: words::SIGNING_OUT_HERE.to_owned(),
+        keys_kept: words::KEYS_KEPT.to_owned(),
+        remove_server_keeps_keys: words::REMOVE_SERVER_KEEPS_KEYS.to_owned(),
     }
 }
 

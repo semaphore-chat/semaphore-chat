@@ -60,6 +60,12 @@ pub const SEE_DEVICES: &str = "See my devices";
 /// In place of [`CANT_BE_BROUGHT_BACK`] for someone with a recovery key.
 pub const RECOVERY_LOST_TOO: &str = "If you start over, your recovery key stops working and your encrypted messages can't be brought back.";
 
+/// The button that copies a new key, and what is said once it did.
+pub const COPY: &str = "Copy";
+pub const RECOVERY_COPIED: &str = "Recovery key copied";
+/// Back from typing the last two groups to the key.
+pub const BACK: &str = "Back";
+
 pub const RECOVERY_USE: &str = "Use your recovery key";
 pub const RECOVERY_TYPE: &str = "Type your recovery key";
 pub const RECOVERY_TYPO: &str = "That isn't a recovery key. Check for typos.";
@@ -185,6 +191,13 @@ pub const START_OVER_TITLE: &str = "Start over?";
 pub const CANT_BE_BROUGHT_BACK: &str = "Your encrypted messages can't be brought back.";
 pub const START_OVER: &str = "Start over";
 pub const CLOCK_WRONG: &str = "This device's clock is wrong.";
+/// While signing this device out runs.
+pub const SIGNING_OUT_HERE: &str = "Signing out…";
+/// After a sign-out that left this device's keys where they are.
+pub const KEYS_KEPT: &str = "This device keeps its encryption keys.";
+/// For a server taken out of the app while this device keeps its keys.
+pub const REMOVE_SERVER_KEEPS_KEYS: &str =
+    "This device keeps its encryption keys. They work again if you add this server back.";
 
 pub fn signed_in_ago(ago: &str) -> String {
     format!("Signed in {ago}")
