@@ -27,12 +27,14 @@ import { listPendingUploads, resetPendingUploadsForTests } from '../../../utils/
 import { dmMessagesQueryKey } from '../../../utils/messageQueryKeys';
 import { VoiceSessionType } from '../../../contexts/VoiceContext';
 import type { NewMessagePayload } from '../../../hooks/useSendMessage';
+import { retryOptimisticMessage } from '../../../hooks/useOptimisticSendMessage';
 import type { Message } from '../../../types/message.type';
 import { createInfiniteData, createTestQueryClient } from '../../test-utils';
 
 const CHAT = 'chat-1';
 const SECRET = 'PLAINTEXT-OF-THE-FILE';
 const NAME = 'the-secret-name';
+const KEPT = '5d0c1a52-2f6e-4c1e-9b7a-0d1f3a6b8c90';
 
 const h = vi.hoisted(() => ({
   snapshot: null as unknown,
@@ -198,6 +200,9 @@ const posted = async (request: { files?: e2ee.MessageFileRef[]; id: string }) =>
   message: { id: 'msg-1', sealed: 'bytes', clientNonce: request.id, directMessageGroupId: CHAT, spans: [], attachments: [] },
 });
 const refs = (call = 0) => h.send.mock.calls[call][0].files as e2ee.MessageFileRef[];
+/** The list is read from the server again. */
+const reload = (messages: Message[] = []) =>
+  queryClient.fetchQuery({ queryKey, queryFn: () => createInfiniteData(messages), staleTime: 0 });
 const pending = () => listPendingUploads()[0];
 
 beforeEach(() => {
@@ -331,10 +336,10 @@ describe('a file of an encrypted chat', () => {
     await go([secret('a'), secret('b')]);
     await vi.waitFor(() => expect(uploads).toHaveLength(2));
     uploads[0].refuse(500, {});
-    uploads[1].ok('kept');
+    uploads[1].ok(KEPT);
     await vi.waitFor(() => expect(pending().files.map((f) => f.status).sort()).toEqual(['failed', 'ready']));
     await removeAttachment(pending().clientId, pending().files.find((f) => f.status === 'failed')!.localId);
-    expect(refs().map((ref) => ref.id)).toEqual(['kept']);
+    expect(refs().map((ref) => ref.id)).toEqual([KEPT]);
     expect(h.attach).not.toHaveBeenCalled();
   });
 
@@ -356,9 +361,12 @@ describe('a file of an encrypted chat', () => {
     auto = false;
     await go([secret()], '');
     await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    const { clientNonce } = rows()[0];
     await removeAttachment(pending().clientId, 'f0');
     expect(rows()).toEqual([]);
     expect(listPendingUploads()).toEqual([]);
+    // What was noted at Send goes with the message
+    expect(h.drop).toHaveBeenCalledWith(clientNonce);
     expect(h.send).not.toHaveBeenCalled();
     expect(h.remove).not.toHaveBeenCalled();
     expect(h.attach).not.toHaveBeenCalled();
@@ -493,7 +501,7 @@ describe('a file of an encrypted chat', () => {
     await go([secret()]);
     await vi.waitFor(() => expect(h.send).toHaveBeenCalled());
     chatIs('readable');
-    startAttachmentUploads(pending().clientId, 'msg-1');
+    startAttachmentUploads(pending().clientId, 'msg-1', true);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(uploads).toHaveLength(1);
     expect(h.attach).not.toHaveBeenCalled();
@@ -501,18 +509,287 @@ describe('a file of an encrypted chat', () => {
     answer(await posted({ id: 'n' }));
   });
 
-  it('in a list away from its end, answers with how it ended and drops a failed one', async () => {
-    queryClient.setQueryData(queryKey, { pages: [{ messages: [] }], pageParams: [{ token: 'older' }] });
+  it('in a list away from its end, frees the composer at once and keeps a failed one for later', async () => {
     const client = await import('../../../utils/messageCacheUpdaters');
-    vi.spyOn(client, 'isDetachedFromLiveEdge').mockReturnValue(true);
+    const away = vi.spyOn(client, 'isDetachedFromLiveEdge').mockReturnValue(true);
+    h.send.mockResolvedValueOnce({ type: 'post_failed', status: 500, code: null, message: null, encrypted: true });
     auto = false;
-    const result = go([secret()]);
+    expect(await go([secret()])).toEqual({ success: true });
     await vi.waitFor(() => expect(uploads).toHaveLength(1));
-    uploads[0].refuse(500, { message: 'no' });
-    expect(await result).toMatchObject({ success: false });
-    expect(h.send).not.toHaveBeenCalled();
+    uploads[0].ok();
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Couldn't send."));
+    expect(rows()).toEqual([]);
+
+    away.mockReturnValue(false);
+    await reload();
+    expect(rows()[0]).toMatchObject({ sendStatus: 'failed', spans: payload().spans });
+    expect(pending().files[0]).toMatchObject({ status: 'ready', name: `${NAME}.bin` });
+  });
+});
+
+describe('what the person saw is what stood there at Send', () => {
+  const restarted = (count: number) => ({ seen: { encrypted: true, restarts: count ? { them: count } : {} } });
+
+  it('is not moved by a restart while the files go up', async () => {
+    auto = false;
+    await go([secret()]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    chatIs('encrypted', restarted(1));
+    uploads[0].ok();
+    await vi.waitFor(() => expect(h.send).toHaveBeenCalled());
+    expect(h.send.mock.calls[0][0]).toMatchObject({ seen: { restarts: {} }, retry: false });
+  });
+
+  it('holds for a message that waits for encryption to be turned on', async () => {
+    chatIs('readable', { turning: 'on' });
+    await go([secret()]);
+    chatIs('encrypted', restarted(1));
+    await retryEncryptedSend(pending().clientId, send);
+    await vi.waitFor(() => expect(h.send).toHaveBeenCalled());
+    expect(h.send.mock.calls[0][0].seen.restarts).toEqual({});
+  });
+});
+
+describe('a failed send stays', () => {
+  const refused = { type: 'blocked', blocked: { why: 'started_over', user: 'them', count: 1 }, encrypted: true };
+
+  it('comes back with its row when its list was dropped, and goes at sign-out', async () => {
+    h.send.mockResolvedValueOnce(refused);
+    auto = false;
+    await go([secret()]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    queryClient.removeQueries({ queryKey });
+    uploads[0].ok();
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalled());
+    await reload();
+    expect(rows()).toEqual([
+      expect.objectContaining({ sendStatus: 'failed', sendBlocked: expect.objectContaining({ why: 'started_over' }) }),
+    ]);
+    expect(rows()[0].spans).toEqual(payload().spans);
+    // Reading the list again adds no second row
+    await reload(rows());
+    expect(rows()).toHaveLength(1);
+
+    abortAllAttachmentSends();
+    queryClient.removeQueries({ queryKey });
+    await reload();
+    expect(rows()).toEqual([]);
+  });
+
+  it('shows the row of one still uploading as pending', async () => {
+    auto = false;
+    await go([secret()]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    queryClient.removeQueries({ queryKey });
+    await reload();
+    expect(rows()).toEqual([expect.objectContaining({ sendStatus: 'pending' })]);
+  });
+
+  it('adds no row where the list that was read has the message', async () => {
+    h.send.mockResolvedValueOnce({ type: 'post_failed', status: null, code: null, message: null, encrypted: true });
+    await go([secret()]);
+    await vi.waitFor(() => expect(rows()[0].sendStatus).toBe('failed'));
+    const { clientNonce } = rows()[0];
+    queryClient.removeQueries({ queryKey });
+    await reload([{ id: 'msg-1', clientNonce, sealed: 'bytes' } as Message]);
+    expect(rows().map((row) => row.id)).toEqual(['msg-1']);
     expect(listPendingUploads()).toEqual([]);
-    expect(notifyError).toHaveBeenCalled();
+  });
+});
+
+describe('a readable message that turns out to be stored without its encrypted files', () => {
+  it('keeps them as not sent, and Retry sends them encrypted', async () => {
+    chatIs('readable');
+    h.send.mockResolvedValueOnce({ type: 'post_failed', status: null, code: null, message: null, encrypted: false });
+    await go([secret()]);
+    await vi.waitFor(() => expect(rows()[0].sendStatus).toBe('failed'));
+    chatIs('encrypted');
+    auto = false;
+    void retryEncryptedSend(pending().clientId, send);
+    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    const old = pending().clientId;
+    // The upload finishes just as the row turns real: it does not mark the file ready
+    uploads[0].ok();
+    startAttachmentUploads(old, 'msg-old', false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pending().files[0]).toMatchObject({ status: 'failed', error: words.FILE_CHAT_ENCRYPTED });
+    expect(h.send).toHaveBeenCalledTimes(1);
+
+    auto = true;
+    await retryAttachment(old, 'f0');
+    await vi.waitFor(() => expect(listPendingUploads()).toEqual([]));
+    expect(refs(1)).toHaveLength(1);
+    // The old message's slot is given back
+    expect(h.attach).toHaveBeenCalledWith(expect.objectContaining({ path: { id: 'msg-old' }, body: {} }));
+    expect(uploads.every((u) => u.form.get('resourceType') === 'ENCRYPTED_ATTACHMENT')).toBe(true);
+  });
+});
+
+describe('a readable upload under way when the chat turns on', () => {
+  it.each([
+    ['is turned on', () => chatIs('encrypted')],
+    ['is being turned on', () => chatIs('readable', { turning: 'on' })],
+  ])('is stopped at once when encryption %s', async (_name, turn) => {
+    chatIs('readable');
+    h.send.mockImplementationOnce(async (request) => ({ type: 'sent', message: { id: 'msg-old', clientNonce: request.id } }));
+    auto = false;
+    await go([secret()]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    uploads[0].progress(0.05);
+    expect(uploads[0].aborted).toBe(false);
+    turn();
+    expect(uploads[0].aborted).toBe(true);
+    await vi.waitFor(() => expect(pending().files[0].status).toBe('failed'));
+    expect(pending().files[0]).toMatchObject({ error: words.FILE_CHAT_ENCRYPTED, errorKind: 'plain' });
+    expect(h.attach).not.toHaveBeenCalled();
+  });
+});
+
+describe('a following tab', () => {
+  function follows(leader: object) {
+    const chats = { [CHAT]: view('encrypted') };
+    h.snapshot = {
+      phase: 'follower',
+      why: null,
+      chats: {},
+      finishingUnknown: false,
+      leader: { phase: 'listed', why: null, chats, finishingUnknown: false, ...leader },
+    } as unknown as E2eeSnapshot;
+  }
+
+  it('hands the files to a leading tab that takes them', async () => {
+    follows({ sendsFiles: true });
+    await go([secret()]);
+    await vi.waitFor(() => expect(listPendingUploads()).toEqual([]));
+    expect(refs()).toHaveLength(1);
+  });
+
+  it('sends nothing to one that would leave them out, and says to reload it', async () => {
+    follows({});
+    await go([secret()]);
+    await vi.waitFor(() => expect(rows()[0].sendStatus).toBe('failed'));
+    expect(h.send).not.toHaveBeenCalled();
+    expect((rows()[0] as Message & { sendError?: string }).sendError).toBe(words.RELOAD_FOR_FILES);
+    expect(pending().files[0].status).toBe('ready');
+
+    follows({ sendsFiles: true });
+    await retryEncryptedSend(pending().clientId, send);
+    await vi.waitFor(() => expect(listPendingUploads()).toEqual([]));
+    expect(refs()).toHaveLength(1);
+    expect(uploads).toHaveLength(1);
+  });
+});
+
+describe('uploads that go wrong', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('fail after a minute without progress, and free their place', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    auto = false;
+    await go([secret('a'), secret('b'), secret('c')]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(59_000);
+    uploads[0].progress(0.5);
+    uploads[1].progress(0.5);
+    // Not a limit on the whole time
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(uploads.map((u) => u.aborted)).toEqual([false, false]);
+    uploads[1].progress(0.6);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.waitFor(() => expect(uploads).toHaveLength(3));
+    expect(uploads.map((u) => u.aborted)).toEqual([true, false, false]);
+    expect(pending().files.filter((f) => f.status === 'failed')).toEqual([
+      expect.objectContaining({ error: 'Network error while uploading' }),
+    ]);
+  });
+
+  it('fail as a network failure where the id is no UUID', async () => {
+    auto = false;
+    await go([secret()]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    uploads[0].ok('not-an-id');
+    await vi.waitFor(() => expect(pending().files[0].status).toBe('failed'));
+    expect(pending().files[0].error).toBe('Network error while uploading');
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it('do not start where this browser cannot encrypt', async () => {
+    h.snapshot = { ...(h.snapshot as object), why: 'no_web_locks' };
+    await go([secret()]);
+    await vi.waitFor(() => expect(rows()[0].sendStatus).toBe('failed'));
+    expect(uploads).toEqual([]);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('a canceled wait gives its turn to the next, and no place is lost', async () => {
+    auto = false;
+    await go([secret('a'), secret('b'), secret('c'), secret('d')]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(2));
+    await removeAttachment(pending().clientId, 'f2');
+    uploads[0].ok();
+    uploads[1].ok();
+    await vi.waitFor(() => expect(uploads).toHaveLength(3));
+    uploads[2].ok();
+    await vi.waitFor(() => expect(listPendingUploads()).toEqual([]));
+    await go([secret('e'), secret('f')]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(5));
+  });
+
+  it('say a file that became shorter can no longer be read', async () => {
+    const file = secret();
+    const slice = file.slice.bind(file);
+    file.slice = (start?: number, end?: number) => slice(start, Math.min(end ?? file.size, file.size) - 1);
+    await go([file]);
+    await vi.waitFor(() => expect(pending().files[0].status).toBe('failed'));
+    expect(pending().files[0].error).toBe(words.FILE_UNREADABLE);
+    expect(uploads).toEqual([]);
+  });
+
+  it('name a file without its path', async () => {
+    await go([secret('dir\\sub/report.pdf')]);
+    await vi.waitFor(() => expect(h.send).toHaveBeenCalled());
+    expect(refs()[0].name).toBe('report.pdf');
+  });
+
+  it('run once per file, whatever asks again', async () => {
+    auto = false;
+    await go([secret()]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    void retryEncryptedSend(pending().clientId, send);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(uploads).toHaveLength(1);
+    expect(pending().files[0].status).toBe('uploading');
+  });
+
+  it('touch no list once the account signed out while the message was on its way', async () => {
+    let answer!: (value: unknown) => void;
+    h.send.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await go([secret()]);
+    await vi.waitFor(() => expect(h.send).toHaveBeenCalled());
+    abortAllAttachmentSends();
+    const write = vi.spyOn(queryClient, 'setQueryData');
+    answer(await posted({ id: 'n' }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe('a Retry under a readable row that finds the chat encrypted', () => {
+  it('goes on encrypted under the same row and id', async () => {
+    chatIs('readable');
+    h.send.mockResolvedValueOnce({ type: 'post_failed', status: null, code: null, message: null, encrypted: false });
+    await go([secret()]);
+    await vi.waitFor(() => expect(rows()[0].sendStatus).toBe('failed'));
+    // The server knows before this device does
+    h.send.mockResolvedValueOnce({ type: 'post_failed', status: 409, code: 'CHAT_ENCRYPTED', message: null, encrypted: true });
+    await retryOptimisticMessage(queryClient, send, rows()[0]);
+    await vi.waitFor(() => expect(listPendingUploads()).toEqual([]));
+    expect(h.send).toHaveBeenCalledTimes(3);
+    expect(h.send.mock.calls[2][0].id).toBe(h.send.mock.calls[0][0].id);
+    expect(refs(2)).toHaveLength(1);
+    expect(rows()).toHaveLength(1);
+    await expectNothingReadable();
   });
 });
 
@@ -545,6 +822,17 @@ describe('encrypted uploads never go into a readable message', () => {
     expect(uploads.map((u) => u.form.get('resourceType'))).toEqual(['ENCRYPTED_ATTACHMENT']);
     expect(h.attach).not.toHaveBeenCalled();
     await expectNothingReadable();
+  });
+
+  it('not even after the send switched over and the server answers with a readable message', async () => {
+    chatIs('readable');
+    h.send
+      .mockResolvedValueOnce({ type: 'blocked', blocked: { why: 'files' }, encrypted: true })
+      .mockImplementationOnce(async (request) => ({ type: 'sent', message: { id: 'msg-old', clientNonce: request.id } }));
+    await go([secret()]);
+    await vi.waitFor(() => expect(pending()?.files[0].status).toBe('failed'));
+    expect(uploads.map((u) => u.form.get('resourceType'))).toEqual(['ENCRYPTED_ATTACHMENT']);
+    expect(h.attach).not.toHaveBeenCalled();
   });
 
   it('posts nothing from under an unsent row until Retry', async () => {
@@ -592,11 +880,11 @@ describe('encrypted uploads never go into a readable message', () => {
 
 describe('a readable message whose chat turns on while its files go up', () => {
   /** The message is stored readable, one file is on its way, and the chat turns on. */
-  async function midway(text: string, files = [secret()]) {
+  async function midway(text: string, files = [secret()], more: Partial<NewMessagePayload> = {}) {
     chatIs('readable');
     h.send.mockImplementationOnce(async (request) => ({ type: 'sent', message: { id: 'msg-old', clientNonce: request.id } }));
     auto = false;
-    await go(files, text);
+    await go(files, text, more);
     await vi.waitFor(() => expect(uploads).toHaveLength(files.length));
     expect(uploads[0].form.get('resourceType')).toBe('MESSAGE_ATTACHMENT');
     chatIs('encrypted');
@@ -628,13 +916,15 @@ describe('a readable message whose chat turns on while its files go up', () => {
     ['keeps the old message with its text', 'words', 0],
     ['deletes the old message left empty', '', 1],
   ])('Retry sends them anew, encrypted, releases the slots and %s', async (_name, text, deleted) => {
-    await midway(text, [secret('a'), secret('b')]);
+    await midway(text, [secret('a'), secret('b')], { replyToId: 'quoted' });
     const old = pending().clientId;
     await retryAttachment(old, 'f0');
     await vi.waitFor(() => expect(listPendingUploads()).toEqual([]));
     expect(uploads).toHaveLength(2);
     expect(refs(1)).toHaveLength(2);
     expect(h.send.mock.calls[1][0].id).not.toBe(h.send.mock.calls[0][0].id);
+    // The reply stays with the old message unless nothing else is left of it
+    expect(h.send.mock.calls[1][0].replyToId).toBe(deleted ? 'quoted' : null);
     expect(h.attach.mock.calls.map(([call]) => call)).toEqual([
       expect.objectContaining({ path: { id: 'msg-old' }, body: {} }),
       expect.objectContaining({ path: { id: 'msg-old' }, body: {} }),

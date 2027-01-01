@@ -19,7 +19,7 @@ import { assertReadableDm, ChatEncryptedError, editDm as putDm, emitDm, postGrou
 import { leaveForGroup, leaveWhileOff, leaveWithoutEngine, type NoEngine, type ReadableLeave } from '../../e2ee/chat/withoutEngine';
 import type { Seen } from '../../e2ee/rules';
 import type { Message, Span } from '../../types/message.type';
-import { RELOAD_TO_SAVE } from './encryptionWords';
+import { RELOAD_FOR_FILES, RELOAD_TO_SAVE } from './encryptionWords';
 import { randomUuid } from '../../utils/deviceId';
 import { logger } from '../../utils/logger';
 import {
@@ -75,6 +75,8 @@ interface Unsent {
   readonly chat: string;
   readonly restarts: Seen['restarts'];
   bound: boolean;
+  /** It was handed over once: the next time is a retry. */
+  tried: boolean;
 }
 
 const unsent = new Map<string, Unsent>();
@@ -109,6 +111,30 @@ function watch(): void {
   watching ??= subscribeE2ee(() => {
     for (const one of unsent.values()) one.bound ||= encryptedNow(one.chat);
   });
+}
+
+/**
+ * Send was pressed on a message that goes encrypted and whose files go first: what is on the screen now is what the
+ * person saw, however long the files take. Only the first call of a message counts.
+ */
+export function noteDmSend(chat: string, nonce: string): void {
+  const known = unsent.get(nonce);
+  if (known) known.bound = true;
+  else unsent.set(nonce, { chat, restarts: viewOf().chats[chat]?.seen.restarts ?? {}, bound: true, tried: false });
+  watch();
+}
+
+/** Calls `then` once the chat has to go sealed (or is being turned so). Returns the way to stop watching. */
+export function watchSealing(chat: string, then: () => void): () => void {
+  return subscribeE2ee(() => {
+    if (sealingNow(chat) !== null) then();
+  });
+}
+
+/** Whether this browser can seal a message, as far as is known now or can be learned. */
+export function canSeal(): true | Promise<boolean> {
+  if (wayNow()?.kind === 'engine') return true;
+  return settle().then((way) => way?.kind === 'engine');
 }
 
 /** Counts sign-outs: what waits across one is not sent. */
@@ -269,11 +295,13 @@ export function sendDm(socket: Socket, payload: DmPayload): Promise<SendResult> 
   const chat = payload.directMessageGroupId ?? '';
   // What is on the screen as the message is written
   const drawn = viewOf().chats[chat]?.seen;
-  const entry: Unsent = known ?? { chat, restarts: drawn?.restarts ?? {}, bound: false };
+  const entry: Unsent = known ?? { chat, restarts: drawn?.restarts ?? {}, bound: false, tried: false };
+  const retry = entry.tried;
+  entry.tried = true;
   entry.bound ||= !!payload.files || !!drawn?.encrypted || encryptedNow(chat);
   unsent.set(nonce, entry);
   watch();
-  return send(socket, { ...payload, clientNonce: nonce }, chat, nonce, entry, !!known, writer()).then((result) => {
+  return send(socket, { ...payload, clientNonce: nonce }, chat, nonce, entry, retry, writer()).then((result) => {
     if (result.success) unsent.delete(nonce);
     return result;
   }, (error: unknown) => {
@@ -344,6 +372,11 @@ async function decide(
   }
 
   if (!still()) return couldNot();
+  // A leading tab of an older version would leave the files out
+  const here = getE2eeSnapshot();
+  if (payload.files?.length && here.phase === 'follower' && !here.leader?.sendsFiles) {
+    return failed(new SendFailedError('E2EE_NOT_SENT', RELOAD_FOR_FILES));
+  }
   const result = await ask({
     chat,
     with: to.other,

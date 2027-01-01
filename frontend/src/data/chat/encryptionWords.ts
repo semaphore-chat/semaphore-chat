@@ -85,6 +85,8 @@ export const STARTED_OVER_ELSEWHERE = 'Your encrypted chats were started over on
 // Sending files
 export const ENCRYPTING = 'Encrypting…';
 export const FILE_CHAT_ENCRYPTED = 'Not sent. This chat is encrypted now.';
+/** The tab that does the encryption work runs an older version. */
+export const RELOAD_FOR_FILES = 'Not sent. Reload your other tab.';
 export const FILE_UNREADABLE = "Couldn't read this file. Remove it and add it again.";
 export const WAITING_TO_SEND = 'Waiting to send…';
 

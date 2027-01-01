@@ -632,9 +632,10 @@ function uploadDetail(file: PendingFile, sendFailed: boolean): string {
   }
 }
 
-/** No bar for a file that is not going up: failed, or being encrypted. */
-function uploadProgress(file: PendingFile): number | undefined {
+/** No bar for a file that is not going up: failed, being encrypted, or of an encrypted message that was not sent. */
+function uploadProgress(file: PendingFile, notSent: boolean): number | undefined {
   if (file.status === 'failed' || file.status === 'encrypting') return undefined;
+  if (notSent && (file.status === 'waiting' || file.status === 'ready')) return undefined;
   return file.status === 'attaching' ? 100 : Math.round(file.progress * 100);
 }
 
@@ -649,8 +650,10 @@ export function Uploads({ message }: { message: Message }): JSX.Element | null {
   const isServerMessage = !message.sendStatus && !isOptimisticMessageId(message.id);
   // The message became real without its uploads hearing about it (a late echo): start them now (as the old chat).
   useEffect(() => {
-    if (entry && !entry.messageId && isServerMessage) startAttachmentUploads(entry.clientId, message.id);
-  }, [entry, isServerMessage, message.id]);
+    if (entry && !entry.messageId && isServerMessage) {
+      startAttachmentUploads(entry.clientId, message.id, !!message.sealed || !!message.sealedState);
+    }
+  }, [entry, isServerMessage, message.id, message.sealed, message.sealedState]);
   if (!entry) return null;
   const attached = new Set((message.attachments ?? []).map((a) => a.id));
   const shown = (fileId: string) => attached.has(fileId) || attached.has(sealedFileId(message.id, fileId));
@@ -666,7 +669,7 @@ export function Uploads({ message }: { message: Message }): JSX.Element | null {
           name={file.name}
           detail={uploadDetail(file, sendFailed)}
           src={file.previewUrl && file.mimeType.startsWith('image/') ? file.previewUrl : undefined}
-          progress={uploadProgress(file)}
+          progress={uploadProgress(file, sendFailed && !!entry.sealed)}
           error={file.status === 'failed' ? uploadError(file) : undefined}
           onRetry={
             file.status === 'failed' && file.errorKind !== 'gone'

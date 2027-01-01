@@ -18,6 +18,8 @@ export const SMALL_PICTURE_BYTES = 200 * 1024;
 export const THUMB_TIMEOUT_MS = 5_000;
 /** Files encrypted and uploaded at the same time. */
 export const UPLOADS_AT_ONCE = 2;
+/** An upload that makes no progress for this long has failed. */
+export const STALL_MS = 60_000;
 
 /** The picked file can't be read here any more (moved, changed or not allowed). */
 export class FileReadError extends Error {
@@ -221,12 +223,35 @@ export interface SealedUpload {
 }
 
 async function store(sealed: Sealed, signal: AbortSignal, onProgress?: (fraction: number) => void): Promise<string> {
-  const { id } = await uploadFileWithProgress(sealed.stored, {
-    resourceType: 'ENCRYPTED_ATTACHMENT',
-    signal,
-    onProgress,
-  });
-  return id;
+  const stalled = new AbortController();
+  const cancel = () => stalled.abort();
+  signal.addEventListener('abort', cancel);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const restart = () => {
+    clearTimeout(timer);
+    timer = setTimeout(cancel, STALL_MS);
+  };
+  try {
+    alive(signal);
+    restart();
+    const { id } = await uploadFileWithProgress(sealed.stored, {
+      resourceType: 'ENCRYPTED_ATTACHMENT',
+      signal: stalled.signal,
+      onProgress: (fraction) => {
+        restart();
+        onProgress?.(fraction);
+      },
+    });
+    // The message names it by this: anything but a UUID would only be refused when it is sealed
+    if (!e2ee.isUuidText(id)) throw new Error('Network error while uploading');
+    return id;
+  } catch (error) {
+    if (error instanceof UploadAbortedError && !signal.aborted) throw new Error('Network error while uploading');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
 }
 
 /** Encrypts and uploads one file and its thumbnail. */

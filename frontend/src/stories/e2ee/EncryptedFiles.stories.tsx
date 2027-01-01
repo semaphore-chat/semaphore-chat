@@ -293,6 +293,8 @@ interface Sent {
   /** Files of a message already stored readable; else of one that is posted after them. */
   stored?: boolean;
   unsent?: boolean;
+  /** Why it was not sent. */
+  reason?: string;
 }
 
 function Sending({ rows }: { rows: readonly Sent[] }): JSX.Element {
@@ -334,6 +336,7 @@ function Sending({ rows }: { rows: readonly Sent[] }): JSX.Element {
               avatarColour="#6FB1F5"
               time="8:20 PM"
               state={row.unsent ? 'failed' : row.stored ? undefined : 'pending'}
+              failedReason={row.reason}
               body={<MessageText segments={text(row.says)} />}
               attachments={
                 row.files.length > 0 ? (
@@ -398,6 +401,15 @@ export const TurnedOnMidway = sending([
 
 export const WaitingToUpload = sending([
   { says: 'waiting for encryption to be on', unsent: true, files: [{ name: 'friday-plan.pdf' }] },
+]);
+
+export const OtherTabTooOld = sending([
+  {
+    says: 'the tab that does the encryption runs an older version',
+    unsent: true,
+    reason: words.RELOAD_FOR_FILES,
+    files: [{ name: 'friday-plan.pdf', status: 'ready', progress: 1 }],
+  },
 ]);
 
 export const CanceledDownToText = sending([{ says: 'the file was canceled, the words still go', files: [] }]);

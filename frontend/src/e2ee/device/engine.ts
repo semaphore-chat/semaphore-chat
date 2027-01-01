@@ -2459,6 +2459,7 @@ export class DeviceEngine {
       tells,
       startingOver: mine.starting !== null,
       lastingStorage: this.lasting,
+      sendsFiles: true,
       leader: null,
       chats: this.chatViews(state),
       finishingUnknown: finishingUnknown(state),

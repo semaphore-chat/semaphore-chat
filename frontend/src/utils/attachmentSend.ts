@@ -37,10 +37,12 @@
  * message is on the server until then, so there are no slots to release. A
  * message that was to go encrypted never takes the readable path: a chat found
  * encrypted after a readable send switches to this one, and files of a readable
- * message that is already stored go into a new sealed message.
+ * message that is already stored go into a new sealed message. An unsent
+ * message lives here, not only in the list: a list that is loaded again gets its
+ * row back.
  */
 import { ErrorCode } from "@semaphore-chat/shared";
-import { isDeletedWhileSending, newSendIdentity } from "./sendAck";
+import { describeSendFailure, isDeletedWhileSending, newSendIdentity, SendFailedError } from "./sendAck";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   messagesControllerAddAttachment,
@@ -49,6 +51,7 @@ import {
 import { EMPTY_MESSAGE_FIELDS, type Message } from "../types/message.type";
 import type { MessageContext, NewMessagePayload, SendMessageResult } from "../hooks/useSendMessage";
 import {
+  findMessageInInfinite,
   isDetachedFromLiveEdge,
   markOptimisticPending,
   OPTIMISTIC_ID_PREFIX,
@@ -79,7 +82,16 @@ import { UploadAbortedError, UploadHttpError, uploadFileWithProgress } from "./u
 import { setUpdateUploading } from "./swUpdate";
 import { getHttpStatus } from "./httpError";
 import { applyToMessage, replacedBy } from "../socket-hub/messageSync";
-import { DmNotSentError, forgetDmSend, guardDm, sealingNow } from "../data/chat/dmSend";
+import {
+  canSeal,
+  COULD_NOT_SEND,
+  DmNotSentError,
+  forgetDmSend,
+  guardDm,
+  noteDmSend,
+  sealingNow,
+  watchSealing,
+} from "../data/chat/dmSend";
 import { FILE_CHAT_ENCRYPTED, FILE_UNREADABLE } from "../data/chat/encryptionWords";
 import { bindFiles, FileReadError, isBound, uploadSealed } from "../e2ee/chat/fileUpload";
 import { keepSent, sealedFileId } from "../e2ee/chat/files";
@@ -115,11 +127,12 @@ const releasing = new Set<string>();
 interface Outgoing {
   payload: NewMessagePayload;
   send: (payload: NewMessagePayload) => Promise<SendMessageResult>;
-  /** The row put in the list; none where the list was detached from the live edge (`detached`). */
+  /** Its row. Not in the list where that was detached from the live edge. */
   optimistic: Message;
-  detached: boolean;
   /** Of an encrypted send: its row shows as unsent and waits for Retry. */
   held: boolean;
+  /** What made it unsent: a row that is put back shows it again. */
+  failure?: SendMessageResult;
   posting: boolean;
   /** The files were uploaded anew once, after the server no longer had them. */
   redone: boolean;
@@ -221,6 +234,9 @@ function enqueue(clientId: string, task: () => Promise<void>): Promise<void> {
 
 function forget(clientId: string): void {
   const entry = getPendingUpload(clientId);
+  const nonce = outgoing.get(clientId)?.payload.clientNonce;
+  // What was noted as it was sent goes with it
+  if (entry?.sealed && nonce) forgetDmSend(nonce);
   entry?.files.forEach((f) => abortControllers.get(fileKey(clientId, f.localId))?.abort());
   deletePendingUpload(clientId);
   runtimes.delete(clientId);
@@ -301,10 +317,21 @@ async function upload(clientId: string, localId: string): Promise<void> {
   abortControllers.set(key, controller);
   updatePendingFile(clientId, localId, { status: "uploading", progress: 0, error: null });
   let fileId: string;
+  const runtime = runtimes.get(clientId);
+  const chat = runtime && dmOf(runtime);
+  let turned = false;
+  let unwatch: (() => void) | undefined;
   try {
     // Readable files go into no chat that is, or may be, encrypted
     const held = guardUpload(clientId);
     if (held) await held;
+    // Nor does the rest of one that is on its way as the chat turns on
+    if (chat) {
+      unwatch = watchSealing(chat, () => {
+        turned = true;
+        controller.abort();
+      });
+    }
     const uploaded = await uploadFileWithProgress(file.file, {
       resourceType: "MESSAGE_ATTACHMENT",
       resourceId: entry.messageId,
@@ -315,6 +342,7 @@ async function upload(clientId: string, localId: string): Promise<void> {
     });
     fileId = uploaded.id;
   } catch (error) {
+    if (turned) return fail(clientId, localId, new Error(FILE_CHAT_ENCRYPTED));
     // Cancelled: removeAttachment() already dropped the file.
     if (error instanceof UploadAbortedError) return;
     // The server takes no file for this message: it was deleted meanwhile, and a retry could never work.
@@ -322,6 +350,7 @@ async function upload(clientId: string, localId: string): Promise<void> {
     else fail(clientId, localId, error);
     return;
   } finally {
+    unwatch?.();
     if (abortControllers.get(key) === controller) abortControllers.delete(key);
   }
   updatePendingFile(clientId, localId, { status: "attaching", progress: 1, fileId });
@@ -381,6 +410,11 @@ function seal(clientId: string): void {
 
 /** What the server has is a readable message after all (an answer that was lost): its files go as for any. */
 function unseal(clientId: string): void {
+  const entry = getPendingUpload(clientId);
+  if (!entry?.sealed) return;
+  // Encrypted uploads under way are of no use to it
+  entry.files.forEach((f) => abortControllers.get(fileKey(clientId, f.localId))?.abort());
+  entry.files.forEach((f) => abortControllers.delete(fileKey(clientId, f.localId)));
   updatePendingUpload(clientId, (entry) => ({
     ...entry,
     sealed: false,
@@ -430,15 +464,49 @@ async function uploadAllEncrypted(clientId: string): Promise<void> {
 
 const ALL_SENT: SendMessageResult = { success: true };
 
-/** The row of an encrypted send becomes unsent, with Retry. */
+/** The row of an encrypted send becomes unsent, with Retry. Where no list shows it, a notice says so. */
 function hold(clientId: string, result: SendMessageResult): void {
   const run = outgoing.get(clientId);
   const runtime = runtimes.get(clientId);
   if (!run || !runtime) return;
   run.held = true;
-  if (run.detached) return;
+  run.failure = result;
   const queryKey = messagesQueryKeyFor(runtime.contextType, runtime.contextId);
   reconcileAfterSend(runtime.queryClient, queryKey, clientId, run.optimistic, result);
+  const list = runtime.queryClient.getQueryData<MessagesInfiniteData>(queryKey);
+  if (!findMessageInInfinite(list, clientId)) runtime.notifyError?.(describeSendFailure(result.error));
+}
+
+/** A list that was just read has no row of an unsent message: puts it back, or finds the message the server has. */
+function putBack(clientId: string, run: Outgoing, runtime: AttachmentSendRuntime): void {
+  const queryKey = messagesQueryKeyFor(runtime.contextType, runtime.contextId);
+  const list = runtime.queryClient.getQueryData<MessagesInfiniteData>(queryKey);
+  if (!list || isDetachedFromLiveEdge(list) || findMessageInInfinite(list, clientId)) return;
+  const saved = findSavedByNonce(list, run.payload.clientNonce!);
+  if (saved) return startAttachmentUploads(clientId, saved.id, !!saved.sealed || !!saved.sealedState);
+  runtime.queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) =>
+    prependMessageToInfinite(old, run.optimistic),
+  );
+  if (run.failure) reconcileAfterSend(runtime.queryClient, queryKey, clientId, run.optimistic, run.failure);
+}
+
+const watched = new WeakSet<QueryClient>();
+
+/** Puts the rows of unsent encrypted messages back into lists that are read again. */
+function watchLists(queryClient: QueryClient): void {
+  if (watched.has(queryClient)) return;
+  watched.add(queryClient);
+  const cache = queryClient.getQueryCache();
+  cache.subscribe((event) => {
+    // Only reads from the server: what this app writes itself is as it wants it
+    if (event.type !== "updated" || event.action.type !== "success" || event.action.manual) return;
+    for (const [clientId, run] of outgoing) {
+      const runtime = runtimes.get(clientId);
+      if (runtime?.queryClient !== queryClient || !getPendingUpload(clientId)?.sealed) continue;
+      const queryKey = messagesQueryKeyFor(runtime.contextType, runtime.contextId);
+      if (cache.find({ queryKey, exact: true }) === event.query) putBack(clientId, run, runtime);
+    }
+  });
 }
 
 /** Posts the sealed message once every file that is still in it is uploaded. Null: not yet, or not now. */
@@ -474,14 +542,12 @@ async function postEncrypted(clientId: string): Promise<SendMessageResult | null
   }
   if (session !== began) return result;
   const queryKey = messagesQueryKeyFor(runtime.contextType, runtime.contextId);
-  const reconcile = () => {
-    if (!run.detached) reconcileAfterSend(runtime.queryClient, queryKey, clientId, run.optimistic, result);
-  };
+  const reconcile = () => reconcileAfterSend(runtime.queryClient, queryKey, clientId, run.optimistic, result);
 
   if (result.success && result.messageId && !result.message) {
     unseal(clientId);
     reconcile();
-    startAttachmentUploads(clientId, result.messageId);
+    startAttachmentUploads(clientId, result.messageId, false);
     return result;
   }
   if (result.success && result.messageId) {
@@ -503,6 +569,8 @@ async function postEncrypted(clientId: string): Promise<SendMessageResult | null
     forget(clientId);
     return result;
   }
+  // The message turned up meanwhile (`startAttachmentUploads`): there is nothing to hold
+  if (!getPendingUpload(clientId)?.sealed) return result;
   // The server cleaned one of the uploads up meanwhile: all of them again, once by itself
   const gone = (result.error as { errorCode?: unknown } | undefined)?.errorCode === ErrorCode.FILE_NOT_OWNED;
   for (const f of sent) {
@@ -517,40 +585,51 @@ async function postEncrypted(clientId: string): Promise<SendMessageResult | null
   return result;
 }
 
-/** Forgets a message whose list shows no row for it, saying why. */
-function giveUp(clientId: string, error: Error): SendMessageResult {
-  runtimes.get(clientId)?.notifyError?.(describeError(error, "Failed to send message"));
-  forget(clientId);
-  return { success: false, error };
-}
-
 /**
  * The files of an encrypted message, then the message. Resolves at once, so that the composer is free while they
- * upload; except where the list shows no row, when the caller has to learn how it ended.
+ * upload: how it ends shows on its row.
  */
 async function sendEncrypted(clientId: string): Promise<SendMessageResult> {
   const run = outgoing.get(clientId);
   const runtime = runtimes.get(clientId);
   if (!run || !runtime) return ALL_SENT;
   seal(clientId);
+  // Now, not when the files are up: a person who starts over in between has to be asked about
+  noteDmSend(runtime.contextId, run.payload.clientNonce!);
+  watchLists(runtime.queryClient);
   run.held = false;
+  run.failure = undefined;
   // Nothing leaves before encryption is on; the row waits as a text does
   if (sealingNow(runtime.contextId) === "turning_on") {
     const result: SendMessageResult = { success: false, error: new DmNotSentError({ why: "turning_on" }) };
-    if (run.detached) return giveUp(clientId, result.error as Error);
     hold(clientId, result);
     return result;
   }
-  const uploaded = uploadAllEncrypted(clientId);
-  if (!run.detached) {
-    void uploaded.then(() => postEncrypted(clientId));
-    return ALL_SENT;
-  }
-  await uploaded;
-  const result = await postEncrypted(clientId);
-  if (result?.success) return result;
-  if (!outgoing.has(clientId)) return result ?? ALL_SENT;
-  return giveUp(clientId, (result?.error as Error | undefined) ?? new Error("Couldn't send."));
+  void (async () => {
+    // Nothing is encrypted or uploaded where the message could not be sent
+    if (!(await canSeal())) {
+      return hold(clientId, { success: false, error: new SendFailedError("E2EE_NOT_SENT", COULD_NOT_SEND) });
+    }
+    await uploadAllEncrypted(clientId);
+    await postEncrypted(clientId);
+  })();
+  return ALL_SENT;
+}
+
+/**
+ * A retry of a readable send with files that found the chat encrypted: it goes on as an encrypted one, under the same
+ * row and nonce. Null: it was not that.
+ */
+export function switchEncryptedSend(
+  clientId: string,
+  send: (payload: NewMessagePayload) => Promise<SendMessageResult>,
+  error: unknown,
+): Promise<unknown> | null {
+  const run = outgoing.get(clientId);
+  const runtime = runtimes.get(clientId);
+  if (!run || !runtime || dmOf(runtime) === null || !foundEncrypted(error)) return null;
+  run.send = send;
+  return sendEncrypted(clientId);
 }
 
 /**
@@ -660,7 +739,6 @@ export async function sendMessageWithAttachments({
     payload: wirePayload,
     send,
     optimistic: optimisticMessage,
-    detached,
     held: false,
     posting: false,
     redone: false,
@@ -693,7 +771,7 @@ export async function sendMessageWithAttachments({
     }
   }
   if (result.success && result.messageId) {
-    startAttachmentUploads(clientId, result.messageId);
+    startAttachmentUploads(clientId, result.messageId, false);
   } else if (isDeletedWhileSending(result.error)) {
     forget(clientId);
   } else if (detached) {
@@ -741,7 +819,7 @@ export async function sendUnlistedWithAttachments({
   } finally {
     if (messageId === null) forget(clientId);
   }
-  if (messageId !== null) startAttachmentUploads(clientId, messageId);
+  if (messageId !== null) startAttachmentUploads(clientId, messageId, false);
   return messageId;
 }
 
@@ -751,12 +829,17 @@ export async function sendUnlistedWithAttachments({
  * resend, and by the row when its message turned real some other way (a
  * late echo reconciled a row whose ack had timed out).
  */
-export function startAttachmentUploads(clientId: string, messageId: string): void {
-  const entry = getPendingUpload(clientId);
+export function startAttachmentUploads(clientId: string, messageId: string, sealed: boolean): void {
+  let entry = getPendingUpload(clientId);
   if (!entry || entry.clientId !== clientId || !runtimes.has(clientId)) return;
   if (entry.messageId && entry.messageId !== messageId) return;
-  // An encrypted message is on the server only with its files: this is its echo, and nothing is left to do
-  if (entry.sealed) return forget(clientId);
+  if (entry.sealed) {
+    // An encrypted message is on the server only with its files: this is its echo, and nothing is left to do
+    if (sealed) return forget(clientId);
+    // A readable one is stored without them (the answer to it was lost): they are handled as any of such a message
+    unseal(clientId);
+    entry = getPendingUpload(clientId)!;
+  }
   if (!entry.messageId) updatePendingUpload(clientId, (e) => ({ ...e, messageId }));
   if (releasing.has(clientId)) return;
   for (const file of entry.files) {
@@ -815,8 +898,6 @@ export async function removeAttachment(clientId: string, localId: string): Promi
   const after = getPendingUpload(clientId);
   if (!after) return;
   if (after.files.length === 0 && !after.hasText) {
-    const nonce = outgoing.get(clientId)?.payload.clientNonce;
-    if (after.sealed && nonce) forgetDmSend(nonce);
     await discardEmptyMessage(clientId, runtime, messageId);
     return;
   }

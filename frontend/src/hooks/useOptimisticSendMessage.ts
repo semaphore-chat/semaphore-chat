@@ -27,6 +27,7 @@ import {
   pendingAttachmentCount,
   retryEncryptedSend,
   startAttachmentUploads,
+  switchEncryptedSend,
   whileSending,
 } from "../utils/attachmentSend";
 import { EMPTY_MESSAGE_FIELDS, type Message } from "../types/message.type";
@@ -206,10 +207,15 @@ export async function retryOptimisticMessage(
       () => rawSendMessage(retryPayload),
       (sent) => sent.messageId,
     );
+    const switched = switchEncryptedSend(clientId, rawSendMessage, result.error);
+    if (switched) {
+      await switched;
+      return;
+    }
     reconcileAfterSend(queryClient, queryKey, clientId, optimisticMessage, result);
     // A message with files: now that it exists, upload them.
     if (result.success && result.messageId && hasAttachmentSend(clientId)) {
-      startAttachmentUploads(clientId, result.messageId);
+      startAttachmentUploads(clientId, result.messageId, false);
     }
     if (isDeletedWhileSending(result.error)) discardAttachmentSend(clientId);
   } finally {
