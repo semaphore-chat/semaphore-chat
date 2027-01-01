@@ -433,6 +433,11 @@ impl E2eeBackend for FakeBackend {
                         && (device["sessionId"] != sid.as_str()
                             || rows.was_listed.contains(device["id"].as_str().unwrap()))
                 });
+                for device in &mut rows.devices {
+                    if device["sessionId"] == sid.as_str() && device["id"] != id.as_str() {
+                        device["sessionId"] = Value::Null;
+                    }
+                }
                 rows.devices.push(row.clone());
                 Ok(parsed(row))
             })

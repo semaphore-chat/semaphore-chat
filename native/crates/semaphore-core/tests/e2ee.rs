@@ -13,8 +13,12 @@ mod history;
 mod limits;
 #[path = "e2ee/recovery.rs"]
 mod recovery_make;
+#[path = "e2ee/recovery_use.rs"]
+mod recovery_use;
 #[path = "e2ee/scan.rs"]
 mod scan;
+#[path = "e2ee/ways.rs"]
+mod ways;
 
 use async_trait::async_trait;
 use common::e2ee::*;
@@ -43,6 +47,10 @@ struct Disk {
     /// Saves of a removed state still to work before one fails.
     fail_removed_after: Option<u32>,
     locked: bool,
+    /// Reading the stored secret fails for good, until it is deleted.
+    broken: bool,
+    /// Reading the file fails.
+    unreadable_file: bool,
     opened: u32,
     /// Secret deletes that are still to fail, and to never answer.
     fail_deletes: u32,
@@ -145,6 +153,9 @@ fn status_of(text: &str) -> String {
 #[async_trait]
 impl E2eeAccountStore for Opened {
     async fn read_file(&self) -> Result<Option<String>, StoreError> {
+        if self.store.disk().unreadable_file {
+            return Err(StoreError::Failed);
+        }
         Ok(self.store.disk().files.get(&self.name).cloned())
     }
 
@@ -184,6 +195,17 @@ impl E2eeAccountStore for Opened {
         Ok(())
     }
 
+    async fn delete_damaged(&self, text: String) -> Result<(), StoreError> {
+        let mut disk = self.store.disk();
+        if disk.files.get(&self.name).is_some_and(|file| *file != text) {
+            return Err(StoreError::Conflict);
+        }
+        disk.files.remove(&self.name);
+        drop(disk);
+        self.store.log("file.delete_damaged");
+        Ok(())
+    }
+
     async fn read_secret(&self) -> Result<Option<String>, StoreError> {
         self.store.disk().secret_reads += 1;
         let mut prompt = self.store.prompt.subscribe();
@@ -191,6 +213,9 @@ impl E2eeAccountStore for Opened {
         let disk = self.store.disk();
         if disk.locked {
             return Err(StoreError::Locked);
+        }
+        if disk.broken && disk.secrets.contains_key(&self.key) {
+            return Err(StoreError::Failed);
         }
         Ok(disk.secrets.get(&self.key).cloned())
     }
@@ -229,7 +254,11 @@ impl E2eeAccountStore for Opened {
             std::future::pending::<()>().await;
         }
         sleep(Duration::from_millis(slow)).await;
-        self.store.disk().secrets.remove(&self.key);
+        {
+            let mut disk = self.store.disk();
+            disk.secrets.remove(&self.key);
+            disk.broken = false;
+        }
         self.store.log("secret.delete");
         Ok(())
     }
@@ -254,6 +283,9 @@ impl Phone {
         *rig.backend.e2ee.server.lock().unwrap() = Some(server.clone());
         *rig.backend.e2ee.session.lock().unwrap() = Some(session(user, sid));
         server.rows.lock().unwrap().sessions.push(sid.to_owned());
+        rig.backend
+            .w3
+            .answer("sign_in_methods", methods(true, true));
         let rig = rig.signed_in().await;
         let (core, stores) = (rig.core.clone(), Arc::new(store.clone()));
         let engine = tokio::spawn(async move { core.drive_e2ee(stores).await });
@@ -303,6 +335,11 @@ impl Phone {
         self.rig.core.ingest(connected());
         self.rig.core.ingest(subscribed());
     }
+}
+
+/// How the account can prove who it is.
+fn methods(password: bool, passwords_on: bool) -> Value {
+    json!({ "hasPassword": password, "passwordSignIn": passwords_on, "provider": null })
 }
 
 fn session(user: &str, sid: &str) -> E2eeSession {

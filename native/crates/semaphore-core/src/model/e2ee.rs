@@ -25,6 +25,54 @@ pub struct E2eeView {
     pub can_retry: bool,
     /// Where my recovery key stands. It is not one of `devices`.
     pub recovery: E2eeRecovery,
+    /// The older messages of this device itself; `None`: nothing to say.
+    pub older: Option<E2eeOlder>,
+    /// The buttons that lead out of this phase, in order.
+    pub ways_out: Vec<E2eeWayOut>,
+    /// With [`E2eeWayOut::UseServerDevices`]: what that button is drawn from. Hand it back to
+    /// [`Core::e2ee_use_server_devices`](crate::Core::e2ee_use_server_devices).
+    pub doubt: Option<String>,
+}
+
+/// One way out of a state this device can't go on in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2eeWayOut {
+    /// "Use your recovery key": [`Core::e2ee_recover`](crate::Core::e2ee_recover). It is there
+    /// only while my list has a recovery key, so a "Start over" beside it says that the key
+    /// would stop working.
+    UseRecoveryKey,
+    /// "Start over": [`Core::e2ee_start_over`](crate::Core::e2ee_start_over). On a stopped
+    /// device it is "It wasn't me": change the password first.
+    StartOver,
+    /// "That was me": [`Core::e2ee_that_was_me`](crate::Core::e2ee_that_was_me).
+    ThatWasMe,
+    /// "Use the devices the server has now":
+    /// [`Core::e2ee_use_server_devices`](crate::Core::e2ee_use_server_devices).
+    UseServerDevices,
+    /// "Set up again": [`Core::e2ee_set_up_again`](crate::Core::e2ee_set_up_again), after a
+    /// question. With `deletes_keys` the question says that this device's keys are deleted.
+    SetUpAgain { deletes_keys: bool },
+}
+
+/// Where this device stands with the older messages a recovery key brings back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2eeOlder {
+    /// Some are not here: "Some older messages aren't here yet. Type your recovery key again to
+    /// get them."
+    ///
+    /// Making a new recovery key and removing this one stay allowed. While this shows, a screen
+    /// says "Some older messages aren't here yet. Type your recovery key first, or you may lose
+    /// them." ([`words::RECOVERY_OLDER_FIRST`](crate::e2ee::words::RECOVERY_OLDER_FIRST))
+    /// before either.
+    NeedsRecoveryKey,
+    /// They are arriving.
+    ComingBack,
+    /// They are being moved from this device's earlier keys to its new ones, by itself.
+    Moving,
+    /// They are here, but for the ones that could not be opened, or did not arrive before what
+    /// held them was taken off the list, if `some_missing`. Shown until
+    /// [`Core::e2ee_older_seen`](crate::Core::e2ee_older_seen) closes it.
+    Back { some_missing: bool },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -204,6 +252,16 @@ pub enum E2eeAnswer {
     ClockWrong,
     /// The groups typed are not the key's last two.
     Mismatch,
+    /// What was typed is not a recovery key.
+    Typo,
+    /// The recovery key typed is not the one on my list.
+    Replaced,
+    /// This account can't prove itself with a password here: start over in a browser, then say
+    /// yes to this device there.
+    StartOverInBrowser,
+    /// That entry stays until the older messages its keys open are moved to this device's new
+    /// ones, which starts once it is on the list. Nothing changed.
+    StillMoving,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

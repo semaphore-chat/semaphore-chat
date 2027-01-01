@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
+use semaphore_e2ee::RecoveryKey;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 use zeroize::Zeroizing;
@@ -96,10 +97,21 @@ pub(crate) enum Tap {
         draft: u64,
         typed: Zeroizing<String>,
     },
+    /// The typed key, read already. It is wiped when this is dropped.
+    Recover {
+        key: Box<RecoveryKey>,
+        remove: Option<String>,
+    },
     RecoveryLater,
     RecoveryRemove {
         id: String,
     },
+    OlderSeen,
+    ThatWasMe,
+    UseServerDevices {
+        doubt: String,
+    },
+    SetUpAgain,
     /// The password is wiped when this is dropped.
     StartOver {
         password: Option<Zeroizing<String>>,
@@ -184,6 +196,7 @@ impl Core {
     }
 
     /// "Start over": without a password, asks whether one is needed and whether to warn.
+    /// [`E2eeAnswer::StartOverInBrowser`]: this account has no password to give here.
     pub async fn e2ee_start_over(&self, password: Option<Zeroizing<String>>) -> E2eeAnswer {
         self.e2ee_tap(Tap::StartOver { password }, E2eeAnswer::Failed)
             .await
@@ -192,7 +205,13 @@ impl Core {
     /// "Make a recovery key", also to replace the one there is: gives the new key, which counts
     /// once its last two groups are typed back ([`Self::e2ee_recovery_confirm`]). Nothing is
     /// sent or stored. Making again drops the key made before, unless that one was sent and is
-    /// not settled: [`E2eeAnswer::Underway`] then, and nothing changes.
+    /// not settled, or while older messages are arriving with the recovery key:
+    /// [`E2eeAnswer::Underway`] then, and nothing changes.
+    ///
+    /// While [`E2eeView::older`](crate::model::E2eeView::older) is
+    /// [`E2eeOlder::NeedsRecoveryKey`](crate::model::E2eeOlder::NeedsRecoveryKey), a screen says
+    /// [`words::RECOVERY_OLDER_FIRST`](crate::e2ee::words::RECOVERY_OLDER_FIRST) first. A new
+    /// key that replaces the old one ends the old one's use.
     pub async fn e2ee_recovery_make(&self) -> E2eeRecoveryMade {
         let (shown, mut key) = oneshot::channel();
         let tap = Tap::RecoveryMake { shown };
@@ -238,16 +257,75 @@ impl Core {
         })
     }
 
+    /// "Use your recovery key", on a waiting device and on a listed one that lacks older
+    /// messages. [`E2eeAnswer::Taken`] once this device is on my list; the older messages then
+    /// come by themselves, and [`E2eeView::older`] says how far that is.
+    /// [`E2eeAnswer::Typo`]: not a recovery key. [`E2eeAnswer::Replaced`]: not the one on my
+    /// list. [`E2eeAnswer::Full`]: 10 devices, so call again with the id of one to take off as
+    /// `remove`, which is [`E2eeAnswer::Stale`] unless it is an app device on the list.
+    /// [`E2eeAnswer::Underway`]: the server's answer is not known, or a new recovery key that
+    /// was sent is not settled; the view says how it went.
+    ///
+    /// [`E2eeView::older`]: crate::model::E2eeView::older
+    pub async fn e2ee_recover(
+        &self,
+        typed: Zeroizing<String>,
+        remove: Option<String>,
+    ) -> E2eeAnswer {
+        let Ok(key) = RecoveryKey::read(&typed) else {
+            return E2eeAnswer::Typo;
+        };
+        drop(typed);
+        let key = Box::new(key);
+        self.e2ee_tap(Tap::Recover { key, remove }, E2eeAnswer::Failed)
+            .await
+    }
+
     /// "Later": the offer of a recovery key does not come back.
     pub async fn e2ee_recovery_later(&self) -> E2eeAnswer {
         self.e2ee_tap(Tap::RecoveryLater, E2eeAnswer::Failed).await
     }
 
     /// Takes my recovery key off the list, after the person said so. `id` is the one the view
-    /// names; [`E2eeAnswer::Stale`] for anything else.
+    /// names; [`E2eeAnswer::Stale`] for anything else. While older messages are arriving with
+    /// the key: [`E2eeAnswer::Underway`], and nothing changes.
+    ///
+    /// While [`E2eeView::older`](crate::model::E2eeView::older) is
+    /// [`E2eeOlder::NeedsRecoveryKey`](crate::model::E2eeOlder::NeedsRecoveryKey), the screen
+    /// that asks also says
+    /// [`words::RECOVERY_OLDER_FIRST`](crate::e2ee::words::RECOVERY_OLDER_FIRST).
     pub async fn e2ee_recovery_remove(&self, id: String) -> E2eeAnswer {
         self.e2ee_tap(Tap::RecoveryRemove { id }, E2eeAnswer::Failed)
             .await
+    }
+
+    /// Closes what is said once older messages are back ([`E2eeOlder::Back`]); a later run says
+    /// it again. [`E2eeAnswer::Stale`] if that is not what shows.
+    ///
+    /// [`E2eeOlder::Back`]: crate::model::E2eeOlder::Back
+    pub async fn e2ee_older_seen(&self) -> E2eeAnswer {
+        self.e2ee_tap(Tap::OlderSeen, E2eeAnswer::Failed).await
+    }
+
+    /// "That was me", on a device stopped because its list was started over: it gets new keys,
+    /// keeps the old ones, and waits for a yes. [`E2eeAnswer::Taken`] once that is stored.
+    pub async fn e2ee_that_was_me(&self) -> E2eeAnswer {
+        self.e2ee_tap(Tap::ThatWasMe, E2eeAnswer::Failed).await
+    }
+
+    /// "Use the devices the server has now", after the person looked at them. `doubt` is
+    /// [`E2eeView::doubt`](crate::model::E2eeView::doubt) of what was on the screen:
+    /// [`E2eeAnswer::Stale`] if that is no longer so.
+    pub async fn e2ee_use_server_devices(&self, doubt: String) -> E2eeAnswer {
+        self.e2ee_tap(Tap::UseServerDevices { doubt }, E2eeAnswer::Failed)
+            .await
+    }
+
+    /// "Set up again", after the person said so: new keys. Old keys that can be read stay.
+    /// Where the view's way out says `deletes_keys`, the keys this device can't read are
+    /// deleted. [`E2eeAnswer::Failed`] while a store can't be asked.
+    pub async fn e2ee_set_up_again(&self) -> E2eeAnswer {
+        self.e2ee_tap(Tap::SetUpAgain, E2eeAnswer::Failed).await
     }
 
     /// "Try again": asks the secret store and the server anew.

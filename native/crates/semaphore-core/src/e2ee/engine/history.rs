@@ -1,5 +1,9 @@
-//! Older messages for another device: the sending keys it has no seal of are listed, opened here
-//! and sealed to it, newest first, a page at a time.
+//! Older messages: the sending keys a device has no seal of are listed, opened here and sealed
+//! to it, newest first, a page at a time. For another device they are opened with this device's
+//! keys, as the rules' task asks. For this device itself they are opened with a typed recovery
+//! key; that work has no task, so where it is stays in memory, and it starts from the newest
+//! again when the key is typed again: what was posted is no longer listed. After new keys, what
+//! this device's earlier ones open is moved to the new ones in the same way, by itself.
 //!
 //! One request is under way at a time, and everything else goes first. A page is listed, read in
 //! parts, each sealed as it arrives, and posted; then where it ended is stored. A request given
@@ -22,6 +26,7 @@ use semaphore_e2ee::{DeviceId, Header, List, SealSecret, base64url, from_base64u
 use semaphore_wire::types as wire;
 use tokio::time::Instant;
 
+use super::devices::id_text as device_id_text;
 use super::{Answered, Refusal, RetryKey, Run, answered, device_todo, give_way, refusal, user_id};
 use crate::backend::E2eeCallError;
 use crate::e2ee::account;
@@ -44,6 +49,8 @@ const EMPTY_PAUSE: Duration = Duration::from_secs(5);
 enum Opener {
     /// This device's seal key, and those it keeps from earlier.
     Mine,
+    /// The recovery key in use.
+    Recovery,
 }
 
 /// Whom to serve, and how.
@@ -55,8 +62,16 @@ struct Goal {
 }
 
 impl Goal {
+    /// Without a task, this device serves itself: with the typed key, or with its earlier
+    /// ones.
     fn retry_key(&self) -> RetryKey {
-        self.task.map_or(RetryKey::Reseal, RetryKey::Task)
+        self.task.map_or(
+            match self.opener {
+                Opener::Recovery => RetryKey::Reseal,
+                Opener::Mine => RetryKey::Old,
+            },
+            RetryKey::Task,
+        )
     }
 }
 
@@ -92,6 +107,8 @@ struct Work {
 #[derive(Default)]
 pub(super) struct History {
     work: Option<Work>,
+    /// The head of my list that "what does this device lack" was last answered for.
+    pub(super) asked: Option<Head>,
     /// Until when the server asked to be left alone. Nothing new shortens it.
     wait: Option<Instant>,
 }
@@ -110,6 +127,8 @@ pub(super) enum Brought {
     Missing(Result<Vec<wire::EeKeyHeaderDto>, E2eeCallError>),
     Keys(Result<Vec<wire::EeKeyDto>, E2eeCallError>),
     Sealed(Result<Vec<wire::EeKeySealResultDto>, E2eeCallError>),
+    /// Whether this device lacks any key, asked on this head of my list.
+    Lacking(Head, Result<Vec<wire::EeKeyHeaderDto>, E2eeCallError>),
 }
 
 impl Brought {
@@ -118,6 +137,7 @@ impl Brought {
             Self::Missing(result) => result.as_ref().err(),
             Self::Keys(result) => result.as_ref().err(),
             Self::Sealed(result) => result.as_ref().err(),
+            Self::Lacking(_, result) => result.as_ref().err(),
         }
     }
 }
@@ -155,8 +175,46 @@ impl Run<'_> {
         state.may_hand_over(&head, target).then_some((list, head))
     }
 
-    /// The first task that can be worked on now.
+    /// [`Self::hand_over`], and for this device itself only while the typed key is my list's.
+    fn serves(&self, target: &str, opener: Opener) -> Option<(&List, Head)> {
+        match opener {
+            Opener::Recovery if !self.may_bring_back(target) => None,
+            _ => self.hand_over(target),
+        }
+    }
+
+    /// What this device itself lacks comes before what others do: it can only pass on what it
+    /// has.
+    fn own_goal(&self) -> Option<Goal> {
+        let device = self.device.as_ref()?;
+        let recovery = device.reseal().map(|_| Opener::Recovery);
+        let old = device.reseal_old().then_some(Opener::Mine);
+        recovery.into_iter().chain(old).find_map(|opener| {
+            let goal = Goal {
+                target: device.state.own().device.clone(),
+                opener,
+                task: None,
+            };
+            (self.retries.due(goal.retry_key()) && self.serves(&goal.target, opener).is_some())
+                .then_some(goal)
+        })
+    }
+
+    /// Whether the work still has its reason: its task, or for the earlier keys the file saying
+    /// so.
+    fn still_wanted(&self, goal: &Goal) -> bool {
+        match (goal.task, goal.opener) {
+            (Some(task), _) => self.has_task(task),
+            (None, Opener::Mine) => self.device.as_ref().is_some_and(|held| held.reseal_old()),
+            (None, Opener::Recovery) => true,
+        }
+    }
+
+    /// The first work that can be done now.
     fn next_goal(&self) -> Option<Goal> {
+        if let Some(goal) = self.own_goal() {
+            return Some(goal);
+        }
         device_todo(&self.device).iter().find_map(|task| {
             let Action::SealHistory { device } = &task.action else {
                 return None;
@@ -183,8 +241,7 @@ impl Run<'_> {
         // pause keeps its page, unless another can be worked on meanwhile.
         let stays = self.history.work.as_ref().is_some_and(|work| {
             let goal = &work.goal;
-            goal.task.is_none_or(|task| self.has_task(task))
-                && self.hand_over(&goal.target).is_some()
+            self.still_wanted(goal) && self.serves(&goal.target, goal.opener).is_some()
         });
         let due = (self.history.work.as_ref())
             .is_some_and(|work| self.retries.due(work.goal.retry_key()));
@@ -210,13 +267,17 @@ impl Run<'_> {
                     });
                 }
                 None if stays => return false,
-                None => self.history.work = None,
+                None => {
+                    self.history.work = None;
+                    self.ask_lacking();
+                    return false;
+                }
             }
         }
         let Some(work) = &mut self.history.work else {
             return false;
         };
-        let target = work.goal.target.clone();
+        let (target, opener) = (work.goal.target.clone(), work.goal.opener);
         let (backend, session) = (self.backend.clone(), self.key.session.clone());
         let Some(page) = &work.page else {
             let before = work.before.clone();
@@ -239,7 +300,7 @@ impl Run<'_> {
         let made_on = page.head.clone();
         let seals = page.seals.clone();
         // Sealed on a list that has moved: the page is done again on the one there is now.
-        let current = self.hand_over(&target).map(|(_, head)| head);
+        let current = self.serves(&target, opener).map(|(_, head)| head);
         if current != made_on {
             if let Some(work) = &mut self.history.work {
                 work.page = None;
@@ -253,13 +314,76 @@ impl Run<'_> {
         false
     }
 
+    /// Asks whether this device lacks any older key, where that is due.
+    fn ask_lacking(&mut self) {
+        let Some(head) = self.lacking_head() else {
+            return;
+        };
+        let Some(device) = &self.device else {
+            return;
+        };
+        let target = device.state.own().device.clone();
+        let (backend, session) = (self.backend.clone(), self.key.session.clone());
+        self.server = Some(Box::pin(async move {
+            let call = backend.e2ee_missing_keys(&session, target, None, NonZeroU64::new(1));
+            Answered::Older(Brought::Lacking(head, answered(call).await))
+        }));
+    }
+
+    /// Nothing lacking ends the wait for the recovery key, as far as a list read then still
+    /// names it. Anything else stands until my list or the server says something new.
+    async fn lacking_brought(
+        &mut self,
+        head: Head,
+        result: Result<Vec<wire::EeKeyHeaderDto>, E2eeCallError>,
+    ) {
+        match result {
+            Ok(keys) if keys.is_empty() => {
+                if self.recovering.is_none() {
+                    self.recovered(None).await;
+                }
+            }
+            Ok(_) => {
+                self.history.asked = Some(head);
+                self.retries.done(RetryKey::Reseal);
+            }
+            Err(error) => {
+                let asked = match &error {
+                    E2eeCallError::Failed { retry_after_ms, .. } => {
+                        retry_after_ms.map(Duration::from_millis)
+                    }
+                    _ => None,
+                };
+                if let Some(asked) = asked {
+                    self.history.wait = Some(Instant::now() + asked);
+                }
+                match refusal(&error) {
+                    Refusal::Off => self.off = true,
+                    Refusal::NotOnDevice => {
+                        self.forget_registration().await;
+                        self.retries.fail(RetryKey::Reseal);
+                    }
+                    Refusal::Retry => self.retries.fail_after(RetryKey::Reseal, asked),
+                    Refusal::Failed(why) => {
+                        log::warn!("e2ee: a look for older keys was refused ({why})");
+                        self.retries.hold(RetryKey::Reseal);
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) async fn older_brought(&mut self, brought: Brought) {
+        let brought = match brought {
+            Brought::Lacking(head, result) => return self.lacking_brought(head, result).await,
+            other => other,
+        };
         // Nothing is kept of work that ended while the request ran.
         let stays = self
             .history
             .work
             .as_ref()
-            .is_some_and(|work| work.goal.task.is_none_or(|task| self.has_task(task)));
+            .is_some_and(|work| self.still_wanted(&work.goal));
         if !stays {
             self.history.work = None;
             return;
@@ -292,6 +416,7 @@ impl Run<'_> {
                 }
             }
             Brought::Keys(Err(error)) => self.older_refused(&error).await,
+            Brought::Lacking(..) => {}
             Brought::Sealed(Err(error)) => {
                 // A chat was deleted meanwhile, and nothing was stored: the page is listed
                 // again, without it.
@@ -389,7 +514,7 @@ impl Run<'_> {
         let (target, opener) = (work.goal.target.clone(), work.goal.opener);
         let secrets = self.openers(opener);
         let mut seals = Vec::new();
-        let Some((list, head)) = self.hand_over(&target) else {
+        let Some((list, head)) = self.serves(&target, opener) else {
             self.history.work = None;
             return;
         };
@@ -444,6 +569,14 @@ impl Run<'_> {
             return Vec::new();
         };
         match opener {
+            Opener::Recovery => (self.recovering.as_ref())
+                .zip(user_id(self.who.user()))
+                .map(|(held, user)| {
+                    let id = device_id_text(&held.key.signing_key(user).public());
+                    (id, held.key.seal_secret(user))
+                })
+                .into_iter()
+                .collect(),
             Opener::Mine => device
                 .keys()
                 .map(|pair| (pair.device(), pair.seal_secret()))
@@ -537,13 +670,20 @@ impl Run<'_> {
         let Some(work) = self.history.work.take() else {
             return;
         };
+        match (task, work.goal.opener) {
+            (_, Opener::Recovery) => return self.recovered(Some(work.missing)).await,
+            (None, Opener::Mine) => return self.moved(work.missing).await,
+            (Some(_), Opener::Mine) => {}
+        }
         let (Some(task), Some(mut next)) = (task, self.device.clone()) else {
             return;
         };
         if !self.has_task(task) {
             return;
         }
-        next.set_older_missing(&work.goal.target, work.missing);
+        // What this device lacks itself it could not pass on.
+        let missing = work.missing || next.own_older_missing();
+        next.set_older_missing(&work.goal.target, missing);
         // The mark goes with the task.
         let _ = next.apply(Event::Did { id: task });
         if self.commit(account::save(next)).await {

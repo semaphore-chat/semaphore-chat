@@ -7,9 +7,9 @@
 use crate::{Abandoned, SemaphoreCore};
 use semaphore_core::e2ee::{question, words};
 use semaphore_core::model::{
-    E2eeAnswer, E2eeAsk, E2eeBusy, E2eeDevice, E2eeNotice, E2eePhase, E2eeQuestion, E2eeRecovery,
-    E2eeRecoveryMade as Made, E2eeRecoveryOlder, E2eeRole, E2eeSignOut, E2eeStep, E2eeStopped,
-    E2eeUnavailable, E2eeView, E2eeWaiting, RecoveryText,
+    E2eeAnswer, E2eeAsk, E2eeBusy, E2eeDevice, E2eeNotice, E2eeOlder, E2eePhase, E2eeQuestion,
+    E2eeRecovery, E2eeRecoveryMade as Made, E2eeRecoveryOlder, E2eeRole, E2eeSignOut, E2eeStep,
+    E2eeStopped, E2eeUnavailable, E2eeView, E2eeWaiting, E2eeWayOut, RecoveryText,
 };
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -90,6 +90,18 @@ pub enum E2eeAnswer {
     WrongPassword,
     ClockWrong,
     Mismatch,
+    Typo,
+    Replaced,
+    StartOverInBrowser,
+    StillMoving,
+}
+
+#[uniffi::remote(Enum)]
+pub enum E2eeOlder {
+    NeedsRecoveryKey,
+    ComingBack,
+    Moving,
+    Back { some_missing: bool },
 }
 
 #[uniffi::remote(Enum)]
@@ -232,6 +244,18 @@ pub struct E2eeView {
     pub line: Option<String>,
     pub can_retry: bool,
     pub recovery: E2eeRecovery,
+    pub older: Option<E2eeOlder>,
+    pub ways_out: Vec<E2eeWayOut>,
+    pub doubt: Option<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum E2eeWayOut {
+    UseRecoveryKey,
+    StartOver,
+    ThatWasMe,
+    UseServerDevices,
+    SetUpAgain { deletes_keys: bool },
 }
 
 /// The fixed words of Settings' rows, signing out and starting over.
@@ -279,7 +303,29 @@ pub struct E2eeWords {
     pub recovery_some_missing: String,
     pub recovery_add_older: String,
     pub recovery_sent: String,
+    pub recovery_older_first: String,
     pub some_not_sent: String,
+    pub recovery_use: String,
+    pub recovery_type: String,
+    pub recovery_typo: String,
+    pub recovery_replaced: String,
+    pub recovery_full: String,
+    pub older_coming: String,
+    pub older_type_again: String,
+    pub older_back: String,
+    pub older_some_missing: String,
+    pub that_was_me: String,
+    pub wasnt_me: String,
+    pub wasnt_me_do: String,
+    pub use_server_devices: String,
+    pub use_server_devices_ask: String,
+    pub set_up_again: String,
+    pub set_up_again_ask: String,
+    pub set_up_again_deletes: String,
+    pub start_over_in_browser: String,
+    pub older_moving: String,
+    pub older_move_waits: String,
+    pub recovery_not_ready: String,
 }
 
 #[uniffi::export]
@@ -327,7 +373,29 @@ pub fn e2ee_words() -> E2eeWords {
         recovery_some_missing: words::RECOVERY_SOME_MISSING.to_owned(),
         recovery_add_older: words::RECOVERY_ADD_OLDER.to_owned(),
         recovery_sent: words::RECOVERY_SENT.to_owned(),
+        recovery_older_first: words::RECOVERY_OLDER_FIRST.to_owned(),
         some_not_sent: words::SOME_NOT_SENT.to_owned(),
+        recovery_use: words::RECOVERY_USE.to_owned(),
+        recovery_type: words::RECOVERY_TYPE.to_owned(),
+        recovery_typo: words::RECOVERY_TYPO.to_owned(),
+        recovery_replaced: words::RECOVERY_REPLACED.to_owned(),
+        recovery_full: words::RECOVERY_FULL.to_owned(),
+        older_coming: words::OLDER_COMING.to_owned(),
+        older_type_again: words::OLDER_TYPE_AGAIN.to_owned(),
+        older_back: words::OLDER_BACK.to_owned(),
+        older_some_missing: words::OLDER_SOME_MISSING.to_owned(),
+        that_was_me: words::THAT_WAS_ME.to_owned(),
+        wasnt_me: words::WASNT_ME.to_owned(),
+        wasnt_me_do: words::WASNT_ME_DO.to_owned(),
+        use_server_devices: words::USE_SERVER_DEVICES.to_owned(),
+        use_server_devices_ask: words::USE_SERVER_DEVICES_ASK.to_owned(),
+        set_up_again: words::SET_UP_AGAIN.to_owned(),
+        set_up_again_ask: words::SET_UP_AGAIN_ASK.to_owned(),
+        set_up_again_deletes: words::SET_UP_AGAIN_DELETES.to_owned(),
+        start_over_in_browser: words::START_OVER_IN_BROWSER.to_owned(),
+        older_moving: words::OLDER_MOVING.to_owned(),
+        older_move_waits: words::OLDER_MOVE_WAITS.to_owned(),
+        recovery_not_ready: words::RECOVERY_NOT_READY.to_owned(),
     }
 }
 
@@ -440,6 +508,14 @@ impl SemaphoreCore {
             .await
     }
 
+    /// `typed` is what the person typed, as it is. `remove`: the id of a device to take off, after
+    /// `Full`. See `semaphore_core::Core::e2ee_recover`.
+    pub async fn e2ee_recover(&self, typed: String, remove: Option<String>) -> E2eeAnswer {
+        let typed = typed.into();
+        self.run(move |core| async move { core.e2ee_recover(typed, remove).await })
+            .await
+    }
+
     pub async fn e2ee_recovery_later(&self) -> E2eeAnswer {
         self.run(move |core| async move { core.e2ee_recovery_later().await })
             .await
@@ -447,6 +523,28 @@ impl SemaphoreCore {
 
     pub async fn e2ee_recovery_remove(&self, id: String) -> E2eeAnswer {
         self.run(move |core| async move { core.e2ee_recovery_remove(id).await })
+            .await
+    }
+
+    /// Closes what is said once older messages are back.
+    pub async fn e2ee_older_seen(&self) -> E2eeAnswer {
+        self.run(move |core| async move { core.e2ee_older_seen().await })
+            .await
+    }
+
+    pub async fn e2ee_that_was_me(&self) -> E2eeAnswer {
+        self.run(move |core| async move { core.e2ee_that_was_me().await })
+            .await
+    }
+
+    /// `doubt`: the view's, as it was on the screen.
+    pub async fn e2ee_use_server_devices(&self, doubt: String) -> E2eeAnswer {
+        self.run(move |core| async move { core.e2ee_use_server_devices(doubt).await })
+            .await
+    }
+
+    pub async fn e2ee_set_up_again(&self) -> E2eeAnswer {
+        self.run(move |core| async move { core.e2ee_set_up_again().await })
             .await
     }
 

@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use zeroize::Zeroizing;
 
 /// The draft's number, the key's text and whether it replaces one.
-async fn make(phone: &Phone) -> (u64, String, bool) {
+pub(super) async fn make(phone: &Phone) -> (u64, String, bool) {
     match phone.rig.core.e2ee_recovery_make().await {
         E2eeRecoveryMade::Shown {
             draft,
@@ -26,17 +26,17 @@ async fn make(phone: &Phone) -> (u64, String, bool) {
 }
 
 /// The last two groups.
-fn ending(key: &str) -> String {
+pub(super) fn ending(key: &str) -> String {
     key[key.len() - 9..].to_owned()
 }
 
-async fn confirm(phone: &Phone, draft: u64, typed: &str) -> E2eeAnswer {
+pub(super) async fn confirm(phone: &Phone, draft: u64, typed: &str) -> E2eeAnswer {
     let typed = Zeroizing::new(typed.to_owned());
     phone.rig.core.e2ee_recovery_confirm(draft, typed).await
 }
 
 /// A key made and typed back.
-async fn made(phone: &Phone) -> String {
+pub(super) async fn made(phone: &Phone) -> String {
     let (draft, key, _) = make(phone).await;
     assert_eq!(
         confirm(phone, draft, &ending(&key)).await,
@@ -46,14 +46,14 @@ async fn made(phone: &Phone) -> String {
 }
 
 /// The device id of a key's entry.
-fn entry_of(key: &str) -> String {
+pub(super) fn entry_of(key: &str) -> String {
     let key = RecoveryKey::read(key).unwrap();
     let id = key.signing_key(user_bytes(USER)).public();
     uuid::Uuid::from_bytes(*semaphore_e2ee::device_id(&id).as_bytes()).to_string()
 }
 
 /// The ids of the recovery keys on the server's list.
-fn on_server(server: &Server) -> Vec<String> {
+pub(super) fn on_server(server: &Server) -> Vec<String> {
     let list = server.list(USER).unwrap();
     list.active()
         .iter()
@@ -65,7 +65,7 @@ fn on_server(server: &Server) -> Vec<String> {
         .collect()
 }
 
-fn recovery(phone: &Phone) -> E2eeRecovery {
+pub(super) fn recovery(phone: &Phone) -> E2eeRecovery {
     phone.rig.core.e2ee().recovery
 }
 
@@ -84,11 +84,11 @@ fn on_with(key: &str, older: E2eeRecoveryOlder) -> E2eeRecovery {
 
 const NONE: E2eeRecovery = E2eeRecovery::None { offer: false };
 
-fn posts(server: &Server) -> usize {
+pub(super) fn posts(server: &Server) -> usize {
     server.count("add_entries")
 }
 
-async fn alone(server: &Arc<Server>) -> Phone {
+pub(super) async fn alone(server: &Arc<Server>) -> Phone {
     let phone = Phone::start(server, &Store::new(server), SID).await;
     phone.phase(E2eePhase::Listed).await;
     hours().await;
@@ -790,10 +790,67 @@ async fn my_other_device_is_told_of_a_recovery_key() {
     assert_eq!(view.recovery, on_with(&key, E2eeRecoveryOlder::Unknown));
     assert_eq!(view.devices.len(), 2);
     assert!(a.rig.core.e2ee().notices.is_empty());
+    let removed = a.rig.core.e2ee_recovery_remove(entry_of(&key)).await;
+    assert_eq!(removed, E2eeAnswer::Taken);
+    hours().await;
+    b.nudge();
+    hours().await;
+    assert!(on_server(&server).is_empty());
+    let view = b.rig.core.e2ee();
+    assert!(view.notices.is_empty(), "{:?}", view.notices);
+}
+
+/// Another device takes the key's entry off the server's list.
+fn taken_off(server: &Server, key: &str) {
+    let typed = RecoveryKey::read(key).unwrap();
+    let user = user_bytes(USER);
+    let signer = typed.signing_key(user);
+    let mut list = server.list(USER).unwrap();
+    let subject = Subject {
+        sign: signer.public(),
+        seal: typed.seal_secret(user).public(),
+        role: Role::Recovery,
+    };
+    list.append_remove(&signer, subject, &[]).unwrap();
+    server.put_list(USER, &list);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_taken_off_before_it_is_seen_on_the_list_is_not_sent_again() {
+    for replaces in [false, true] {
+        let server = server();
+        let a = alone(&server).await;
+        if replaces {
+            made(&a).await;
+            hours().await;
+        }
+        let (draft, key, _) = make(&a).await;
+        let sent = posts(&server);
+        server.lose("add_entries", 1);
+        // The read that follows the post is held until the key is off again.
+        server.hold_after("me", 1);
+        let typed = ending(&key);
+        let answer = tokio::join!(confirm(&a, draft, &typed), async {
+            until("posted", || posts(&server) == sent + 1).await;
+            taken_off(&server, &key);
+            server.release("me");
+        })
+        .0;
+        assert_eq!(answer, E2eeAnswer::Stale, "{replaces}");
+        hours().await;
+        a.nudge();
+        hours().await;
+        assert_eq!(posts(&server), sent + 1, "{replaces}");
+        assert!(on_server(&server).is_empty(), "{replaces}");
+        assert!(matches!(recovery(&a), E2eeRecovery::None { .. }));
+        assert_eq!(confirm(&a, draft, &typed).await, E2eeAnswer::Stale);
+        assert_eq!(a.rig.core.e2ee_recovery_cancel(draft), E2eeAnswer::Stale);
+        make(&a).await;
+    }
 }
 
 /// The first 16 bytes of a written key: five bits a character.
-fn key_bytes(key: &str) -> [u8; 16] {
+pub(super) fn key_bytes(key: &str) -> [u8; 16] {
     const ALPHABET: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let (mut bits, mut held, mut out) = (0u32, 0, Vec::new());
     for c in key.chars().filter(|c| *c != '-') {

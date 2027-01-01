@@ -17,7 +17,7 @@ fn device_id(id: &str) -> DeviceId {
     DeviceId::new(uuid::Uuid::parse_str(id).unwrap().into_bytes())
 }
 
-fn id(phone: &Phone) -> String {
+pub(super) fn id(phone: &Phone) -> String {
     phone.rig.core.e2ee().device_id.unwrap()
 }
 
@@ -72,7 +72,7 @@ fn seal_secret(store: &Store) -> SealSecret {
 }
 
 /// How many of the keys `b` has a seal of that its own seal key opens.
-fn opened_by(server: &Server, b: &Phone) -> usize {
+pub(super) fn opened_by(server: &Server, b: &Phone) -> usize {
     let (own, secret) = (id(b), seal_secret(&b.store));
     let rows = server.rows.lock().unwrap();
     rows.keys
@@ -87,7 +87,7 @@ fn opened_by(server: &Server, b: &Phone) -> usize {
 }
 
 /// The refs of every post, in order.
-fn posted(server: &Server) -> Vec<Vec<String>> {
+pub(super) fn posted(server: &Server) -> Vec<Vec<String>> {
     let rows = server.rows.lock().unwrap();
     rows.sealed_posts
         .iter()
@@ -101,7 +101,7 @@ fn todo(store: &Store) -> bool {
     todo.contains("seal_history") || todo.contains("SealHistory")
 }
 
-fn row(phone: &Phone, device: &str) -> E2eeDevice {
+pub(super) fn row(phone: &Phone, device: &str) -> E2eeDevice {
     let devices = phone.rig.core.e2ee().devices;
     devices.into_iter().find(|d| d.id == device).unwrap()
 }

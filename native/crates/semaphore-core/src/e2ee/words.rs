@@ -48,6 +48,8 @@ pub const RECOVERY_SOME_MISSING: &str =
 pub const RECOVERY_ADD_OLDER: &str = "Add older messages from this device";
 /// After a cancel of a key that was sent already.
 pub const RECOVERY_SENT: &str = "It was already sent. Keep what you wrote down.";
+pub const RECOVERY_OLDER_FIRST: &str =
+    "Some older messages aren't here yet. Type your recovery key first, or you may lose them.";
 pub const RECOVERY_REPLACES: &str = "Your old recovery key will stop working. An old copy of the server's data still opens with it.";
 pub const HAVE_RECOVERY_KEY: &str = "You have a recovery key.";
 pub const REMOVE_RECOVERY_KEY: &str = "Remove recovery key";
@@ -57,6 +59,19 @@ pub const RECOVERY_ADDED: &str = "Recovery key added. Not you? Remove it and cha
 pub const SEE_DEVICES: &str = "See my devices";
 /// In place of [`CANT_BE_BROUGHT_BACK`] for someone with a recovery key.
 pub const RECOVERY_LOST_TOO: &str = "If you start over, your recovery key stops working and your encrypted messages can't be brought back.";
+
+pub const RECOVERY_USE: &str = "Use your recovery key";
+pub const RECOVERY_TYPE: &str = "Type your recovery key";
+pub const RECOVERY_TYPO: &str = "That isn't a recovery key. Check for typos.";
+pub const RECOVERY_REPLACED: &str = "This recovery key was replaced or belongs to another account.";
+pub const RECOVERY_FULL: &str =
+    "You already have 10 devices. Choose one you no longer have to remove it.";
+pub const OLDER_COMING: &str = "Bringing your older messages back…";
+pub const OLDER_TYPE_AGAIN: &str =
+    "Some older messages aren't here yet. Type your recovery key again to get them.";
+pub const OLDER_BACK: &str =
+    "Your older messages are back. Remove devices you no longer have in Settings, Sessions.";
+pub const OLDER_SOME_MISSING: &str = "Some messages couldn't be opened.";
 
 pub const NEW_DEVICE: &str = "A new device";
 pub const SIGNED_IN_NOW: &str = "Signed in just now";
@@ -96,11 +111,29 @@ pub const REMOVED: &str = "This device was removed from your encrypted chats.";
 pub const UPDATE_APP: &str = "Update Semaphore Chat to use encrypted chats here.";
 pub const STORE_LOCKED: &str = "Semaphore Chat can't open your system's password storage, so encrypted chats are off here. Unlock it and try again.";
 pub const KEYS_UNREADABLE: &str = "This device can't read its encryption keys right now.";
-pub const KEYS_GONE: &str =
-    "The encryption keys of this device are missing or damaged. Nothing was replaced.";
+pub const KEYS_GONE: &str = "The encryption keys of this device are missing or damaged.";
 pub const OTHER_RUN: &str = "Semaphore Chat is already open. Encrypted chats work in that window.";
 pub const CANNOT_SAVE: &str =
     "This device can't save its encryption keys. Check that there is free space.";
+
+// Ways out
+pub const THAT_WAS_ME: &str = "That was me";
+pub const WASNT_ME: &str = "It wasn't me";
+pub const WASNT_ME_DO: &str =
+    "Change your password first. Then start over, so that nobody else can read new messages.";
+pub const USE_SERVER_DEVICES: &str = "Use the devices the server has now";
+pub const USE_SERVER_DEVICES_ASK: &str = "Check that you know every device on your list. Someone who runs the server could have added one.";
+pub const SET_UP_AGAIN: &str = "Set up again";
+pub const SET_UP_AGAIN_ASK: &str =
+    "This device gets new keys. Say yes to it on another device, or use your recovery key.";
+pub const SET_UP_AGAIN_DELETES: &str =
+    "This deletes the encryption keys on this device. Messages only this device can open are lost.";
+pub const START_OVER_IN_BROWSER: &str =
+    "Start over in your browser, then say yes to this device there.";
+pub const OLDER_MOVING: &str = "Older messages are still being moved to this device's new keys.";
+pub const OLDER_MOVE_WAITS: &str = "This is this device before it was set up again. It still holds older messages, so choose another one.";
+pub const RECOVERY_NOT_READY: &str =
+    "Your recovery key isn't ready yet. Some older messages would be lost.";
 
 // Signing out and starting over
 pub const MAY_HOLD_ONLY_KEYS: &str =

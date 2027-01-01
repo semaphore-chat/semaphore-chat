@@ -67,7 +67,7 @@ impl Drafts {
     }
 
     /// The draft that was sent and is not settled.
-    fn sent(&self) -> Option<u64> {
+    pub(super) fn sent(&self) -> Option<u64> {
         let draft = self.draft.as_ref().filter(|draft| draft.sent)?;
         Some(draft.number)
     }
@@ -112,7 +112,8 @@ impl Drafts {
 enum Stands {
     /// Its key is on it. The draft is dropped.
     On,
-    /// Dropped, or canceled: the recovery key on the list is not the one it would replace.
+    /// Dropped or canceled, or the recovery key on the list is not the one it would replace,
+    /// or its own key was on the list and was taken off again.
     Gone,
     Open,
 }
@@ -145,7 +146,7 @@ fn not_done(unknown: bool) -> E2eeAnswer {
 
 impl Run<'_> {
     /// The recovery key on my accepted list.
-    fn recovery_on_list(&self) -> Option<String> {
+    pub(super) fn recovery_on_list(&self) -> Option<String> {
         let mut found = None;
         for entry in &newest_own(&self.device.as_ref()?.state)?.entries {
             if entry.role != Role::Recovery {
@@ -256,6 +257,10 @@ impl Run<'_> {
         }
         if !self.may_change_recovery() {
             return E2eeAnswer::Doubt;
+        }
+        // The key in use stays the list's while its messages are arriving.
+        if self.arriving() {
+            return E2eeAnswer::Underway;
         }
         let Some(user) = user_id(self.who.user()) else {
             return E2eeAnswer::Failed;
@@ -421,6 +426,11 @@ impl Run<'_> {
 
     fn settle_recovery(&self, number: u64) -> Stands {
         let on_list = self.recovery_on_list();
+        // The key being sent, if my list names it: it arrived there.
+        let arrived = self
+            .core
+            .read(|state| state.e2ee.recovery().get(number).map(|d| d.id.clone()))
+            .is_some_and(|id| self.named(&id));
         self.core.read(|state| {
             let mut drafts = state.e2ee.recovery();
             if let Some((on, id)) = &drafts.on
@@ -437,7 +447,7 @@ impl Run<'_> {
             };
             let stands = if on_list.as_ref() == Some(&draft.id) {
                 Stands::On
-            } else if on_list != draft.replaces {
+            } else if arrived || on_list != draft.replaces {
                 Stands::Gone
             } else {
                 return Stands::Open;
@@ -594,6 +604,10 @@ impl Run<'_> {
         }
         // Where the server can be reached, the key named is checked against the list of now.
         let _ = self.read_me(TAP_CALL).await;
+        // The key stays the list's while its messages are arriving.
+        if self.arriving() {
+            return E2eeAnswer::Underway;
+        }
         if self.recovery_on_list().as_ref() != Some(&id) {
             return E2eeAnswer::Stale;
         }

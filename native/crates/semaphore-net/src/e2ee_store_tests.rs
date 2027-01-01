@@ -366,3 +366,16 @@ async fn an_opening_removes_what_a_stopped_write_left() {
     assert!(another.exists(), "another account's");
     assert!(account.read_file().await.unwrap().is_some());
 }
+
+#[tokio::test]
+async fn a_damaged_file_is_deleted_only_as_it_was_read() {
+    let (_folder, _fake, store, _secrets) = setup();
+    let account = account_of(&store, &who("u1")).await;
+    account.write_file("{".into(), None).await.unwrap();
+    let changed = account.delete_damaged("{{".into()).await;
+    assert_eq!(changed, Err(StoreError::Conflict));
+    assert_eq!(account.read_file().await.unwrap().as_deref(), Some("{"));
+    account.delete_damaged("{".into()).await.unwrap();
+    assert_eq!(account.read_file().await.unwrap(), None);
+    account.delete_damaged("{".into()).await.unwrap();
+}
