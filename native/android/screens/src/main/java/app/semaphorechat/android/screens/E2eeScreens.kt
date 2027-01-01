@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -19,6 +20,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -86,6 +88,7 @@ internal fun E2eeThisDevice(section: E2eeSection, actions: E2eeActions) {
                 way.label,
                 { actions.onWay(way.way) },
                 fullWidth = true,
+                loading = way.busy,
                 wrap = true,
                 modifier = Modifier.testTag(E2eeTags.way(way.way)),
             )
@@ -205,7 +208,10 @@ internal fun E2eeDialogs(section: E2eeSection, actions: E2eeActions) {
                     words.recoveryFull,
                     value = dialog.selected.orEmpty(),
                     onValueChange = actions.onChoose,
-                    options = dialog.devices.map { RadioOption(it.id, it.name, it.detail) },
+                    options = dialog.devices.map { device ->
+                        val under = listOfNotNull(device.detail, device.note).joinToString("\n").ifEmpty { null }
+                        RadioOption(device.id, device.name, under, enabled = device.pickable)
+                    },
                     labelHidden = true,
                 )
             },
@@ -242,30 +248,50 @@ internal fun E2eeDialogs(section: E2eeSection, actions: E2eeActions) {
                 loading = dialog.busy,
             )
         }
-        is E2eeDialog.ServerDevices -> Dialog(
-            open = true,
-            onClose = actions.onClose,
-            title = words.useServerDevices,
-            scroll = true,
-            content = {
-                Alert(AlertSeverity.Warning, words.useServerDevicesAsk, announce = false)
-                Column(Modifier.testTag(E2eeTags.LISTED), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-                    dialog.devices.forEach { DeviceBlock(it.name, it.detail, phoneName(it.name), it.thisDevice) }
-                }
-                dialog.line?.let { Alert(AlertSeverity.Danger, it) }
-            },
-        ) {
-            Button(words.cancel, actions.onClose, variant = ButtonVariant.Ghost, fullWidth = true)
-            Button(
-                words.useServerDevices,
-                actions.onUseServerDevices,
-                variant = ButtonVariant.Primary,
-                fullWidth = true,
-                wrap = true,
-                loading = dialog.busy,
-            )
+        is E2eeDialog.ServerDevices -> {
+            // The button rests when the list is first drawn and each time it changes under the eyes.
+            val rested = rested(dialog.doubt to dialog.devices.map { it.id }, dialog.rest)
+            Dialog(
+                open = true,
+                onClose = actions.onClose,
+                title = words.useServerDevices,
+                scroll = true,
+                content = {
+                    Alert(AlertSeverity.Warning, words.useServerDevicesAsk, announce = false)
+                    Column(Modifier.testTag(E2eeTags.LISTED), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                        dialog.devices.forEach { DeviceBlock(it.name, it.detail, phoneName(it.name), it.thisDevice) }
+                    }
+                    dialog.line?.let { Alert(AlertSeverity.Danger, it) }
+                },
+            ) {
+                Button(words.cancel, actions.onClose, variant = ButtonVariant.Ghost, fullWidth = true)
+                // The doubt that is on screen with this button, not a newer one.
+                Button(
+                    words.useServerDevices,
+                    { actions.onUseServerDevices(dialog.doubt) },
+                    variant = ButtonVariant.Primary,
+                    fullWidth = true,
+                    wrap = true,
+                    loading = dialog.busy,
+                    enabled = rested,
+                )
+            }
         }
     }
+}
+
+/** False until [ms] after [key] was first drawn with this window in front. */
+@Composable
+private fun rested(key: Any, ms: Long): Boolean {
+    val focused = LocalWindowInfo.current.isWindowFocused
+    var ready by remember(key, focused) { mutableStateOf(ms <= 0) }
+    LaunchedEffect(key, focused, ms) {
+        if (!focused || ready) return@LaunchedEffect
+        withFrameNanos { }
+        delay(ms)
+        ready = true
+    }
+    return ready
 }
 
 /**
@@ -374,58 +400,58 @@ private fun StartOverDialog(words: E2eeText, dialog: E2eeDialog.StartOver, actio
  */
 @Composable
 fun E2eeQuestionDialog(asking: E2eeAsking, guardMs: Long, actions: E2eeActions) {
-    var ready by remember(asking.device, asking.revision) { mutableStateOf(false) }
-    LaunchedEffect(asking.device, asking.revision) {
-        delay(guardMs)
-        ready = true
-    }
+    val ready = rested(asking.device to asking.revision, guardMs)
     val close = { actions.onCloseQuestion(asking.device, asking.revision) }
     val busy = asking.saying || asking.refusing
-    Dialog(
-        open = true,
-        onClose = close,
-        title = asking.title,
-        scroll = true,
-        content = {
-            DeviceBlock(asking.name, asking.signedIn, asking.phone)
-            asking.olderLabel?.let { label ->
-                Switch(
-                    checked = asking.older,
-                    onCheckedChange = { if (ready) actions.onOlder(it) },
-                    label = label,
-                    description = asking.olderHint,
-                    enabled = !busy,
+    // Another device's question is another dialog: focus and presses do not carry over.
+    key(asking.device) {
+        Dialog(
+            open = true,
+            onClose = close,
+            title = asking.title,
+            scroll = true,
+            watched = false,
+            content = {
+                DeviceBlock(asking.name, asking.signedIn, asking.phone)
+                asking.olderLabel?.let { label ->
+                    Switch(
+                        checked = asking.older,
+                        onCheckedChange = { actions.onOlder(it) },
+                        label = label,
+                        description = asking.olderHint,
+                        enabled = ready && !busy,
+                    )
+                }
+                asking.warning?.let { Alert(AlertSeverity.Warning, it, announce = false) }
+                asking.note?.let { Alert(if (asking.noteWarning) AlertSeverity.Warning else AlertSeverity.Info, it) }
+                asking.error?.let { Alert(AlertSeverity.Danger, it) }
+            },
+        ) {
+            asking.done?.let {
+                GuardedButton(it, ready, asking.revision, close, ButtonVariant.Primary)
+            }
+            asking.no?.let {
+                GuardedButton(
+                    it,
+                    ready,
+                    asking.revision,
+                    { actions.onNo(asking.device) },
+                    ButtonVariant.Soft,
+                    loading = asking.refusing,
+                    enabled = !asking.saying,
                 )
             }
-            asking.warning?.let { Alert(AlertSeverity.Warning, it, announce = false) }
-            asking.note?.let { Alert(if (asking.noteWarning) AlertSeverity.Warning else AlertSeverity.Info, it) }
-            asking.error?.let { Alert(AlertSeverity.Danger, it) }
-        },
-    ) {
-        asking.done?.let {
-            GuardedButton(it, ready, asking.revision, close, ButtonVariant.Primary)
-        }
-        asking.no?.let {
-            GuardedButton(
-                it,
-                ready,
-                asking.revision,
-                { actions.onNo(asking.device) },
-                ButtonVariant.Soft,
-                loading = asking.refusing,
-                enabled = !asking.saying,
-            )
-        }
-        asking.yes?.let {
-            GuardedButton(
-                it,
-                ready,
-                asking.revision,
-                { actions.onYes(asking.device, asking.revision) },
-                ButtonVariant.Primary,
-                loading = asking.saying,
-                enabled = !asking.refusing,
-            )
+            asking.yes?.let {
+                GuardedButton(
+                    it,
+                    ready,
+                    asking.revision,
+                    { actions.onYes(asking.device, asking.revision) },
+                    ButtonVariant.Primary,
+                    loading = asking.saying,
+                    enabled = !asking.refusing,
+                )
+            }
         }
     }
 }
@@ -460,7 +486,7 @@ private fun GuardedButton(
         fullWidth = true,
         wrap = true,
         loading = loading,
-        enabled = enabled,
+        enabled = enabled && ready,
         interactionSource = press,
     )
 }
@@ -472,12 +498,12 @@ private fun GuardedButton(
 @Composable
 fun E2eeNotices(
     notices: List<E2eeNoticeItem>,
-    said: E2eeSaid?,
+    said: List<E2eeSaid>,
     onSee: (String) -> Unit,
     onDismiss: (String) -> Unit,
-    onSaidClose: () -> Unit,
+    onSaidClose: (E2eeSaid) -> Unit,
 ) {
-    if (notices.isEmpty() && said == null) return
+    if (notices.isEmpty() && said.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
         notices.forEach { notice ->
             key(notice.key) {
@@ -489,6 +515,11 @@ fun E2eeNotices(
                 )
             }
         }
-        said?.let { Alert(if (it.danger) AlertSeverity.Danger else AlertSeverity.Success, it.text, onClose = onSaidClose) }
+        said.forEach { line ->
+            key(line.about) {
+                val severity = if (line.danger) AlertSeverity.Danger else AlertSeverity.Success
+                Alert(severity, line.text, onClose = { onSaidClose(line) })
+            }
+        }
     }
 }

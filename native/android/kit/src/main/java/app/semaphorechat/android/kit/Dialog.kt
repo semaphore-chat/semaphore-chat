@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,11 +66,18 @@ fun Dialog(
      * screen (a list, large text). Not for content that scrolls by itself.
      */
     scroll: Boolean = false,
+    /** Counted in [SheetWatch.dialogs]; false for the one that waits for the others. */
+    watched: Boolean = true,
     actions: @Composable ColumnScope.() -> Unit,
 ) {
     // Nothing registered while closed: a closed dialog must not hold a Back callback under a sheet
     // that opens after it (the newest callback wins, so the sheet would take Back from the dialog).
     if (!open) return
+    val watch = LocalSheetWatch.current.takeIf { watched }
+    DisposableEffect(watch) {
+        watch?.let { it.dialogs++ }
+        onDispose { watch?.let { it.dialogs-- } }
+    }
     Overlay { DialogBody(onClose, title, modifier, description, content, scroll, actions) }
 }
 

@@ -55,6 +55,9 @@ class SheetWatch {
     var open by mutableIntStateOf(0)
     val covering: Boolean get() = open > 0
 
+    /** How many dialogs are up, for one that must not open over another. */
+    var dialogs by mutableIntStateOf(0)
+
     /** How many fullscreen overlays (a shared screen, the media viewer) are up. */
     var fullscreen by mutableIntStateOf(0)
 }

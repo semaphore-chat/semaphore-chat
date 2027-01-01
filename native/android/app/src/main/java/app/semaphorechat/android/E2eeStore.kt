@@ -123,7 +123,8 @@ data class E2eeUi(
     /** The person pressed "Answer" for [asking]: it opens whatever else is going on. */
     val asked: Boolean = false,
     val notices: List<E2eeNoticeItem> = emptyList(),
-    val said: E2eeSaid? = null,
+    /** One line for each device or matter: a later one replaces only its own. */
+    val said: List<E2eeSaid> = emptyList(),
     val guardMs: Long = 0,
 )
 
@@ -138,7 +139,7 @@ class E2eeStore(
     private val now: () -> Long = System::currentTimeMillis,
 ) : ListedDevices {
     /** The dialog that is open: [id] tells a tap's answer whether it still is. */
-    private class Own(val id: Int, var dialog: E2eeDialog, var doubt: String? = null)
+    private class Own(val id: Int, var dialog: E2eeDialog)
 
     private val lock = Any()
     private val state = MutableStateFlow(E2eeUi())
@@ -150,11 +151,14 @@ class E2eeStore(
     private var older = true
     private var questionOf: String? = null
     /** The question's button that was pressed, until its answer is here. */
-    private var pressed: E2eeBusy? = null
+    private var pressed: Pair<String, E2eeBusy>? = null
+
+    /** "Your older messages are back" was closed, and the view does not say so yet. */
+    private var olderClosed = false
     private val running = mutableSetOf<String>()
     private val told = mutableSetOf<String>()
     private val asked = mutableSetOf<String>()
-    private var said: E2eeSaid? = null
+    private var said: List<E2eeSaid> = emptyList()
     private var ids = 0
 
     /** Goes up on [reset]: an answer to the ended session's tap says nothing. */
@@ -214,10 +218,11 @@ class E2eeStore(
         older = true
         questionOf = null
         pressed = null
+        olderClosed = false
         running.clear()
         told.clear()
         asked.clear()
-        said = null
+        said = emptyList()
         state.value = E2eeUi()
     }
 
@@ -229,6 +234,7 @@ class E2eeStore(
             questionOf = question
         }
         asked.retainAll(view.waiting.map { it.id }.toSet() + listOfNotNull(question))
+        if (view.older !is E2eeOlder.Back) olderClosed = false
         val open = own ?: return
         val has = { way: E2eeWayOut -> way in view.waysOut }
         val stays = when (val dialog = open.dialog) {
@@ -244,14 +250,31 @@ class E2eeStore(
             return
         }
         // The list changed under the dialog: it is drawn anew, and said to have.
-        val dialog = open.dialog
-        if (dialog is E2eeDialog.ServerDevices && !dialog.busy) {
-            val doubt = view.doubt
-            if (doubt != null && doubt != open.doubt) {
-                open.doubt = doubt
-                open.dialog = dialog.copy(devices = choices(view, withThis = true), line = words.changed)
+        when (val dialog = open.dialog) {
+            is E2eeDialog.ServerDevices -> {
+                val doubt = view.doubt
+                val devices = choices(view, withThis = true)
+                if (!dialog.busy && doubt != null && (doubt != dialog.doubt || devices.map { it.id } != dialog.devices.map { it.id })) {
+                    open.dialog = dialog.copy(devices = devices, doubt = doubt, line = words.changed)
+                }
             }
+            is E2eeDialog.Choose -> {
+                val devices = choices(view, withThis = false)
+                open.dialog = dialog.copy(
+                    devices = devices,
+                    selected = dialog.selected?.takeIf { id -> devices.any { it.id == id && it.pickable } },
+                )
+            }
+            else -> Unit
         }
+    }
+
+    /** The view changes before a tap's answer arrives: read it again before going by it. */
+    private fun reread(): E2eeView {
+        val read = backend.view()
+        view = read
+        follow(read)
+        return read
     }
 
     // ----- taps ----------------------------------------------------------------------------------
@@ -269,11 +292,11 @@ class E2eeStore(
         }
     }
 
-    private fun say(line: String?, danger: Boolean = true) {
-        if (line != null) said = E2eeSaid(line, danger)
+    private fun say(line: String?, danger: Boolean = true, about: String = "") {
+        if (line != null) said = said.filter { it.about != about } + E2eeSaid(line, danger, about)
     }
 
-    private fun sayAnswer(answer: E2eeAnswer) = say(backend.answerLine(answer))
+    private fun sayAnswer(answer: E2eeAnswer, about: String = "") = say(backend.answerLine(answer), about = about)
 
     private fun onRow(device: String, call: suspend E2eeBackend.() -> E2eeAnswer, then: (E2eeAnswer) -> Unit): Unit =
         synchronized(lock) {
@@ -288,24 +311,29 @@ class E2eeStore(
     /** "Answer" on a waiting device's row. */
     fun answer(device: String) {
         synchronized(lock) { asked.add(device) }
-        onRow(device, { ask(device) }) { if (it != E2eeAnswer.Taken) sayAnswer(it) }
+        onRow(device, { ask(device) }) { if (it != E2eeAnswer.Taken) sayAnswer(it, device) }
     }
 
-    fun sendOlder(device: String) = onRow(device, { sendOlder(device) }) { if (it != E2eeAnswer.Taken) sayAnswer(it) }
+    fun sendOlder(device: String) = onRow(device, { sendOlder(device) }) { if (it != E2eeAnswer.Taken) sayAnswer(it, device) }
 
     /** Removes a listed device that has no session left. */
     fun remove(device: String) = onRow(device, { no(device) }) { answer ->
         when (answer) {
-            E2eeAnswer.Taken -> say(words.removedDevice, danger = false)
-            E2eeAnswer.StillMoving -> say(stillMoving(device))
-            E2eeAnswer.SessionOnly -> sayAnswer(E2eeAnswer.Failed)
-            else -> sayAnswer(answer)
+            E2eeAnswer.Taken -> say(words.removedDevice, danger = false, about = device)
+            E2eeAnswer.StillMoving -> say(stillMoving(device), about = device)
+            E2eeAnswer.SessionOnly -> sayAnswer(E2eeAnswer.Failed, device)
+            else -> sayAnswer(answer, device)
         }
     }
 
     fun retry() = backend.retry()
 
-    fun olderSeen() = tap({ olderSeen() }) { if (it != E2eeAnswer.Taken) sayAnswer(it) }
+    fun olderSeen(): Unit = synchronized(lock) {
+        if (olderClosed) return
+        olderClosed = true
+        publish()
+        tap({ olderSeen() }) { if (it != E2eeAnswer.Taken && it != E2eeAnswer.Stale) olderClosed = false }
+    }
 
     fun way(way: E2eeWay): Unit = synchronized(lock) {
         val view = view ?: return
@@ -315,7 +343,13 @@ class E2eeStore(
             E2eeWay.StartOver -> startOver(view)
             E2eeWay.ThatWasMe -> onRow("", { thatWasMe() }) { if (it != E2eeAnswer.Taken) sayAnswer(it) }
             E2eeWay.UseServerDevices -> view.doubt?.let {
-                show(E2eeDialog.ServerDevices(choices(view, withThis = true)), doubt = it)
+                show(
+                    E2eeDialog.ServerDevices(
+                        choices(view, withThis = true),
+                        doubt = it,
+                        rest = backend.pressGuardMs(),
+                    ),
+                )
             }
             E2eeWay.SetUpAgain -> view.waysOut.filterIsInstance<E2eeWayOut.SetUpAgain>().firstOrNull()?.let {
                 show(E2eeDialog.SetUp(it.deletesKeys))
@@ -324,7 +358,7 @@ class E2eeStore(
         publish()
     }
 
-    private fun show(dialog: E2eeDialog, doubt: String? = null): Own = Own(++ids, dialog, doubt).also { own = it }
+    private fun show(dialog: E2eeDialog): Own = Own(++ids, dialog).also { own = it }
 
     private fun drop() {
         own = null
@@ -435,13 +469,16 @@ class E2eeStore(
     fun choose(device: String): Unit = synchronized(lock) {
         val open = own ?: return
         val dialog = open.dialog as? E2eeDialog.Choose ?: return
+        if (dialog.devices.none { it.id == device && it.pickable }) return
         open.dialog = dialog.copy(selected = device)
         publish()
     }
 
     fun removeAndRecover(): Unit = synchronized(lock) {
         val open = own ?: return
-        val device = (open.dialog as? E2eeDialog.Choose)?.selected ?: return
+        val dialog = open.dialog as? E2eeDialog.Choose ?: return
+        val device = dialog.selected ?: return
+        if (dialog.devices.none { it.id == device && it.pickable }) return
         val key = held ?: return
         val typed = String(key)
         key.fill('\u0000')
@@ -471,10 +508,10 @@ class E2eeStore(
         }
     }
 
-    fun useServerDevices(): Unit = synchronized(lock) {
+    /** [doubt] is the one the pressed button was drawn with. */
+    fun useServerDevices(doubt: String): Unit = synchronized(lock) {
         val open = own ?: return
         val dialog = open.dialog as? E2eeDialog.ServerDevices ?: return
-        val doubt = open.doubt ?: return
         if (dialog.busy) return
         open.dialog = dialog.copy(busy = true, line = null)
         publish()
@@ -483,11 +520,25 @@ class E2eeStore(
                 if (answer != E2eeAnswer.Taken) sayAnswer(answer)
                 return@tap
             }
-            when (answer) {
-                E2eeAnswer.Taken -> drop()
-                else -> open.dialog = dialog.copy(busy = false, line = backend.answerLine(answer))
+            if (answer == E2eeAnswer.Taken) {
+                drop()
+                return@tap
             }
-            view?.let(::follow)
+            // Whatever went wrong, the next press goes by the list as it is now.
+            val read = backend.view()
+            view = read
+            val now = read.doubt
+            if (now != null) {
+                open.dialog = dialog.copy(
+                    devices = choices(read, withThis = true),
+                    doubt = now,
+                    busy = false,
+                    line = backend.answerLine(answer),
+                )
+            } else {
+                drop()
+                sayAnswer(answer)
+            }
         }
     }
 
@@ -500,25 +551,28 @@ class E2eeStore(
 
     fun yes(device: String, revision: Long): Unit = synchronized(lock) {
         val question = view?.question ?: return
-        if (pressed != null || question.busy != null) return
+        if (pressed?.first == device || question.busy != null) return
         if (question.device != device || question.revision.toLong() != revision) return
         val with = older && question.olderLabel != null
-        onQuestion(E2eeBusy.YES) { yes(device, revision, with) }
+        onQuestion(device, E2eeBusy.YES) { yes(device, revision, with) }
     }
 
     fun no(device: String): Unit = synchronized(lock) {
         val question = view?.question ?: return
-        if (pressed != null || question.busy != null || question.device != device) return
-        onQuestion(E2eeBusy.NO) { no(device) }
+        if (pressed?.first == device || question.busy != null || question.device != device) return
+        onQuestion(device, E2eeBusy.NO) { no(device) }
     }
 
-    private fun onQuestion(button: E2eeBusy, call: suspend E2eeBackend.() -> E2eeAnswer) {
-        pressed = button
+    private fun onQuestion(device: String, button: E2eeBusy, call: suspend E2eeBackend.() -> E2eeAnswer) {
+        val mine = device to button
+        pressed = mine
         publish()
         tap(call) { answer ->
-            pressed = null
-            // The question says its own errors; one that is gone by now is said here.
-            if (view?.question == null && answer != E2eeAnswer.Stale) sayAnswer(answer)
+            if (pressed == mine) pressed = null
+            // The question says its own errors; one closed or replaced meanwhile is said here.
+            if (answer != E2eeAnswer.Taken && answer != E2eeAnswer.Stale && reread().question?.device != device) {
+                sayAnswer(answer, device)
+            }
         }
     }
 
@@ -533,8 +587,8 @@ class E2eeStore(
         tap({ dismiss(key) }) {}
     }
 
-    fun closeSaid(): Unit = synchronized(lock) {
-        said = null
+    fun closeSaid(line: E2eeSaid): Unit = synchronized(lock) {
+        said = said - line
         publish()
     }
 
@@ -566,13 +620,19 @@ class E2eeStore(
 
     private fun choices(view: E2eeView, withThis: Boolean): List<E2eeDeviceChoice> =
         view.devices.filter { it.role == E2eeRole.APP && (withThis || !it.thisDevice) }.map {
+            // Core keeps an entry that older messages are still to be moved from, and says so.
+            val kept = !withThis && (it.note == words.olderMoving || it.note == words.olderMoveWaits)
             E2eeDeviceChoice(
+                note = it.note.takeUnless { withThis },
+                pickable = !kept,
                 id = it.id,
                 name = it.name,
                 detail = it.lastUsedAtMs?.let { at -> "Active ${distanceAgo(now(), at.toLong())}" },
                 thisDevice = it.thisDevice,
             )
         }
+
+    private fun mine(device: String): E2eeBusy? = pressed?.takeIf { it.first == device }?.second
 
     private fun publish() {
         val view = view
@@ -602,8 +662,8 @@ class E2eeStore(
                     noteWarning = it.step == E2eeStep.ASK,
                     error = it.error,
                     // Busy from the press on, before core's view says so.
-                    saying = (it.busy ?: pressed) == E2eeBusy.YES,
-                    refusing = (it.busy ?: pressed) == E2eeBusy.NO,
+                    saying = (it.busy ?: mine(it.device)) == E2eeBusy.YES,
+                    refusing = (it.busy ?: mine(it.device)) == E2eeBusy.NO,
                 )
             },
             asked = question != null && question.device in asked,
@@ -642,9 +702,14 @@ class E2eeStore(
                 listed && E2eeWayOut.UseServerDevices in view.waysOut -> E2eeStateLine(words.disagree, warning = true)
                 else -> null
             },
-            older = view.older?.let(::olderLine),
+            older = view.older?.takeUnless { olderClosed }?.let(::olderLine),
             retry = view.canRetry,
-            ways = view.waysOut.map { way(it, view) },
+            ways = view.waysOut.map {
+                way(it, view).let { button ->
+                    // "That was me" has no dialog: its button shows the tap under way.
+                    if (button.way == E2eeWay.ThatWasMe) button.copy(busy = "" in running) else button
+                }
+            },
             devices = rows + waiting,
             dialog = own?.dialog,
             answerFor = backend::answerFor,

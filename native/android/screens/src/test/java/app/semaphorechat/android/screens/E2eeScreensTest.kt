@@ -4,6 +4,7 @@ package app.semaphorechat.android.screens
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,7 +22,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import app.semaphorechat.android.kit.Dialog
+import app.semaphorechat.android.kit.LocalSheetWatch
 import app.semaphorechat.android.kit.SemaphoreTheme
+import app.semaphorechat.android.kit.SheetWatch
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -52,6 +56,7 @@ class E2eeScreensTest {
         onRemove = { calls += "remove $it" },
         onYes = { device, revision -> calls += "yes $device $revision" },
         onNo = { calls += "no $it" },
+        onUseServerDevices = { calls += "use $it" },
     )
 
     private fun themed(content: @Composable () -> Unit) =
@@ -140,5 +145,69 @@ class E2eeScreensTest {
         rule.onAllNodesWithText("Start over")[rule.onAllNodesWithText("Start over").fetchSemanticsNodes().lastIndex].assertIsEnabled().performClick()
         assertEquals(listOf("startOver pw"), calls)
         rule.onAllNodesWithText("pw").assertCountEquals(0)
+    }
+
+    @Test
+    fun theNextDevicesQuestionRestsAgainAndItsButtonsAreDrawnDisabled() {
+        var asking by mutableStateOf(E2EE_ASKING)
+        rule.mainClock.autoAdvance = false
+        themed { E2eeQuestionDialog(asking, 500, actions) }
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithText("Yes, that's me").assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(700)
+        rule.onNodeWithText("Yes, that's me").assertIsEnabled().performClick()
+        rule.runOnUiThread { asking = E2EE_ASKING.copy(device = "d-next", revision = 2) }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithText("Yes, that's me").assertIsNotEnabled().performClick()
+        rule.onNodeWithText("No, sign it out").assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(listOf("yes d-new 1"), calls)
+    }
+
+    @Test
+    fun theQuestionIsNotCountedAmongTheDialogsItWaitsFor() {
+        val watch = SheetWatch()
+        var other by mutableStateOf(false)
+        themed {
+            CompositionLocalProvider(LocalSheetWatch provides watch) {
+                E2eeQuestionDialog(E2EE_ASKING, 0, actions)
+                Dialog(open = other, onClose = {}, title = "Other") {}
+            }
+        }
+        rule.waitForIdle()
+        assertEquals(0, watch.dialogs)
+        other = true
+        rule.waitForIdle()
+        assertEquals(1, watch.dialogs)
+    }
+
+    @Test
+    fun aListThatChangesUnderTheDialogRestsItsButtonAndHandsOverWhatIsShown() {
+        fun listed(doubt: String) = E2eeDialog.ServerDevices(listOf(E2eeDeviceChoice(doubt, "Laptop $doubt")), doubt = doubt, rest = 500)
+        var dialog by mutableStateOf(listed("one"))
+        rule.mainClock.autoAdvance = false
+        themed { SessionsScreen(sessions, SessionsActions(), {}, section(dialog), actions) }
+        val button = { rule.onAllNodesWithText(TEST_E2EE_TEXT.useServerDevices).let { it[it.fetchSemanticsNodes().lastIndex] } }
+        rule.mainClock.advanceTimeByFrame()
+        button().assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(700)
+        button().assertIsEnabled()
+        rule.runOnUiThread { dialog = listed("two") }
+        repeat(8) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
+        rule.onNodeWithText("Laptop two", substring = true).assertExists("the new list is not drawn")
+        rule.mainClock.advanceTimeBy(100)
+        button().assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(700)
+        button().assertIsEnabled().performClick()
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(listOf("use two"), calls)
+    }
+
+    @Test
+    fun aKeptEntryIsShownWithItsNoteAndNotPicked() {
+        page(section(E2eeDialog.Choose(listOf(E2eeDeviceChoice("c1", "Old laptop", null, false, "Kept", false)))))
+        rule.onNodeWithText("Kept", substring = true).assertExists()
+        rule.onNodeWithText("Old laptop", substring = true).assertIsNotEnabled()
     }
 }

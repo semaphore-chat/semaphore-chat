@@ -549,10 +549,12 @@ class SettingsStoreTest {
     /** Sessions s2 and s3 have a listed device. */
     private class FakeListed(var answer: E2eeAnswer = E2eeAnswer.Taken) : ListedDevices {
         val calls = mutableListOf<String>()
+        var gate: CompletableDeferred<Unit>? = null
         override fun deviceOf(sessionId: String) = "d-$sessionId".takeIf { sessionId != "s9" }
         override fun others() = listOf("d-s2", "d-s3")
         override suspend fun take(device: String): E2eeAnswer {
             calls += "take $device"
+            gate?.await()
             return answer
         }
 
@@ -600,6 +602,25 @@ class SettingsStoreTest {
         assertTrue(backend.revoked.isEmpty())
         assertEquals("moving", store.model.value.notice!!.text)
         assertNull(store.model.value.confirm)
+    }
+
+    @Test
+    fun othersAreSaidToBeSignedOutOnlyOnceTheyAre() = runTest {
+        val backend = FakeBackend()
+        withSessions(backend)
+        val keys = FakeListed(E2eeAnswer.Failed)
+        keys.gate = CompletableDeferred()
+        val store = SessionsStore(backend, this, devices = keys).also { it.open(); it.read() }
+        store.askRevokeOthers()
+        store.confirm()
+        runCurrent()
+        assertTrue("progress while devices come off", store.model.value.confirm!!.busy)
+        assertNull(store.model.value.notice)
+        backend.fails = true
+        keys.gate!!.complete(Unit)
+        runCurrent()
+        assertNull(store.model.value.notice)
+        assertNotNull(store.model.value.confirm!!.error)
     }
 
     @Test

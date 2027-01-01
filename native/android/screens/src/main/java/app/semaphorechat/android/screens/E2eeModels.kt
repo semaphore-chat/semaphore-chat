@@ -36,7 +36,7 @@ data class E2eeText(
 /** One way out of a state this device can't go on in, in core's order. */
 enum class E2eeWay { UseRecoveryKey, StartOver, ThatWasMe, UseServerDevices, SetUpAgain }
 
-data class E2eeWayButton(val way: E2eeWay, val label: String)
+data class E2eeWayButton(val way: E2eeWay, val label: String, val busy: Boolean = false)
 
 data class E2eeStateLine(val text: String, val warning: Boolean)
 
@@ -66,6 +66,8 @@ data class E2eeDeviceChoice(
     val name: String,
     val detail: String? = null,
     val thisDevice: Boolean = false,
+    val note: String? = null,
+    val pickable: Boolean = true,
 )
 
 sealed interface E2eeStartStage {
@@ -89,6 +91,8 @@ sealed interface E2eeDialog {
         val devices: List<E2eeDeviceChoice>,
         val line: String? = null,
         val busy: Boolean = false,
+        val doubt: String = "",
+        val rest: Long = 0,
     ) : E2eeDialog
 }
 
@@ -136,7 +140,7 @@ data class E2eeAsking(
 data class E2eeNoticeItem(val key: String, val text: String, val action: String? = null, val danger: Boolean = false)
 
 /** How a tap went, where no dialog is there to say it. */
-data class E2eeSaid(val text: String, val danger: Boolean = true)
+data class E2eeSaid(val text: String, val danger: Boolean = true, val about: String = "")
 
 class E2eeActions(
     val onAnswer: (String) -> Unit = {},
@@ -154,7 +158,7 @@ class E2eeActions(
     /** True: the password was taken, and the field is emptied. */
     val onStartOver: (String) -> Boolean = { false },
     val onSetUp: () -> Unit = {},
-    val onUseServerDevices: () -> Unit = {},
+    val onUseServerDevices: (String) -> Unit = {},
     val onYes: (String, Long) -> Unit = { _, _ -> },
     val onNo: (String) -> Unit = {},
     val onCloseQuestion: (String, Long) -> Unit = { _, _ -> },

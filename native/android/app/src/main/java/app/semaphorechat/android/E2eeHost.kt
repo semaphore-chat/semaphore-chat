@@ -48,12 +48,12 @@ internal fun e2eeActions(store: E2eeStore) = E2eeActions(
 )
 
 /**
- * Whether the question may open by itself: never over a call's controls or a ring, and not over an
- * open sheet, a shared screen or a picture. The person's own "Answer" opens it in any of these but
- * the call's pages.
+ * Whether the question may be up. It waits for any open sheet, dialog, shared screen or picture,
+ * and for a call's pages. By itself it also waits out a call and a ring; the person's own "Answer"
+ * does not.
  */
 internal fun e2eeQuestionShown(route: Route, asked: Boolean, inCall: Boolean, ringing: Boolean, covered: Boolean): Boolean =
-    route !is Route.Voice && route !is Route.DmCall && (asked || (!inCall && !ringing && !covered))
+    route !is Route.Voice && route !is Route.DmCall && !covered && (asked || (!inCall && !ringing))
 
 /** "New sign-in. Is this you?", over whatever screen is open. Nothing while the server has encrypted chats off. */
 @Composable
@@ -62,9 +62,8 @@ fun E2eeQuestionHost(model: AppModel, route: Route, inCall: Boolean, ringing: Bo
     val ui by store.ui.collectOnMain()
     val watch = LocalSheetWatch.current
     val asking = ui.asking ?: return
-    // A dialog the person opened stays in front.
-    if (ui.section?.dialog != null) return
-    val covered = watch != null && (watch.covering || watch.fullscreen > 0)
+    // Not drawn while it waits, so it takes no focus, keyboard or Back.
+    val covered = watch != null && (watch.covering || watch.dialogs > 0 || watch.fullscreen > 0)
     if (!e2eeQuestionShown(route, ui.asked, inCall, ringing, covered)) return
     E2eeQuestionDialog(asking, ui.guardMs, remember(store) { e2eeActions(store) })
 }

@@ -170,7 +170,7 @@ val E2EE_STORIES: List<Story> = listOf(
         Page(
             LISTED.copy(
                 older = E2eeOlderLine(
-                    "Your older messages are back. Remove devices you no longer have in Settings, Sessions. Some messages couldn't be opened.",
+                    "Your older messages are back. Remove devices you no longer have from the list below. Some messages couldn't be opened.",
                     true,
                 ),
             ),
@@ -185,6 +185,18 @@ val E2EE_STORIES: List<Story> = listOf(
     Story("e2ee-recover-busy") { Dialog(E2eeDialog.Recover(busy = true)) },
     Story("e2ee-choose") { Dialog(E2eeDialog.Choose(CHOICES)) },
     Story("e2ee-choose-picked-large-font") { LargestFont { Dialog(E2eeDialog.Choose(CHOICES, selected = "c0")) } },
+    Story("e2ee-choose-kept") {
+        Dialog(
+            E2eeDialog.Choose(
+                CHOICES.take(3).mapIndexed { i, it ->
+                    if (i != 0) it else it.copy(
+                        note = "This is this device before it was set up again. It still holds older messages, so choose another one.",
+                        pickable = false,
+                    )
+                },
+            ),
+        )
+    },
     Story("e2ee-start-checking") { Dialog(E2eeDialog.StartOver(E2eeStartStage.Checking)) },
     Story("e2ee-start-password", ALL_STORY_SIZES) { Dialog(E2eeDialog.StartOver(E2eeStartStage.Password(LOST))) },
     Story("e2ee-start-not-me") {
@@ -238,7 +250,7 @@ val E2EE_STORIES: List<Story> = listOf(
                 E2eeNoticeItem("a", "Firefox on Linux can read your encrypted chats now"),
                 E2eeNoticeItem("b", "Recovery key added. Not you? Remove it and change your password.", "See my devices", danger = true),
             ),
-            E2eeSaid("Signed out of $LONG_DEVICE_NAME. It's still on your device list."),
+            listOf(E2eeSaid("Signed out of $LONG_DEVICE_NAME. It's still on your device list.")),
             {},
             {},
             {},

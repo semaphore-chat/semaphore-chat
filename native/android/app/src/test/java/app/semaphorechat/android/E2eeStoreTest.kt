@@ -286,9 +286,9 @@ class E2eeStoreTest {
         backend.gate!!.complete(Unit)
         runCurrent()
         assertNull(store.dialog)
-        assertEquals("line ${E2eeAnswer.Failed}", store.ui.value.said!!.text)
-        store.closeSaid()
-        assertNull(store.ui.value.said)
+        assertEquals("line ${E2eeAnswer.Failed}", store.ui.value.said.single().text)
+        store.closeSaid(store.ui.value.said.single())
+        assertTrue(store.ui.value.said.isEmpty())
     }
 
     @Test
@@ -346,7 +346,7 @@ class E2eeStoreTest {
         runCurrent()
         assertEquals(listOf("setUpAgain"), backend.calls)
         assertNull(store.dialog)
-        assertEquals("line ${E2eeAnswer.Stale}", store.ui.value.said!!.text)
+        assertEquals("line ${E2eeAnswer.Stale}", store.ui.value.said.single().text)
     }
 
     @Test
@@ -359,7 +359,7 @@ class E2eeStoreTest {
         val dialog = store.dialog as E2eeDialog.ServerDevices
         assertEquals("changed", dialog.line)
         assertEquals(listOf("me"), dialog.devices.map { it.id })
-        store.useServerDevices()
+        store.useServerDevices("two")
         runCurrent()
         assertEquals(listOf("useServerDevices:two"), backend.calls)
     }
@@ -400,7 +400,7 @@ class E2eeStoreTest {
         backend.gate!!.complete(Unit)
         runCurrent()
         assertNull(store.ui.value.asking)
-        assertEquals("line ${E2eeAnswer.Underway}", store.ui.value.said!!.text)
+        assertEquals("line ${E2eeAnswer.Underway}", store.ui.value.said.single().text)
     }
 
     @Test
@@ -423,7 +423,8 @@ class E2eeStoreTest {
         assertFalse(e2eeQuestionShown(page, asked = false, inCall = true, ringing = false, covered = false))
         assertFalse(e2eeQuestionShown(page, asked = false, inCall = false, ringing = true, covered = false))
         assertFalse(e2eeQuestionShown(page, asked = false, inCall = false, ringing = false, covered = true))
-        assertTrue(e2eeQuestionShown(page, asked = true, inCall = true, ringing = false, covered = true))
+        assertTrue(e2eeQuestionShown(page, asked = true, inCall = true, ringing = false, covered = false))
+        assertFalse(e2eeQuestionShown(page, asked = true, inCall = false, ringing = false, covered = true))
     }
 
     @Test
@@ -437,15 +438,15 @@ class E2eeStoreTest {
         assertTrue(store.section.devices.single().busy)
         backend.gate!!.complete(Unit)
         runCurrent()
-        assertEquals("removedDevice", store.ui.value.said!!.text)
+        assertEquals("removedDevice", store.ui.value.said.single().text)
         backend.answers["no"] = E2eeAnswer.StillMoving
         store.remove("a")
         runCurrent()
-        assertEquals("moving", store.ui.value.said!!.text)
+        assertEquals("moving", store.ui.value.said.single().text)
         backend.answers["no"] = E2eeAnswer.SessionOnly
         store.remove("a")
         runCurrent()
-        assertEquals("line ${E2eeAnswer.Failed}", store.ui.value.said!!.text)
+        assertEquals("line ${E2eeAnswer.Failed}", store.ui.value.said.single().text)
     }
 
     @Test
@@ -473,5 +474,144 @@ class E2eeStoreTest {
         assertEquals(E2eeUi(), store.ui.value)
         // A process that starts again reads core and opens nothing by itself.
         assertNull(E2eeStore(backend, this).also { it.refresh(emptySet(), requested = true) }.ui.value.section!!.dialog)
+    }
+
+    // The view changes before a tap's answer arrives, as core does it.
+
+    @Test
+    fun startOverTakesOnlyItsOwnAnswer() = runTest {
+        val store = store(waiting)
+        store.way(E2eeWay.UseRecoveryKey)
+        val first = CompletableDeferred<Unit>()
+        backend.gate = first
+        backend.answers["recover"] = E2eeAnswer.Failed
+        store.submitKey("key")
+        runCurrent()
+        store.close()
+        backend.gate = CompletableDeferred()
+        backend.answers["startOver"] = E2eeAnswer.NeedsProof(false)
+        store.way(E2eeWay.StartOver)
+        runCurrent()
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(E2eeDialog.StartOver(E2eeStartStage.Checking), store.dialog)
+        backend.gate!!.complete(Unit)
+        runCurrent()
+        assertEquals(E2eeDialog.StartOver(E2eeStartStage.Password(null)), store.dialog)
+    }
+
+    private val doubted = aView(
+        devices = listOf(device("me", thisDevice = true), device("a")),
+        waysOut = listOf(E2eeWayOut.UseServerDevices),
+        doubt = "one",
+    )
+
+    @Test
+    fun aRefusedListIsReadAgainSoTheNextPressHandsOverTheNewDoubt() = runTest {
+        val store = store(doubted)
+        store.way(E2eeWay.UseServerDevices)
+        backend.answers["useServerDevices"] = E2eeAnswer.Doubt
+        backend.gate = CompletableDeferred()
+        store.useServerDevices("one")
+        runCurrent()
+        // Not read by the collector yet when the answer lands.
+        backend.view = doubted.copy(devices = listOf(device("me", thisDevice = true)), doubt = "two")
+        backend.gate!!.complete(Unit)
+        runCurrent()
+        val dialog = store.dialog as E2eeDialog.ServerDevices
+        assertEquals("two", dialog.doubt)
+        assertEquals(listOf("me"), dialog.devices.map { it.id })
+        assertEquals("line ${E2eeAnswer.Doubt}", dialog.line)
+        backend.answers["useServerDevices"] = E2eeAnswer.Taken
+        store.useServerDevices(dialog.doubt)
+        runCurrent()
+        assertEquals("useServerDevices:two", backend.calls.last())
+        assertNull(store.dialog)
+    }
+
+    @Test
+    fun theDoubtHandedOverIsTheOneTheButtonWasDrawnWith() = runTest {
+        val store = store(doubted)
+        store.way(E2eeWay.UseServerDevices)
+        store.read(doubted.copy(doubt = "two"))
+        store.useServerDevices("one")
+        runCurrent()
+        assertEquals(listOf("useServerDevices:one"), backend.calls)
+    }
+
+    @Test
+    fun anEntryCoreKeepsCannotBeChosenAndSaysWhy() = runTest {
+        val listed = waiting.copy(devices = listOf(device("a", note = "olderMoveWaits"), device("b", note = "someNotSent")))
+        val store = store(listed)
+        store.way(E2eeWay.UseRecoveryKey)
+        backend.answers["recover"] = E2eeAnswer.Full
+        store.submitKey("key")
+        runCurrent()
+        val choose = store.dialog as E2eeDialog.Choose
+        assertEquals(listOf("olderMoveWaits", "someNotSent"), choose.devices.map { it.note })
+        assertEquals(listOf(false, true), choose.devices.map { it.pickable })
+        store.choose("a")
+        store.removeAndRecover()
+        assertEquals(1, backend.calls.size)
+        // Chosen, and then kept: the choice goes.
+        store.choose("b")
+        store.read(listed.copy(devices = listOf(device("a"), device("b", note = "olderMoving"))))
+        assertNull((store.dialog as E2eeDialog.Choose).selected)
+    }
+
+    @Test
+    fun aFailedAnswerIsSaidWhenTheQuestionWasReplaced() = runTest {
+        val store = store(aView(question = question()))
+        backend.gate = CompletableDeferred()
+        backend.answers["yes"] = E2eeAnswer.Failed
+        store.yes("new", 1)
+        runCurrent()
+        backend.view = aView(
+            question = E2eeQuestion(
+                "other", 2uL, "title", "Laptop", null, false, null, null, null,
+                "yes", "no", null, null, null, null, E2eeStep.ASK,
+            ),
+        )
+        backend.gate!!.complete(Unit)
+        runCurrent()
+        assertEquals("line ${E2eeAnswer.Failed}", store.ui.value.said.single().text)
+        assertFalse("the next question is not busy with this one", store.ui.value.asking!!.saying)
+    }
+
+    @Test
+    fun closingTheOlderLineTwiceSaysNothing() = runTest {
+        val store = store(aView(older = E2eeOlder.Back(someMissing = false)))
+        store.olderSeen()
+        backend.answers["olderSeen"] = E2eeAnswer.Stale
+        store.olderSeen()
+        runCurrent()
+        assertEquals(listOf("olderSeen"), backend.calls)
+        assertNull(store.section.older)
+        assertTrue(store.ui.value.said.isEmpty())
+    }
+
+    @Test
+    fun messagesAboutDifferentDevicesStandSideBySide() = runTest {
+        val store = store(aView(devices = listOf(device("a"), device("b"))))
+        backend.answers["no"] = E2eeAnswer.Failed
+        store.remove("a")
+        store.remove("b")
+        store.remove("a")
+        runCurrent()
+        store.remove("a")
+        runCurrent()
+        assertEquals(listOf("b", "a"), store.ui.value.said.map { it.about })
+    }
+
+    @Test
+    fun thatWasMeShowsItIsUnderWay() = runTest {
+        val store = store(aView(phase = E2eePhase.Stopped(E2eeStopped.STARTED_OVER), waysOut = listOf(E2eeWayOut.ThatWasMe)))
+        backend.gate = CompletableDeferred()
+        store.way(E2eeWay.ThatWasMe)
+        runCurrent()
+        assertTrue(store.section.ways.single().busy)
+        backend.gate!!.complete(Unit)
+        runCurrent()
+        assertFalse(store.section.ways.single().busy)
     }
 }
