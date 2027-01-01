@@ -126,7 +126,7 @@ function contentSpan(span: Span): e2ee.MessageSpan {
   ) as unknown as e2ee.MessageSpan;
 }
 
-function contentOf(request: SendRequest): e2ee.MessageContent {
+function contentOf(request: Pick<SendRequest, 'spans' | 'replyToId' | 'files' | 'edit'>): e2ee.MessageContent {
   const files = request.edit ? request.edit.files : request.files;
   return {
     kind: 'message',
@@ -144,12 +144,32 @@ const fits = (content: e2ee.MessageContent) => {
   return json !== null && e2ee.padMessageContent(json) !== null;
 };
 
-/** Whether a message with these spans can be sealed: the one rule of the counter and the send. */
-export const fitsEncrypted = (spans: readonly Span[], replyToId: string | null): boolean =>
-  fits({
-    kind: 'message',
-    body: { spans: spans.map(contentSpan), ...(replyToId ? { replyTo: replyToId } : {}) },
-  });
+/** The most a file's entry can take once it is uploaded: its ids, keys and measures are not known before. */
+function largestRef(file: File, index: number): e2ee.MessageFileRef {
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const key = b64(new Uint8Array(32));
+  const drawn = /^(image|video)\//i.test(file.type);
+  return {
+    id: id(2 * index),
+    key,
+    hash: key,
+    name: e2ee.cleanFileName(file.name),
+    mime: file.type || 'application/octet-stream',
+    size: file.size,
+    ...(drawn ? { width: 99_999, height: 99_999, thumb: { id: id(2 * index + 1), key, hash: key, size: 9_999_999 } } : {}),
+  };
+}
+
+/** Whether a message with these spans and files can be sealed: the one rule of the counter and the send. */
+export const fitsEncrypted = (spans: readonly Span[], replyToId: string | null, files: readonly File[] = []): boolean =>
+  fits(
+    contentOf({
+      spans,
+      replyToId,
+      files: files.map(largestRef),
+      edit: null,
+    }),
+  );
 
 type Made = OpenKey & { readonly ref: string };
 /** `stale`: ask the gate again; `again`: the same; else how it ended. */

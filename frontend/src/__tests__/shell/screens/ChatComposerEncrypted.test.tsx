@@ -7,6 +7,8 @@ import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
 import { ChatComposer } from '../../../shell/lounge/screens/chat/ChatComposer';
 import { ComposerArea } from '../../../shell/lounge/screens/chat/ComposerArea';
 import { isBound } from '../../../e2ee/chat/fileUpload';
+import * as outbox from '../../../e2ee/chat/outbox';
+import { TOO_LONG } from '../../../data/chat/encryptionWords';
 import { renderWithProviders } from '../../test-utils';
 
 const send = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
@@ -54,6 +56,16 @@ describe('an encrypted chat’s composer', () => {
     });
     expect(send).toHaveBeenCalledWith('', expect.any(Array), [picked], undefined);
     expect(screen.queryByRole('button', { name: /GIF/ })).not.toBeInTheDocument();
+  });
+
+  it('counts the files’ entries in the length check', async () => {
+    const check = vi.spyOn(outbox, 'fitsEncrypted').mockImplementation((_spans, _replyTo, files) => !files?.length);
+    renderWithProviders(composer(null, { label: 'Encrypted message to Ben' }));
+    await pick(file());
+    expect(screen.getByRole('button', { name: 'Send message' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(TOO_LONG)).toBeInTheDocument();
+    expect(send).not.toHaveBeenCalled();
+    check.mockRestore();
   });
 
   it('keeps its tray while a box stands in its place', async () => {

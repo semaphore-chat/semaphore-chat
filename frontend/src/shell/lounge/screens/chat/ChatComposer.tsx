@@ -93,8 +93,8 @@ export type ChatComposerProps = (
   onWrite?: () => void;
 };
 
-const tooLongEncrypted = (spans: Span[], replyToId: string | null) =>
-  fitsEncrypted(spans, replyToId) ? null : TOO_LONG;
+const tooLongEncrypted = (spans: Span[], replyToId: string | null, files: readonly File[]) =>
+  fitsEncrypted(spans, replyToId, files) ? null : TOO_LONG;
 
 function useReplyBanner(replyTo: Message | null, onCancel: () => void): ComposerBanner | undefined {
   const { data: author } = useQuery({

@@ -148,7 +148,7 @@ interface ComposerOptions {
    */
   onEditLastMessage?: () => boolean;
   /** An encrypted chat's own limit: why this can't go, or null. Nothing is sent while it says something. */
-  tooLong?: (spans: Span[], replyToId: string | null) => string | null;
+  tooLong?: (spans: Span[], replyToId: string | null, files: readonly File[]) => string | null;
   /** The message being replied to, which the limit counts in. */
   replyToId?: string | null;
 }
@@ -305,8 +305,9 @@ export function useChannelComposer({
   const limit = useMessageLimit();
   const length = useMemo(() => draftLength(spans, limit), [spans, limit]);
   const tooLongNow = useMemo(
-    () => (text.trim() === '' ? null : (tooLong?.(spans, replyToId) ?? null)),
-    [tooLong, spans, replyToId, text],
+    () =>
+      text.trim() === '' && files.selectedFiles.length === 0 ? null : (tooLong?.(spans, replyToId, files.selectedFiles) ?? null),
+    [tooLong, spans, replyToId, text, files.selectedFiles],
   );
 
   // --- Send ---
