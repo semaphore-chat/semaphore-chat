@@ -333,6 +333,8 @@ pub struct E2eeWords {
     pub cancel: String,
     pub password: String,
     pub checking: String,
+    pub disagree: String,
+    pub done: String,
 }
 
 #[uniffi::export]
@@ -410,7 +412,21 @@ pub fn e2ee_words() -> E2eeWords {
         cancel: words::CANCEL.to_owned(),
         password: words::PASSWORD.to_owned(),
         checking: words::CHECKING.to_owned(),
+        disagree: words::DISAGREE.to_owned(),
+        done: words::DONE.to_owned(),
     }
+}
+
+/// What an answer to a tap says. `None`: it was done, and the screen shows it.
+#[uniffi::export]
+pub fn e2ee_answer_line(answer: E2eeAnswer) -> Option<String> {
+    words::answer_line(answer).map(str::to_owned)
+}
+
+/// Whether `typed` reads as no recovery key: a typo stays in its field to be mended.
+#[uniffi::export]
+pub fn e2ee_is_typo(typed: String) -> bool {
+    words::is_typo(&typed)
 }
 
 /// The name of the "Answer" button of a device's row, for a screen reader.
@@ -449,6 +465,15 @@ impl SemaphoreCore {
 
     pub fn e2ee_retry(&self) {
         self.sync(move |core| core.e2ee_retry());
+    }
+
+    /// Reads the sessions list again: a tap on a device can end its session.
+    pub fn e2ee_refetch_sessions(&self) {
+        self.sync(move |core| {
+            core.invalidate(&semaphore_core::cache::keys::op(
+                semaphore_core::cache::keys::SESSIONS,
+            ))
+        });
     }
 
     /// `Taken`: dropped. `Underway`: it was sent already and stays. `Stale`: no such draft.
