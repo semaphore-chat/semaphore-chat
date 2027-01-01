@@ -111,7 +111,13 @@ impl State {
 
     pub(crate) fn server_probed(&mut self, info: &ServerInfo) {
         self.use_server(&info.url);
-        self.auth.server_info = Some(info.clone());
+        let before = self.auth.server_info.replace(info.clone());
+        // The admin area's sign-in page is offered by what the server can do: a probe answered
+        // after the area was opened has to reach it (`instance_admin_caps`).
+        let had = before.is_some_and(|before| before.provider_support);
+        if self.me.is_some() && had != info.provider_support {
+            self.view_changed(ViewKey::InstancePermissions);
+        }
     }
 
     /// Ends the waiting attempt, if any, and closes its listener. Not one being redeemed.
