@@ -18,6 +18,7 @@ import { handleReconnect, markReconnectGap } from '../../socket-hub/handlers/rec
 import { retryFailedQueries } from '../../socket-hub/messageSync';
 import { prependMessageToInfinite, type MessagesInfiniteData } from '../../utils/messageCacheUpdaters';
 import { reconcileAfterSend, messagesQueryKeyFor } from '../../utils/optimisticSend';
+import { refOf, rememberFiles } from '../../e2ee/chat/files';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 import type { Message } from '../../types/message.type';
 import { createMessage } from '../test-utils';
@@ -696,5 +697,18 @@ describe('message list resync after a reconnect (#839)', () => {
     expect(calls).toHaveLength(2);
     await calls[1].answer([msg(5), msg(4), msg(3), msg(2), msg(1)]);
     expect(ids(hook)).toEqual(['m5', 'm4', 'm3', 'm2', 'm1']);
+  });
+});
+
+describe('a message deleted while offline', () => {
+  it('has its files forgotten by the catch-up', async () => {
+    const ref = { id: 'f', key: 'k', hash: 'h', name: 'a', mime: 'image/png', size: 1 };
+    const [gone] = rememberFiles('m1', [ref]);
+    const [kept] = rememberFiles('m2', [ref]);
+    await openLoaded([msg(2), msg(1)]);
+    await reconnect();
+    await calls[1].answer([msg(2)]);
+    expect(refOf(gone.id)).toBeUndefined();
+    expect(refOf(kept.id)).toEqual(ref);
   });
 });
