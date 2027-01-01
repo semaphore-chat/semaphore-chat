@@ -7,7 +7,7 @@ import type { Socket } from 'socket.io-client';
 import { e2ee } from '@semaphore-chat/shared';
 import type { E2eeSnapshot } from '../../../e2ee/device';
 import { setE2eeNeed } from '../../../e2ee/device/need';
-import { clearDmSends, configureDmSend, sendDm } from '../../../data/chat/dmSend';
+import { clearDmSends, configureDmSend, sendDm, watchSealing } from '../../../data/chat/dmSend';
 import * as words from '../../../data/chat/encryptionWords';
 import { bindFiles } from '../../../e2ee/chat/fileUpload';
 import { clearFiles, fileState, keepSent, rememberFiles, sealedFileId } from '../../../e2ee/chat/files';
@@ -642,6 +642,16 @@ describe('a readable upload under way when the chat turns on', () => {
     await vi.waitFor(() => expect(pending().files[0].status).toBe('failed'));
     expect(pending().files[0]).toMatchObject({ error: words.FILE_CHAT_ENCRYPTED, errorKind: 'plain' });
     expect(h.attach).not.toHaveBeenCalled();
+  });
+
+  it('is seen where the chat was turned on before the watching began', () => {
+    const then = vi.fn();
+    chatIs('encrypted');
+    watchSealing(CHAT, then)();
+    expect(then).toHaveBeenCalledTimes(1);
+    chatIs('readable');
+    watchSealing(CHAT, then)();
+    expect(then).toHaveBeenCalledTimes(1);
   });
 });
 
