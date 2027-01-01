@@ -1,6 +1,8 @@
 /** The box above or instead of the composer, through the hook, on a fake device. */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../../../msw/server';
 import { useLocation } from 'react-router-dom';
 import * as deviceWords from '../../../../../data/e2eeDeviceWords';
 import { renderWithProviders } from '../../../../test-utils';
@@ -9,7 +11,15 @@ import { E2eeSourceContext } from '../../../../../data/e2eeDevices';
 import { useChatEncryption } from '../../../../../data/chat/useChatEncryption';
 import * as words from '../../../../../data/chat/encryptionWords';
 import { EncryptionBox, TurningNotice } from '../../../../../shell/lounge/screens/chat/EncryptionBox';
-import { createFakeE2ee, e2eeChatView, e2eeSnapshot, type FakeE2ee } from '../../../../../stories/fixtures/e2ee';
+import { createFakeE2ee, e2eeChatView, e2eeRecovery, e2eeSnapshot, type FakeE2ee } from '../../../../../stories/fixtures/e2ee';
+
+vi.mock('../../../../../api-client/client.gen', async (importOriginal) => {
+  const { createClient, createConfig } = await import('../../../../../api-client/client');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
+  };
+});
 
 const asked = { user: 'them', device: 'd', record: { number: 2, hash: 'drawn' } };
 const onFailed = vi.fn();
@@ -43,6 +53,16 @@ const show = (source: FakeE2ee) =>
 
 const askedSource = (answer: 'stale' | 'none') =>
   createFakeE2ee(e2eeSnapshot({ chats: { c: e2eeChatView({ mode: 'asked', asked }) } }), { answer: { type: answer } });
+
+// What "Start over?" reads when it opens
+beforeEach(() => {
+  server.use(
+    http.get('http://localhost:3000/api/auth/methods', () =>
+      HttpResponse.json({ hasPassword: true, passwordSignIn: true, provider: null }),
+    ),
+    http.get('http://localhost:3000/api/instance/settings/public', () => HttpResponse.json({ oidc: null })),
+  );
+});
 
 describe('the box of an encrypted chat', () => {
   it('asks after the other side turned it off, with the record that was drawn', async () => {
@@ -173,5 +193,20 @@ describe('the box of an encrypted chat', () => {
     const { user } = show(source);
     await user.click(screen.getByRole('button', { name: words.THAT_WAS_ME }));
     expect(source.taps).toContainEqual(['thatWasMe']);
+  });
+});
+
+describe('starting over from a chat', () => {
+  it('names the apps when a recovery key is on the list', async () => {
+    const source = createFakeE2ee(
+      e2eeSnapshot({
+        phase: 'waiting',
+        devices: [e2eeRecovery('r1')],
+        chats: { c: e2eeChatView({ mode: 'encrypted' }) },
+      }),
+    );
+    const { user } = show(source);
+    await user.click(screen.getByRole('button', { name: deviceWords.NO_DEVICES }));
+    expect(await screen.findByText(deviceWords.USE_RECOVERY_KEY_IN_APPS)).toBeInTheDocument();
   });
 });

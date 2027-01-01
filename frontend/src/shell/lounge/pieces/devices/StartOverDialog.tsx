@@ -2,11 +2,13 @@
 import { useEffect, useRef, useState, type FormEvent, type JSX, type ReactNode } from 'react';
 import { Alert, Button, Dialog, PasswordField, Skeleton, Stack } from '../../../../kit';
 import * as words from '../../../../data/e2eeDeviceWords';
+import { useE2eeView } from '../../../../data/e2eeDevices';
 import { SHOW_CODE_NO_PROOF } from '../../../../data/deviceLinkWords';
 import type { StartOver } from '../../../../data/startOver';
 
 export function StartOverDialog({ startOver }: { startOver: StartOver }): JSX.Element | null {
   const { view } = startOver;
+  const hasRecoveryKey = useE2eeView().devices.some((device) => device.role === 'recovery');
   const [password, setPassword] = useState('');
   const field = useRef<HTMLDivElement>(null);
   const busy = view.step === 'prove' && view.busy;
@@ -47,6 +49,11 @@ export function StartOverDialog({ startOver }: { startOver: StartOver }): JSX.El
             </Alert>
           )}
           {view.alert !== null && <Alert severity="danger">{view.alert}</Alert>}
+          {hasRecoveryKey && (
+            <Alert severity="info" announce={false}>
+              {words.USE_RECOVERY_KEY_IN_APPS}
+            </Alert>
+          )}
           {view.password && (
             <div ref={field}>
               <PasswordField
