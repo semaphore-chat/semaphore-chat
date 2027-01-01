@@ -103,7 +103,7 @@ step lint "cargo clippy" "$IN_IMAGE" cargo clippy --locked --workspace --all-tar
 step lint "cargo clippy, the app with its players" "$IN_IMAGE" cargo clippy --locked -p semaphore-app --features player --all-targets -- -D warnings
 step lint "cargo deny check" "$IN_IMAGE" cargo deny check
 step lint "zbus 5 has no tokio feature" "$IN_IMAGE" scripts/check-zbus-tokio.sh
-step lint "zbus before 6.9 is patched" "$IN_IMAGE" scripts/check-zbus-patched.sh
+step lint "zbus and zvariant have their fixes" "$IN_IMAGE" scripts/check-zbus-patched.sh
 step lint "core boundary" "$IN_IMAGE" python3 scripts/check-core-boundary.py
 step lint "guards reject bad input" "$IN_IMAGE" scripts/test-policy.sh
 step lint "core: cargo check Android" "$IN_IMAGE" cargo check --locked -p semaphore-core --target aarch64-linux-android

@@ -1,6 +1,6 @@
 [package]
 name = "rig-zbus-patch"
-description = "Tests of the patched zbus copies in third_party (RUSTSEC-2026-0724)."
+description = "Tests of the zbus and zvariant fixes (RUSTSEC-2026-0724, RUSTSEC-2026-0741)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
