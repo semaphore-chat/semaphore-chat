@@ -143,7 +143,7 @@ impl Run<'_> {
             })
     }
 
-    /// Whether the rules let a recovery key be made or taken off here now.
+    /// Whether the rules let a recovery key be made here now.
     fn may_change_recovery(&self) -> bool {
         self.keys_usable()
             && self.status() == Some(Status::Listed)
@@ -498,9 +498,6 @@ impl Run<'_> {
         let _ = self.read_me(TAP_CALL).await;
         if self.recovery_on_list().as_ref() != Some(&id) {
             return E2eeAnswer::Stale;
-        }
-        if !self.may_change_recovery() {
-            return E2eeAnswer::Doubt;
         }
         if !claim.claim() {
             return E2eeAnswer::Failed;
