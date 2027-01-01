@@ -120,9 +120,10 @@ export function mergeRow(old: Message | undefined, next: Message): Message {
       ? { ...row, openedReactions: undefined, pendingReactions: undefined }
       : row;
   }
-  // Sealed sets are kept by revision, whatever the content's is; a change on its way is this tab's own
+  // Sealed sets are kept by revision, whatever the content's is
   const merged = mergeSets(mergeSets(row, next), old);
-  const pendingReactions = merged.pendingReactions ?? old.pendingReactions;
+  // A change on its way is only what the held row says: an incoming row may be a copy from before it was done
+  const { pendingReactions } = old;
   return pendingReactions === merged.pendingReactions ? merged : { ...merged, pendingReactions };
 }
 
