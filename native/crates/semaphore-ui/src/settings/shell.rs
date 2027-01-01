@@ -385,6 +385,20 @@ pub(super) fn tab_page(
     body: impl IntoElement,
     cx: &App,
 ) -> AnyElement {
+    let scroll = None;
+    tab_page_scrolled(id, title, caption, actions, body, scroll, cx)
+}
+
+/// [`tab_page`] whose body's scrolling `scroll` follows, to bring a row of it into view.
+pub(super) fn tab_page_scrolled(
+    id: &'static str,
+    title: &'static str,
+    caption: Option<SharedString>,
+    actions: Vec<AnyElement>,
+    body: impl IntoElement,
+    scroll: Option<&ScrollHandle>,
+    cx: &App,
+) -> AnyElement {
     let sem = cx.sem();
     let heading = div()
         .flex()
@@ -419,6 +433,7 @@ pub(super) fn tab_page(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .when_some(scroll, |body, scroll| body.track_scroll(scroll))
                 .p(spacing(3.))
                 .flex()
                 .flex_col()
