@@ -1,0 +1,19 @@
+--- a/src/structure.rs
++++ b/src/structure.rs
+@@ -338,10 +338,14 @@
+             {
+                 type Error = crate::Error;
+ 
+-                fn try_from(mut s: Structure<'a>) -> core::result::Result<Self, Self::Error> {
++                fn try_from(s: Structure<'a>) -> core::result::Result<Self, Self::Error> {
++                    // Semaphore patch: RUSTSEC-2026-0741. The peer decides how many fields there
++                    // are, so too few is an error.
++                    let mut fields = s.fields.into_iter();
++
+                     Ok((
+                     $(
+-                         $name::try_from(s.fields.remove(0))?,
++                        $name::try_from(fields.next().ok_or(crate::Error::IncorrectType)?)?,
+                     )+
+                     ))
+                 }
