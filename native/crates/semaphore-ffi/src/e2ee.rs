@@ -326,6 +326,13 @@ pub struct E2eeWords {
     pub older_moving: String,
     pub older_move_waits: String,
     pub recovery_not_ready: String,
+    pub changed: String,
+    pub wrong_password: String,
+    pub signed_out_some_listed: String,
+    pub try_again: String,
+    pub cancel: String,
+    pub password: String,
+    pub checking: String,
 }
 
 #[uniffi::export]
@@ -396,6 +403,13 @@ pub fn e2ee_words() -> E2eeWords {
         older_moving: words::OLDER_MOVING.to_owned(),
         older_move_waits: words::OLDER_MOVE_WAITS.to_owned(),
         recovery_not_ready: words::RECOVERY_NOT_READY.to_owned(),
+        changed: words::CHANGED.to_owned(),
+        wrong_password: words::WRONG_PASSWORD.to_owned(),
+        signed_out_some_listed: words::SIGNED_OUT_SOME_LISTED.to_owned(),
+        try_again: words::TRY_AGAIN.to_owned(),
+        cancel: words::CANCEL.to_owned(),
+        password: words::PASSWORD.to_owned(),
+        checking: words::CHECKING.to_owned(),
     }
 }
 
