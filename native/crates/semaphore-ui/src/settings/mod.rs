@@ -748,6 +748,7 @@ impl SessionsSettings {
     /// The page was gone to: a waiting device's row is brought into view again.
     pub fn reopened(&mut self, cx: &mut Context<Self>) {
         self.rows.forget();
+        self.rows.scroll().set_offset(Point::default());
         cx.notify();
     }
 

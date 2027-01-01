@@ -1,8 +1,12 @@
 //! Encrypted chats with two servers: whose dialog shows, and what names its server.
 
 use super::*;
+use crate::root::e2ee::said_id;
 use crate::root::server_root::{ServerEvent, ServerRoot};
 use semaphore_core::model::{E2eeNotice, E2eePhase, E2eeQuestion, E2eeStep, E2eeView, E2eeWayOut};
+use semaphore_ui::settings::{E2eeTap, E2eeUiEvent, PRESS_GUARD};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 fn root_of(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId) -> Entity<ServerRoot> {
     rig.root.update(cx, |root, cx| {
@@ -157,4 +161,138 @@ fn see_my_devices_goes_to_the_server_that_said_it(cx: &mut TestAppContext) {
         assert_eq!(root.server_root.read(cx).id, b);
     });
     assert!(drawn(cx, &rig, "sessions-settings"));
+}
+
+/// The taps this server's screens send from now on.
+fn taps_of(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId) -> Rc<RefCell<Vec<E2eeTap>>> {
+    let server = root_of(cx, rig, id);
+    let screens = server.update(cx, |server, cx| server.e2ee_screens(cx));
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let log = taps.clone();
+    cx.update(|cx| {
+        cx.subscribe(&screens, move |_, event: &E2eeUiEvent, _| {
+            if let E2eeUiEvent::Tap { tap, .. } = event {
+                log.borrow_mut().push(tap.clone());
+            }
+        })
+        .detach();
+    });
+    taps
+}
+
+fn settle(cx: &mut TestAppContext, rig: &AppRig) {
+    // A frame first, which starts the guard of what it draws.
+    frame(cx, rig);
+    cx.executor()
+        .advance_clock(PRESS_GUARD + Duration::from_millis(1));
+    cx.run_until_parked();
+    frame(cx, rig);
+}
+
+fn click(cx: &mut TestAppContext, rig: &AppRig, id: &'static str) {
+    frame(cx, rig);
+    cx.update_window(rig.window, |_, window, cx| window.click(id, cx))
+        .expect("window");
+    cx.run_until_parked();
+}
+
+fn done(device: &str) -> E2eeView {
+    let mut q = question();
+    (q.yes, q.no, q.done) = (None, None, Some("Done".into()));
+    q.device = device.into();
+    E2eeView {
+        phase: E2eePhase::Listed,
+        question: Some(q),
+        ..E2eeView::default()
+    }
+}
+
+#[gpui_kit::test]
+fn the_other_servers_question_takes_no_second_click_of_a_double_click(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let from_b = taps_of(cx, &rig, &b);
+    give(cx, &rig, &a, done("d-a"));
+    give(cx, &rig, &b, done("d-b"));
+    // It waits behind the first far longer than the guard.
+    settle(cx, &rig);
+    click(cx, &rig, "e2ee-question-done");
+    give(cx, &rig, &a, E2eeView::default());
+    assert!(drawn(cx, &rig, "e2ee-question-done"));
+    click(cx, &rig, "e2ee-question-done");
+    assert_eq!(*from_b.borrow(), []);
+    settle(cx, &rig);
+    click(cx, &rig, "e2ee-question-done");
+    assert_eq!(from_b.borrow().len(), 1);
+}
+
+fn typed(cx: &mut TestAppContext, rig: &AppRig, words: &'static str) {
+    frame(cx, rig);
+    cx.update_window(rig.window, |_, window, cx| window.input(words, cx))
+        .expect("window");
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_question_waits_for_another_dialog_to_close(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, _) = two.ids.clone();
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root
+            .update(cx, |root, cx| root.open_create_community(window, cx));
+    })
+    .expect("window");
+    frame(cx, &rig);
+    click(cx, &rig, "create-community-name");
+    typed(cx, &rig, "ab");
+    give(cx, &rig, &a, asking());
+    frame(cx, &rig);
+    assert!(!drawn(cx, &rig, "e2ee-question-who"));
+    // Typing goes on where it was.
+    typed(cx, &rig, "cd");
+    let name = cx
+        .update_window(rig.window, |_, window, _| {
+            window
+                .find("create-community-name")
+                .value()
+                .map(str::to_owned)
+        })
+        .expect("window");
+    assert_eq!(name.as_deref(), Some("abcd"));
+    // Escape is that dialog's, and the question follows it.
+    cx.update_window(rig.window, |_, window, cx| window.press("escape", cx))
+        .expect("window");
+    cx.run_until_parked();
+    frame(cx, &rig);
+    assert!(!drawn(cx, &rig, "create-community-submit"));
+    assert!(drawn(cx, &rig, "e2ee-question-who"));
+    // It stays, its own layer holding it back from nothing.
+    frame(cx, &rig);
+    assert!(drawn(cx, &rig, "e2ee-question-who"));
+}
+
+#[gpui_kit::test]
+fn each_thing_said_keeps_its_own_toast(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (_, b) = two.ids.clone();
+    let server = root_of(cx, &rig, &b);
+    let screens = server.update(cx, |server, cx| server.e2ee_screens(cx));
+    frame(cx, &rig);
+    let texts = ["Signed out of A phone.", "That did not work."];
+    for text in texts {
+        screens.update(cx, |_, cx| {
+            cx.emit(E2eeUiEvent::Say {
+                text: text.into(),
+                danger: true,
+            })
+        });
+        cx.run_until_parked();
+    }
+    for text in texts {
+        let said = toast(cx, &rig, &said_id(&b, text));
+        assert_eq!(said.as_deref(), Some(&*format!("Beta: {text}")));
+    }
 }

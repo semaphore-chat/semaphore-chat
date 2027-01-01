@@ -641,6 +641,7 @@ impl ServerRoot {
         ) else {
             return;
         };
+        let tab_entity = tab.clone();
         let tab = tab.downgrade();
         match event.clone() {
             SessionsEvent::Revoke { session_id } => exec.run(
@@ -657,32 +658,43 @@ impl ServerRoot {
                     tab.update(cx, |tab, cx| tab.set_notice(notice, cx)).ok();
                 },
             ),
-            SessionsEvent::RevokeOthers => exec.run(
-                window,
-                cx,
-                async move { core.revoke_other_sessions().await },
-                move |_, result, _, cx| {
-                    let notice = match result {
-                        Ok(count) => (
-                            Severity::Success,
-                            match count {
-                                1 => "Signed out 1 other device".to_owned(),
-                                count => format!("Signed out {count} other devices"),
-                            },
-                        ),
-                        Err(error) => (
-                            Severity::Danger,
-                            failure("Couldn't sign the other devices out", &error),
-                        ),
-                    };
-                    tab.update(cx, |tab, cx| tab.set_notice(Some(notice), cx))
-                        .ok();
-                },
-            ),
+            SessionsEvent::RevokeOthers => {
+                self.revoke_other_sessions(&tab_entity, false, window, cx)
+            }
             SessionsEvent::Retry => core.retry_failed(),
             SessionsEvent::ChangeSignIn { url } => crate::open_url(&url, cx),
             SessionsEvent::Code(event) => self.on_show_code(event, window, cx),
         }
+    }
+
+    /// "Sign out all other devices". `still_listed`: one of them could not be taken off the
+    /// encrypted chats' list.
+    pub(super) fn revoke_other_sessions(
+        &mut self,
+        tab: &Entity<SessionsSettings>,
+        still_listed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        let tab = tab.downgrade();
+        exec.run(
+            window,
+            cx,
+            async move { core.revoke_other_sessions().await },
+            move |this, result, _, cx| {
+                let (notice, say) = revoked_others(result, still_listed);
+                if let Some(say) = say {
+                    this.say_e2ee(say, true, cx);
+                }
+                tab.update(cx, |tab, cx| tab.set_notice(notice, cx)).ok();
+            },
+        );
     }
 
     /// The dialog's step changed. A device that signed in, or may have, belongs in the list.
@@ -1211,4 +1223,56 @@ pub(super) fn read_image(path: &std::path::Path) -> Result<DraftFile, String> {
         name,
         bytes,
     })
+}
+
+/// The line over the list once the other sessions are ended or not, and the toast in its place:
+/// that they are signed out is said only when they are.
+fn revoked_others(
+    result: Result<u32, CoreError>,
+    still_listed: bool,
+) -> (Option<(Severity, String)>, Option<&'static str>) {
+    match result {
+        Ok(_) if still_listed => (
+            None,
+            Some(semaphore_core::e2ee::words::SIGNED_OUT_SOME_LISTED),
+        ),
+        Ok(count) => {
+            let line = match count {
+                1 => "Signed out 1 other device".to_owned(),
+                count => format!("Signed out {count} other devices"),
+            };
+            (Some((Severity::Success, line)), None)
+        }
+        Err(error) => {
+            let line = failure("Couldn't sign the other devices out", &error);
+            (Some((Severity::Danger, line)), None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod revoke_tests {
+    use super::*;
+    use core::prelude::v1::test;
+    use semaphore_core::e2ee::words;
+
+    #[test]
+    fn the_others_are_said_to_be_signed_out_only_once_they_are() {
+        let (notice, say) = revoked_others(Ok(2), true);
+        assert_eq!((notice, say), (None, Some(words::SIGNED_OUT_SOME_LISTED)));
+        let (notice, say) = revoked_others(Ok(2), false);
+        assert_eq!(
+            notice.map(|n| n.1),
+            Some("Signed out 2 other devices".into())
+        );
+        assert_eq!(say, None);
+        for still_listed in [false, true] {
+            let error = CoreError::Failed {
+                message: "offline".into(),
+            };
+            let (notice, say) = revoked_others(Err(error), still_listed);
+            assert_eq!(notice.map(|n| n.0), Some(Severity::Danger));
+            assert_eq!(say, None);
+        }
+    }
 }

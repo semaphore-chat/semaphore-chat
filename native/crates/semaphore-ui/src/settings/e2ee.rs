@@ -7,7 +7,8 @@
 
 use crate::kit::{
     Alert, Button, Dialog, DialogSize, PasswordField, Pill, PillTone, RadioGroup, RadioOption,
-    Severity, Skeleton, Switch, TextField, Variant, spacing, submit_on_enter, text, text_state,
+    Severity, Skeleton, Switch, TextField, Variant, other_layer_open, spacing, submit_on_enter,
+    text, text_state,
 };
 use crate::panel::PanelClock;
 use crate::panel::common::{design_icon, relative_time};
@@ -27,8 +28,9 @@ use std::fmt;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-/// A new question takes no press this long: it must not open under a finger that is already
-/// pressing.
+/// A question takes no press until it has been drawn this long, counted from where the press
+/// began: it must not open under a finger that is already pressing. So does the button that takes
+/// the server's devices, for the list it is drawn with.
 pub const PRESS_GUARD: Duration = Duration::from_millis(500);
 
 /// A typed password or recovery key on its way to core: wiped on drop, never printed.
@@ -85,8 +87,9 @@ pub enum E2eeUiEvent {
     Say { text: String, danger: bool },
     /// End a session whose device could not be taken off the list, then say it is still listed.
     SignOutSession { session_id: String, name: String },
-    /// "Sign out all other devices", after their entries were asked to go.
-    RevokeOthers,
+    /// "Sign out all other devices", after their entries were asked to go. `still_listed`: one
+    /// could not be, which is to be said once their sessions are ended.
+    RevokeOthers { still_listed: bool },
     /// A device was signed out: the sessions are read again.
     SessionsChanged,
     /// "Try again": `Core::e2ee_retry`.
@@ -105,14 +108,19 @@ pub(super) enum RowEnd {
 /// What a tap under way was for.
 #[derive(Debug, Clone)]
 enum Pending {
-    Question,
+    /// A yes or a no, and whether its question was closed while it ran.
+    Question {
+        device: String,
+        closed: bool,
+    },
     /// A row of the sessions list, by device id, and what its button did.
     Row {
         device: String,
         end: Option<RowEnd>,
     },
     SignOutOthers,
-    Plain,
+    ThatWasMe,
+    OlderSeen,
     StartOver,
     Recover,
     SetUp,
@@ -151,7 +159,8 @@ enum Own {
 }
 
 enum StartStage {
-    Checking,
+    /// Core is asked, with this tap, whether a password is needed.
+    Checking(u64),
     Password {
         input: Entity<InputState>,
         warn: bool,
@@ -162,19 +171,55 @@ enum StartStage {
     Failed(&'static str),
 }
 
+/// Something with guarded buttons, as drawn: ready once it has stood [`PRESS_GUARD`]. Kept in the
+/// window's element state, so it starts anew after any frame that did not draw it.
+struct Standing {
+    ready: bool,
+    _timer: Task<()>,
+}
+
+#[derive(Clone)]
+struct Guard {
+    /// What stands there: another device, revision or list is another key.
+    key: SharedString,
+    standing: Entity<Standing>,
+}
+
+impl Guard {
+    fn new(key: String, window: &mut Window, cx: &mut Context<E2eeScreens>) -> Self {
+        let key = SharedString::from(key);
+        let standing = window.use_keyed_state(ElementId::Name(key.clone()), cx, |_, cx| {
+            let timer = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PRESS_GUARD).await;
+                this.update(cx, |this: &mut Standing, cx| {
+                    this.ready = true;
+                    cx.notify();
+                })
+                .ok();
+            });
+            Standing {
+                ready: false,
+                _timer: timer,
+            }
+        });
+        Self { key, standing }
+    }
+}
+
 pub struct E2eeScreens {
     pub(super) view: E2eeView,
     /// The server's name while there is more than one.
     server: Option<SharedString>,
     clock: PanelClock,
     own: Option<Own>,
-    /// The switch of the question about this device, and whether it takes presses yet.
+    /// The switch of the question, and the device it is set for.
     older: bool,
-    ready: bool,
-    asked: Option<(String, u64)>,
+    asked: Option<String>,
+    /// What the press now held began on; `Some(None)` if that took none yet. `None` without one,
+    /// as with a click from assistive technology.
+    began: Option<Option<SharedString>>,
     /// The key the tap `.0` has, for the choice of a device should the list be full.
     typed: Option<(u64, Secret)>,
-    guard: Option<Task<()>>,
     /// Where a new question puts the focus: on no button.
     anchor: FocusHandle,
     pending: HashMap<u64, Pending>,
@@ -218,6 +263,15 @@ fn device_block(
         .children(trailing)
 }
 
+/// An entry that stays on the list for now: older messages are still moved from it. Core refuses
+/// its removal.
+fn still_moving_from(device: &E2eeDevice) -> bool {
+    matches!(
+        device.note.as_deref(),
+        Some(words::OLDER_MOVING | words::OLDER_MOVE_WAITS)
+    )
+}
+
 fn line(id: &'static str, severity: Severity, message: &'static str) -> Alert {
     Alert::new(id, severity, message)
 }
@@ -230,10 +284,9 @@ impl E2eeScreens {
             clock: PanelClock::default(),
             own: None,
             older: true,
-            ready: false,
             asked: None,
+            began: None,
             typed: None,
-            guard: None,
             anchor: cx.focus_handle().tab_stop(true),
             pending: HashMap::new(),
             next: 0,
@@ -259,27 +312,10 @@ impl E2eeScreens {
 
     /// The server's `Core::e2ee`, on each `ViewKey::E2ee`.
     pub fn set_view(&mut self, view: E2eeView, cx: &mut Context<Self>) {
-        let asked = view
-            .question
-            .as_ref()
-            .map(|q| (q.device.clone(), q.revision));
+        let asked = view.question.as_ref().map(|q| q.device.clone());
         if asked != self.asked {
-            let device = |a: &Option<(String, u64)>| a.as_ref().map(|(d, _)| d.clone());
-            if device(&asked) != device(&self.asked) {
-                self.older = true;
-            }
+            self.older = true;
             self.asked = asked;
-            self.ready = false;
-            self.guard = self.asked.is_some().then(|| {
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(PRESS_GUARD).await;
-                    this.update(cx, |this, cx| {
-                        this.ready = true;
-                        cx.notify();
-                    })
-                    .ok();
-                })
-            });
         }
         self.view = view;
         self.follow_view();
@@ -339,6 +375,57 @@ impl E2eeScreens {
         }
     }
 
+    /// Whether the question is to wait: another dialog, menu or popover is open.
+    pub fn question_held(&self, window: &Window, cx: &App) -> bool {
+        self.own.is_none()
+            && self.view.question.is_some()
+            && other_layer_open(window, cx, &self.anchor)
+    }
+
+    // The press guard
+
+    fn press_starts(&mut self, guard: &Guard, held: bool, cx: &App) {
+        // A repeat of a press that began here changes nothing; one that began elsewhere counts
+        // for nothing.
+        if held && self.began.is_some() {
+            return;
+        }
+        let ready = !held && guard.standing.read(cx).ready;
+        self.began = Some(ready.then(|| guard.key.clone()));
+    }
+
+    /// Whether a press on what `guard` stands for counts.
+    fn accepts(&mut self, guard: &Guard, cx: &App) -> bool {
+        let began = self.began.take();
+        guard.standing.read(cx).ready && began.is_none_or(|on| on.as_ref() == Some(&guard.key))
+    }
+
+    /// `button`, doing `run` only for a press `guard` accepts.
+    fn guarded(
+        &self,
+        button: Button,
+        guard: &Guard,
+        cx: &mut Context<Self>,
+        run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Button {
+        let (weak, at) = (cx.weak_entity(), guard.clone());
+        let (clicked, guard) = (weak.clone(), guard.clone());
+        button
+            .on_press_start(move |held, _, cx| {
+                weak.update(cx, |this, cx| this.press_starts(&at, held, cx))
+                    .ok();
+            })
+            .on_click(move |_, _, cx| {
+                clicked
+                    .update(cx, |this, cx| {
+                        if this.accepts(&guard, cx) {
+                            run(this, cx);
+                        }
+                    })
+                    .ok();
+            })
+    }
+
     // Taps
 
     fn tap(&mut self, pending: Pending, tap: E2eeTap, cx: &mut Context<Self>) -> u64 {
@@ -368,6 +455,11 @@ impl E2eeScreens {
         self.pending.values().any(
             |pending| matches!(pending, Pending::Row { device: of, .. } if of.as_str() == device),
         )
+    }
+
+    /// Whether "Sign out all other devices" still takes their entries off the list.
+    pub(super) fn signing_out_others(&self) -> bool {
+        (self.pending.values()).any(|pending| matches!(pending, Pending::SignOutOthers))
     }
 
     /// "Answer" on a waiting device's row.
@@ -407,7 +499,7 @@ impl E2eeScreens {
     }
 
     pub(super) fn older_seen(&mut self, cx: &mut Context<Self>) {
-        self.tap(Pending::Plain, E2eeTap::OlderSeen, cx);
+        self.tap(Pending::OlderSeen, E2eeTap::OlderSeen, cx);
     }
 
     /// One of the view's ways out was pressed.
@@ -420,7 +512,7 @@ impl E2eeScreens {
                     E2eePhase::Stopped(semaphore_core::model::E2eeStopped::StartedOver)
                 );
                 self.own = Some(Own::StartOver {
-                    stage: StartStage::Checking,
+                    stage: StartStage::Checking(self.next + 1),
                     not_me,
                 });
                 self.tap(
@@ -430,8 +522,8 @@ impl E2eeScreens {
                 );
             }
             E2eeWayOut::ThatWasMe => {
-                if !(self.pending.values()).any(|p| matches!(p, Pending::Plain)) {
-                    self.tap(Pending::Plain, E2eeTap::ThatWasMe, cx);
+                if !(self.pending.values()).any(|p| matches!(p, Pending::ThatWasMe)) {
+                    self.tap(Pending::ThatWasMe, E2eeTap::ThatWasMe, cx);
                 }
             }
             E2eeWayOut::UseServerDevices => {
@@ -573,14 +665,14 @@ impl E2eeScreens {
         }
     }
 
-    fn use_server_devices(&mut self, cx: &mut Context<Self>) {
-        let Some(Own::Devices { doubt, line, busy }) = &mut self.own else {
+    /// `doubt` is the one of the list the button was drawn with.
+    fn use_server_devices(&mut self, doubt: String, cx: &mut Context<Self>) {
+        let Some(Own::Devices { line, busy, .. }) = &mut self.own else {
             return;
         };
         if busy.is_none() {
             *line = None;
             *busy = Some(self.next + 1);
-            let doubt = doubt.clone();
             self.tap(Pending::UseServer, E2eeTap::UseServerDevices { doubt }, cx);
         }
     }
@@ -595,11 +687,10 @@ impl E2eeScreens {
                 stage: StartStage::Password { busy, .. },
                 ..
             }) => *busy == Some(seq),
-            // The first question, whether a password is needed, is the only tap then.
             Some(Own::StartOver {
-                stage: StartStage::Checking,
+                stage: StartStage::Checking(asked),
                 ..
-            }) => true,
+            }) => *asked == seq,
             _ => false,
         }
     }
@@ -619,9 +710,11 @@ impl E2eeScreens {
         let waited = self.waits(seq);
         cx.notify();
         match pending {
-            // The question says its own errors; one that is gone by now is said here.
-            Pending::Question => {
-                if self.view.question.is_none() && answer != E2eeAnswer::Stale {
+            // The question says its own errors; one closed or gone by now is said here.
+            Pending::Question { device, closed } => {
+                let shows =
+                    !closed && (self.view.question.as_ref()).is_some_and(|q| q.device == device);
+                if !shows && answer != E2eeAnswer::Stale {
                     self.say_answer(answer, cx);
                 }
             }
@@ -633,15 +726,17 @@ impl E2eeScreens {
                 }
                 Some(end) => self.ended(&device, end, answer, cx),
             },
-            Pending::SignOutOthers => {
+            Pending::SignOutOthers => cx.emit(E2eeUiEvent::RevokeOthers {
+                still_listed: answer != E2eeAnswer::Taken,
+            }),
+            Pending::ThatWasMe => {
                 if answer != E2eeAnswer::Taken {
-                    self.say(words::SIGNED_OUT_SOME_LISTED, true, cx);
+                    self.say_answer(answer, cx);
                 }
-                cx.emit(E2eeUiEvent::RevokeOthers);
             }
-            Pending::Plain => {
+            Pending::OlderSeen => {
                 // Closing a line that is gone already is no news.
-                if answer != E2eeAnswer::Taken {
+                if !matches!(answer, E2eeAnswer::Taken | E2eeAnswer::Stale) {
                     self.say_answer(answer, cx);
                 }
             }
@@ -659,6 +754,12 @@ impl E2eeScreens {
                     {
                         *line = words::answer_line(answer);
                         *busy = None;
+                    }
+                    // The view came ahead of the answer, while the dialog was busy: it is taken
+                    // up now.
+                    self.follow_view();
+                    if self.own.is_none() {
+                        self.say_answer(answer, cx);
                     }
                 }
             },
@@ -715,7 +816,7 @@ impl E2eeScreens {
         let checking = matches!(
             self.own,
             Some(Own::StartOver {
-                stage: StartStage::Checking,
+                stage: StartStage::Checking(_),
                 ..
             })
         );
@@ -783,20 +884,28 @@ impl E2eeScreens {
     // The question
 
     fn yes(&mut self, question: &E2eeQuestion, cx: &mut Context<Self>) {
-        if self.ready && question.busy.is_none() && !self.questioning() {
+        if question.busy.is_none() && !self.questioning() {
+            let pending = Pending::Question {
+                device: question.device.clone(),
+                closed: false,
+            };
             let tap = E2eeTap::Yes {
                 device: question.device.clone(),
                 revision: question.revision,
                 older: self.older,
             };
-            self.tap(Pending::Question, tap, cx);
+            self.tap(pending, tap, cx);
         }
     }
 
     fn no(&mut self, question: &E2eeQuestion, cx: &mut Context<Self>) {
-        if self.ready && question.busy.is_none() && !self.questioning() {
+        if question.busy.is_none() && !self.questioning() {
             let device = question.device.clone();
-            self.tap(Pending::Question, E2eeTap::No { device }, cx);
+            let pending = Pending::Question {
+                device: device.clone(),
+                closed: false,
+            };
+            self.tap(pending, E2eeTap::No { device }, cx);
         }
     }
 
@@ -804,10 +913,17 @@ impl E2eeScreens {
     fn questioning(&self) -> bool {
         self.pending
             .values()
-            .any(|pending| matches!(pending, Pending::Question))
+            .any(|pending| matches!(pending, Pending::Question { .. }))
     }
 
     fn close_question(&mut self, question: &E2eeQuestion, cx: &mut Context<Self>) {
+        for pending in self.pending.values_mut() {
+            if let Pending::Question { device, closed } = pending
+                && *device == question.device
+            {
+                *closed = true;
+            }
+        }
         let tap = E2eeTap::Close {
             device: question.device.clone(),
             revision: question.revision,
@@ -820,8 +936,15 @@ impl E2eeScreens {
         });
     }
 
-    fn question_dialog(&self, question: &E2eeQuestion, cx: &mut Context<Self>) -> AnyElement {
+    fn question_dialog(
+        &self,
+        question: &E2eeQuestion,
+        guard: &Guard,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let busy = question.busy;
+        // Another question's yes or no is under way: this one takes neither yet.
+        let held = busy.is_none() && self.questioning();
         let icon = if question.phone {
             LoungeIcon::Smartphone
         } else {
@@ -841,10 +964,10 @@ impl E2eeScreens {
             let mut switch = Switch::new("e2ee-question-older", label.clone(), self.older)
                 .disabled(busy.is_some())
                 .on_change({
-                    let weak = cx.weak_entity();
+                    let (weak, guard) = (cx.weak_entity(), guard.clone());
                     move |on, _, cx| {
                         weak.update(cx, |this, cx| {
-                            if this.ready {
+                            if this.accepts(&guard, cx) {
                                 this.older = on;
                                 cx.notify();
                             }
@@ -855,7 +978,26 @@ impl E2eeScreens {
             if let Some(hint) = &question.older_hint {
                 switch = switch.description(hint.clone());
             }
-            body = body.child(switch);
+            let (by_mouse, by_key) = (cx.weak_entity(), cx.weak_entity());
+            let (at_mouse, at_key) = (guard.clone(), guard.clone());
+            body = body.child(
+                div()
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        by_mouse
+                            .update(cx, |this, cx| this.press_starts(&at_mouse, false, cx))
+                            .ok();
+                    })
+                    .on_key_down(move |event, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            by_key
+                                .update(cx, |this, cx| {
+                                    this.press_starts(&at_key, event.is_held, cx)
+                                })
+                                .ok();
+                        }
+                    })
+                    .child(switch),
+            );
         }
         let alert = |id: &'static str, severity, message: &str| {
             Alert::new(id, severity, message.to_owned())
@@ -874,15 +1016,6 @@ impl E2eeScreens {
         if let Some(error) = &question.error {
             body = body.child(alert("e2ee-question-error", Severity::Danger, error));
         }
-        let weak = cx.weak_entity();
-        let button = |id: &'static str,
-                      label: &str,
-                      run: fn(&mut Self, &E2eeQuestion, &mut Context<Self>)| {
-            let (weak, question) = (weak.clone(), question.clone());
-            Button::new(id, label.to_owned()).on_click(move |_, _, cx| {
-                weak.update(cx, |this, cx| run(this, &question, cx)).ok();
-            })
-        };
         let close = cx.weak_entity();
         let closed = question.clone();
         let mut dialog = Dialog::new("e2ee-question", question.title.clone())
@@ -895,30 +1028,29 @@ impl E2eeScreens {
             });
         dialog = self.named(dialog);
         if let Some(done) = &question.done {
-            dialog = dialog.action(
-                button("e2ee-question-done", done, |this, q, cx| {
-                    if this.ready {
-                        this.close_question(q, cx)
-                    }
-                })
-                .primary(),
-            );
+            let button = Button::new("e2ee-question-done", done.clone()).primary();
+            let question = question.clone();
+            dialog = dialog.action(self.guarded(button, guard, cx, move |this, cx| {
+                this.close_question(&question, cx)
+            }));
         }
         if let Some(no) = &question.no {
-            dialog = dialog.action(
-                button("e2ee-question-no", no, Self::no)
-                    .soft()
-                    .loading(busy == Some(E2eeBusy::No))
-                    .disabled(busy == Some(E2eeBusy::Yes)),
-            );
+            let button = Button::new("e2ee-question-no", no.clone())
+                .soft()
+                .loading(busy == Some(E2eeBusy::No))
+                .disabled(held || busy == Some(E2eeBusy::Yes));
+            let question = question.clone();
+            dialog = dialog
+                .action(self.guarded(button, guard, cx, move |this, cx| this.no(&question, cx)));
         }
         if let Some(yes) = &question.yes {
-            dialog = dialog.action(
-                button("e2ee-question-yes", yes, Self::yes)
-                    .primary()
-                    .loading(busy == Some(E2eeBusy::Yes))
-                    .disabled(busy == Some(E2eeBusy::No)),
-            );
+            let button = Button::new("e2ee-question-yes", yes.clone())
+                .primary()
+                .loading(busy == Some(E2eeBusy::Yes))
+                .disabled(held || busy == Some(E2eeBusy::No));
+            let question = question.clone();
+            dialog = dialog
+                .action(self.guarded(button, guard, cx, move |this, cx| this.yes(&question, cx)));
         }
         dialog.into_any_element()
     }
@@ -969,7 +1101,7 @@ impl E2eeScreens {
             .map(|at| format!("Last active: {}", relative_time(self.clock.now_ms(), at)))
     }
 
-    fn own_dialog(&self, own: &Own, cx: &mut Context<Self>) -> AnyElement {
+    fn own_dialog(&self, own: &Own, guard: Option<&Guard>, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         let column = || div().w_full().flex().flex_col().gap(spacing(1.5));
         match own {
@@ -1001,10 +1133,15 @@ impl E2eeScreens {
                 let options = apps
                     .iter()
                     .map(|device| {
-                        let option = RadioOption::new(device.name.clone());
-                        match self.device_line(device) {
-                            Some(used) => option.description(used),
-                            None => option,
+                        let option = RadioOption::new(device.name.clone())
+                            .disabled(still_moving_from(device));
+                        let under: Vec<String> = (self.device_line(device).into_iter())
+                            .chain(device.note.clone())
+                            .collect();
+                        if under.is_empty() {
+                            option
+                        } else {
+                            option.description(under.join(". "))
                         }
                     })
                     .collect();
@@ -1047,7 +1184,7 @@ impl E2eeScreens {
                 let mut busy = false;
                 let mut field = false;
                 match stage {
-                    StartStage::Checking => {
+                    StartStage::Checking(_) => {
                         body = body.child(
                             div()
                                 .id("e2ee-checking")
@@ -1149,7 +1286,9 @@ impl E2eeScreens {
                     .into_any_element()
             }
             Own::Devices {
-                line: said, busy, ..
+                doubt,
+                line: said,
+                busy,
             } => {
                 let busy = busy.is_some();
                 let rows: Vec<AnyElement> = (self.view.devices.iter())
@@ -1200,8 +1339,16 @@ impl E2eeScreens {
                     .children(said.map(|said| line("e2ee-line", Severity::Danger, said)));
                 let go = Button::new("e2ee-use-devices", words::USE_SERVER_DEVICES)
                     .primary()
-                    .loading(busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.use_server_devices(cx)));
+                    .loading(busy);
+                let go = match guard {
+                    Some(guard) => {
+                        let doubt = doubt.clone();
+                        self.guarded(go, guard, cx, move |this, cx| {
+                            this.use_server_devices(doubt.clone(), cx)
+                        })
+                    }
+                    None => go,
+                };
                 self.dialog("e2ee-devices", words::USE_SERVER_DEVICES, cx)
                     .size(DialogSize::Md)
                     .body(body)
@@ -1263,12 +1410,33 @@ impl E2eeScreens {
 }
 
 impl Render for E2eeScreens {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dialog = match (&self.own, &self.view.question) {
-            (Some(own), _) => Some(self.own_dialog(own, cx)),
-            (None, Some(question)) => Some(self.question_dialog(question, cx)),
-            (None, None) => None,
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Out of `self` while it is drawn, as drawing takes the context too.
+        let own = self.own.take();
+        let dialog = match &own {
+            Some(own) => {
+                let guard = match own {
+                    Own::Devices { doubt, .. } => Some(Guard::new(
+                        format!("e2ee-devices-guard-{doubt}"),
+                        window,
+                        cx,
+                    )),
+                    _ => None,
+                };
+                Some(self.own_dialog(own, guard.as_ref(), cx))
+            }
+            None => self.view.question.clone().map(|question| {
+                let key = format!("e2ee-question-{}-{}", question.device, question.revision);
+                let guard = Guard::new(key.clone(), window, cx);
+                // Everything in it is this question's alone: the next one starts with its own
+                // focus, on no button.
+                div()
+                    .id(SharedString::from(format!("{key}-asked")))
+                    .child(self.question_dialog(&question, &guard, cx))
+                    .into_any_element()
+            }),
         };
+        self.own = own;
         div().children(dialog)
     }
 }

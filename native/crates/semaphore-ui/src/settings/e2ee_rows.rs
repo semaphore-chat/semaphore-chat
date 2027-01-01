@@ -119,6 +119,11 @@ impl SessionsSettings {
         }
     }
 
+    pub(super) fn signing_out_others(&self, cx: &App) -> bool {
+        self.screens()
+            .is_some_and(|screens| screens.read(cx).signing_out_others())
+    }
+
     pub(super) fn row_state(&self, row: &SessionRow, cx: &App) -> RowState {
         let Some(screens) = self.screens().map(|s| s.read(cx)) else {
             return RowState::default();

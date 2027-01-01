@@ -326,7 +326,7 @@ impl Render for SessionsSettings {
         self.scroll_to_waiting(window, cx);
         let others = self.others();
         let ready = matches!(self.view.state, LoadState::Ready);
-        let revoking = self.view.revoking_others;
+        let revoking = self.view.revoking_others || self.signing_out_others(cx);
         let sign_out_all = (ready && others > 0).then(|| {
             div().flex().child(
                 Button::new("sessions-revoke-others", "Sign out all other devices")

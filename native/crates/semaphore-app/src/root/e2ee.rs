@@ -8,7 +8,7 @@ use gpui_kit::*;
 use semaphore_core::Core;
 use semaphore_core::model::{E2eeAnswer, E2eeNotice, E2eeView};
 use semaphore_ui::kit::ToastRequest;
-use semaphore_ui::settings::{E2eeScreens, E2eeTap, E2eeUiEvent, SessionsEvent, SettingsTab};
+use semaphore_ui::settings::{E2eeScreens, E2eeTap, E2eeUiEvent, SettingsTab};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -184,9 +184,12 @@ impl ServerRoot {
         }
     }
 
-    fn say_e2ee(&self, text: &str, danger: bool, cx: &mut Context<Self>) {
+    /// A toast of this server. What says the same replaces it; what says something else, about
+    /// another device or from another server, stands beside it.
+    pub(super) fn say_e2ee(&self, text: &str, danger: bool, cx: &mut Context<Self>) {
         let name = self.e2ee.as_ref().and_then(|e2ee| e2ee.name.as_deref());
-        let mut request = ToastRequest::new(named(name, text)).id("e2ee-said");
+        let id = said_id(&self.id, text);
+        let mut request = ToastRequest::new(named(name, text)).id(id);
         request = if danger {
             request.danger()
         } else {
@@ -259,9 +262,9 @@ impl ServerRoot {
                     this.say_e2ee(&text, true, cx);
                 },
             ),
-            E2eeUiEvent::RevokeOthers => {
+            E2eeUiEvent::RevokeOthers { still_listed } => {
                 if let Some(tab) = self.account.sessions_tab() {
-                    self.on_sessions(&tab, &SessionsEvent::RevokeOthers, window, cx);
+                    self.revoke_other_sessions(&tab, still_listed, window, cx);
                 }
             }
             E2eeUiEvent::SessionsChanged => {
@@ -274,6 +277,10 @@ impl ServerRoot {
             E2eeUiEvent::Say { .. } => {}
         }
     }
+}
+
+pub(super) fn said_id(server: &semaphore_core::servers::ServerId, text: &str) -> String {
+    format!("e2ee-said-{server:?}-{text}")
 }
 
 fn named(server: Option<&str>, text: &str) -> String {
@@ -313,8 +320,13 @@ impl AppRoot {
     }
 
     /// The one dialog of any server's encrypted chats: what the person opened, else a question,
-    /// the server on screen first. Notices that waited for the window are shown.
-    pub(super) fn e2ee_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// the server on screen first. A question waits while any other dialog, menu or popover is
+    /// open. Notices that waited for the window are shown.
+    pub(super) fn e2ee_overlay(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let visible = Self::e2ee_visible(cx);
         let roots: Vec<Entity<ServerRoot>> = self.server_roots().cloned().collect();
         let mut best: Option<(u8, Entity<E2eeScreens>)> = None;
@@ -331,6 +343,9 @@ impl AppRoot {
             let Some(screens) = root.read(cx).e2ee.as_ref().map(|e| e.screens.clone()) else {
                 continue;
             };
+            if screens.read(cx).question_held(window, cx) {
+                continue;
+            }
             let rank = screens.read(cx).dialog_rank();
             if rank > best.as_ref().map_or(0, |(rank, _)| *rank) {
                 best = Some((rank, screens));

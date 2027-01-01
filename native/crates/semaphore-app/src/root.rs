@@ -2799,7 +2799,7 @@ impl AppRoot {
         let e2ee = self
             .shell
             .is_some()
-            .then(|| self.e2ee_overlay(cx))
+            .then(|| self.e2ee_overlay(window, cx))
             .flatten();
         if let Some(shell) = &self.shell {
             let mut overlays = self.inbox_overlays(cx);

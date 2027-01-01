@@ -188,6 +188,23 @@ pub(super) fn stories() -> Vec<Story> {
                 screens.show_full(window, cx)
             })
         }),
+        // One entry still holds older messages, and stays.
+        story!("recover-full-older-moving", |_, window, cx| {
+            let mut view = E2eeView {
+                devices: ten().devices.into_iter().skip(1).collect(),
+                ..waiting(&WAITING_WAYS)
+            };
+            view.devices[0].note = Some(words::OLDER_MOVE_WAITS.into());
+            pressed(view, window, cx, |screens, window, cx| {
+                screens.show_full(window, cx)
+            })
+        }),
+        // "Sign out all other devices", while their entries go.
+        story!("signing-out-others", |_, window, cx| {
+            pressed(listed(), window, cx, |screens, _, cx| {
+                screens.sign_out_others(vec!["d-phone".into()], cx)
+            })
+        }),
         // Starting over.
         story!("start-over-checking", |_, window, cx| {
             starting(waiting(&WAITING_WAYS), &[], window, cx)
