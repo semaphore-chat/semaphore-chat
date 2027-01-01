@@ -127,6 +127,8 @@ pub enum RemoveServerEvent {
 pub struct RemoveServerDialog {
     name: String,
     unreachable: bool,
+    /// This device has keys for the server, which stay while it can't be told.
+    keeps_keys: bool,
     /// The removal is under way: nothing can be cancelled any more.
     busy: bool,
 }
@@ -138,8 +140,15 @@ impl RemoveServerDialog {
         Self {
             name,
             unreachable,
+            keeps_keys: false,
             busy: false,
         }
+    }
+
+    /// For a server whose encrypted chats this device has keys for.
+    pub fn with_keys(mut self) -> Self {
+        self.keeps_keys = true;
+        self
     }
 
     pub fn set_busy(&mut self, cx: &mut Context<Self>) {
@@ -173,6 +182,12 @@ impl Render for RemoveServerDialog {
             .child(line("remove-server-text", remove_server_text(&self.name)))
             .when(self.unreachable, |body| {
                 body.child(line("remove-server-unreachable", REMOVE_UNREACHABLE.into()))
+                    .when(self.keeps_keys, |body| {
+                        body.child(line(
+                            "remove-server-keys",
+                            semaphore_core::e2ee::words::REMOVE_SERVER_KEEPS_KEYS.into(),
+                        ))
+                    })
             });
         let (cancel, remove, close) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         Dialog::new("remove-server-dialog", format!("Remove {}?", self.name))

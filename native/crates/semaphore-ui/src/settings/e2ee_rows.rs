@@ -1,7 +1,7 @@
 //! What encrypted chats add to the sessions list, as the web's `SessionsSection.tsx`: the state of
 //! this device and its ways out, and on each row its note and buttons. Nothing while they are off.
 
-use super::e2ee::{E2eeScreens, RowEnd};
+use super::e2ee::{E2eeScreens, RowEnd, key_of};
 use super::{SessionsEvent, SessionsSettings};
 use crate::kit::{
     Alert, Button, IconButton, IconButtonVariant, ListRow, Severity, Variant, spacing, text,
@@ -13,7 +13,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::e2ee::words;
 use semaphore_core::model::{
-    E2eeDevice, E2eeOlder, E2eePhase, E2eeRole, E2eeStopped, E2eeView, E2eeWayOut, SessionRow,
+    E2eeDevice, E2eeOlder, E2eePhase, E2eeRecovery, E2eeRecoveryOlder, E2eeRole, E2eeStopped,
+    E2eeView, E2eeWayOut, SessionRow,
 };
 use semaphore_design::LoungeIcon;
 
@@ -362,6 +363,7 @@ impl SessionsSettings {
                     .into_any_element(),
             );
         }
+        parts.extend(self.recovery_key(view, cx));
         (!parts.is_empty()).then(|| {
             div()
                 .id("e2ee-this-device")
@@ -374,6 +376,99 @@ impl SessionsSettings {
                 .children(parts)
                 .into_any_element()
         })
+    }
+
+    /// Where my recovery key stands, and what can be done with it.
+    fn recovery_key(&self, view: &E2eeView, cx: &App) -> Option<AnyElement> {
+        let sem = cx.sem().clone();
+        let mut offer = false;
+        let line = match &view.recovery {
+            E2eeRecovery::Unavailable => return None,
+            E2eeRecovery::None { offer: asked } => {
+                offer = *asked;
+                words::RECOVERY_WHAT
+            }
+            E2eeRecovery::TurningOn => words::RECOVERY_TURNING_ON,
+            E2eeRecovery::Saving { .. } => words::RECOVERY_SAVING,
+            E2eeRecovery::On { older, .. } => match older {
+                E2eeRecoveryOlder::All => words::RECOVERY_ON,
+                E2eeRecoveryOlder::SomeMissing => words::RECOVERY_SOME_MISSING,
+                E2eeRecoveryOlder::Unknown => words::HAVE_RECOVERY_KEY,
+            },
+        };
+        let button = |id: &'static str, label: &'static str| Button::new(id, label).soft();
+        let make = |label| {
+            button("e2ee-recovery-make", label)
+                .on_click(self.on_screens(|screens, _, cx| screens.make_key(cx)))
+        };
+        let mut buttons: Vec<Button> = Vec::new();
+        match &view.recovery {
+            E2eeRecovery::None { .. } => {
+                buttons.push(make(words::RECOVERY_MAKE));
+                if offer {
+                    buttons.push(
+                        button("e2ee-recovery-later", words::LATER)
+                            .ghost()
+                            .on_click(self.on_screens(|screens, _, cx| screens.recovery_later(cx))),
+                    );
+                }
+            }
+            E2eeRecovery::On {
+                id, can_add_older, ..
+            } if *can_add_older => {
+                let running = self
+                    .screens()
+                    .is_some_and(|screens| screens.read(cx).running(id));
+                let id = id.clone();
+                buttons.push(
+                    button("e2ee-recovery-add-older", words::RECOVERY_ADD_OLDER)
+                        .loading(running)
+                        .on_click(
+                            self.on_screens(move |screens, _, cx| {
+                                screens.send_older(id.clone(), cx)
+                            }),
+                        ),
+                );
+            }
+            _ => {}
+        }
+        if key_of(&view.recovery).is_some() {
+            buttons.push(make(words::RECOVERY_MAKE_NEW));
+            buttons.push(
+                button("e2ee-recovery-remove", words::REMOVE_RECOVERY_KEY)
+                    .ghost()
+                    .on_click(self.on_screens(|screens, _, cx| screens.ask_remove_key(cx))),
+            );
+        }
+        let block = div()
+            .id("e2ee-recovery")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(words::RECOVERY_KEY)
+            .flex()
+            .flex_col()
+            .gap(spacing(1.))
+            .child(text(Variant::Subtitle2, words::RECOVERY_KEY).text_color(sem.role.text))
+            .child(
+                div()
+                    .id("e2ee-recovery-line")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(line)
+                    .child(text(Variant::Body2, line).text_color(sem.role.text_secondary)),
+            )
+            .children(offer.then(|| {
+                Alert::new(
+                    "e2ee-recovery-offer",
+                    Severity::Warning,
+                    words::LOSS_WARNING,
+                )
+                .announce(false)
+            }))
+            .when(!buttons.is_empty(), |block| {
+                block.child(div().flex().flex_wrap().gap(spacing(1.)).children(buttons))
+            });
+        Some(block.into_any_element())
     }
 
     /// The first waiting device's row, once for each that comes first.

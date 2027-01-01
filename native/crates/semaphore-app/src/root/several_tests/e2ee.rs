@@ -3,7 +3,9 @@
 use super::*;
 use crate::root::e2ee::said_id;
 use crate::root::server_root::{ServerEvent, ServerRoot};
-use semaphore_core::model::{E2eeNotice, E2eePhase, E2eeQuestion, E2eeStep, E2eeView, E2eeWayOut};
+use semaphore_core::model::{
+    E2eeAnswer, E2eeNotice, E2eePhase, E2eeQuestion, E2eeSignOut, E2eeStep, E2eeView, E2eeWayOut,
+};
 use semaphore_ui::settings::{E2eeTap, E2eeUiEvent, PRESS_GUARD};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -295,4 +297,220 @@ fn each_thing_said_keeps_its_own_toast(cx: &mut TestAppContext) {
         let said = toast(cx, &rig, &said_id(&b, text));
         assert_eq!(said.as_deref(), Some(&*format!("Beta: {text}")));
     }
+}
+
+// Signing out and removing, where core has a say. The test answers for core.
+
+fn answering_for_core(cx: &mut TestAppContext, rig: &AppRig) {
+    rig.root
+        .update(cx, |root, _| root.core_asked = Some(Vec::new()));
+}
+
+fn core_asked(cx: &mut TestAppContext, rig: &AppRig) -> Vec<E2eeSignOut> {
+    rig.root
+        .update(cx, |root, _| root.core_asked.replace(Vec::new()))
+        .unwrap_or_default()
+}
+
+/// Core's answer to the tap last made of it.
+fn core_says(cx: &mut TestAppContext, rig: &AppRig, choice: E2eeSignOut, answer: E2eeAnswer) {
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            let number = root.leaves;
+            root.left(number, choice, answer, window, cx);
+        })
+    })
+    .expect("window");
+    cx.run_until_parked();
+}
+
+fn press_sign_out(cx: &mut TestAppContext, rig: &AppRig) {
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root
+            .update(cx, |root, cx| root.sign_out_pressed(window, cx))
+    })
+    .expect("window");
+    cx.run_until_parked();
+    frame(cx, rig);
+}
+
+fn press_remove(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId) {
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root
+            .update(cx, |root, cx| root.open_remove_server(id, window, cx))
+    })
+    .expect("window");
+    cx.run_until_parked();
+    click(cx, rig, "remove-server-confirm");
+}
+
+fn signed_in(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId) -> bool {
+    let core = rig.root.update(cx, |root, cx| root.leaving_core(id, cx));
+    core.is_some_and(|core| matches!(core.session(), SessionState::SignedIn { .. }))
+}
+
+fn kept_server(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId) -> bool {
+    rig.root.update(cx, |root, cx| {
+        root.server_root_of(id, cx).is_some() && root.several.removing.is_none()
+    })
+}
+
+fn listed() -> E2eeView {
+    E2eeView {
+        phase: E2eePhase::Listed,
+        ..E2eeView::default()
+    }
+}
+
+/// Server A is on screen with encrypted chats on, and the test answers for core.
+fn encrypted(cx: &mut TestAppContext) -> (Two, AppRig) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    give(cx, &rig, &a, listed());
+    give(cx, &rig, &b, listed());
+    answering_for_core(cx, &rig);
+    (two, rig)
+}
+
+#[gpui_kit::test]
+fn with_encryption_off_signing_out_and_removing_ask_core_nothing(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    answering_for_core(cx, &rig);
+    press_remove(cx, &rig, &b);
+    assert_eq!(core_asked(cx, &rig), []);
+    assert!(!drawn(cx, &rig, "dialog-panel"));
+    until(cx, &rig, "removed", |root, cx| {
+        root.server_root_of(&b, cx).is_none()
+    });
+    press_sign_out(cx, &rig);
+    assert_eq!(core_asked(cx, &rig), []);
+    assert!(!drawn(cx, &rig, "sign-out-running"));
+    until(cx, &rig, "signed out", |root, _| root.shell.is_none());
+    assert!(!signed_in(cx, &rig, &a));
+}
+
+#[gpui_kit::test]
+fn a_sign_out_core_has_nothing_to_ask_about_is_one_press(cx: &mut TestAppContext) {
+    let (two, rig) = encrypted(cx);
+    let (a, b) = two.ids.clone();
+    press_sign_out(cx, &rig);
+    assert!(drawn(cx, &rig, "sign-out-running"));
+    // Pressed again while it runs.
+    press_sign_out(cx, &rig);
+    assert_eq!(core_asked(cx, &rig), [E2eeSignOut::Ask]);
+    assert!(signed_in(cx, &rig, &a), "not before core is done");
+    core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::Taken);
+    until(cx, &rig, "signed out", |root, _| root.shell.is_none());
+    assert!(!signed_in(cx, &rig, &a));
+    assert!(signed_in(cx, &rig, &b));
+}
+
+#[gpui_kit::test]
+fn cancel_at_the_question_leaves_everything_as_it_was(cx: &mut TestAppContext) {
+    let (two, rig) = encrypted(cx);
+    let (a, _) = two.ids.clone();
+    press_sign_out(cx, &rig);
+    core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::LastDevice);
+    assert!(drawn(cx, &rig, "sign-out-delete"));
+    assert_eq!(core_asked(cx, &rig), [E2eeSignOut::Ask]);
+    // Enter, on the focus it opens with, is Cancel.
+    cx.update_window(rig.window, |_, window, cx| window.press("enter", cx))
+        .expect("window");
+    cx.run_until_parked();
+    assert!(!drawn(cx, &rig, "sign-out-delete"));
+    assert_eq!(core_asked(cx, &rig), []);
+    assert!(signed_in(cx, &rig, &a));
+}
+
+#[gpui_kit::test]
+fn keeping_and_deleting_wait_for_core(cx: &mut TestAppContext) {
+    let (two, rig) = encrypted(cx);
+    let (a, _) = two.ids.clone();
+    press_sign_out(cx, &rig);
+    core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::SendingHistory);
+    core_asked(cx, &rig);
+    // A press right as the question opens does nothing.
+    click(cx, &rig, "sign-out-delete");
+    assert_eq!(core_asked(cx, &rig), []);
+    settle(cx, &rig);
+    click(cx, &rig, "sign-out-delete");
+    click(cx, &rig, "sign-out-delete");
+    assert_eq!(core_asked(cx, &rig), [E2eeSignOut::Delete]);
+    // It could not: nothing is signed out, and the choice is still there.
+    core_says(cx, &rig, E2eeSignOut::Delete, E2eeAnswer::Failed);
+    assert!(drawn(cx, &rig, "sign-out-line"));
+    assert!(signed_in(cx, &rig, &a));
+    click(cx, &rig, "sign-out-keep");
+    assert_eq!(core_asked(cx, &rig), [E2eeSignOut::Keep]);
+    core_says(cx, &rig, E2eeSignOut::Keep, E2eeAnswer::Taken);
+    until(cx, &rig, "signed out", |root, _| root.shell.is_none());
+}
+
+#[gpui_kit::test]
+fn a_sign_out_that_kept_the_keys_says_so(cx: &mut TestAppContext) {
+    let (two, rig) = encrypted(cx);
+    let (a, _) = two.ids.clone();
+    press_sign_out(cx, &rig);
+    core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::KeptKeys);
+    until(cx, &rig, "signed out", |root, _| root.shell.is_none());
+    assert!(!signed_in(cx, &rig, &a));
+    let said = format!("e2ee-keys-kept-{a:?}");
+    assert_eq!(
+        toast(cx, &rig, &said).as_deref(),
+        Some("Alpha: This device keeps its encryption keys.")
+    );
+}
+
+#[gpui_kit::test]
+fn removing_a_server_asks_before_anything_of_it_goes(cx: &mut TestAppContext) {
+    let (two, rig) = encrypted(cx);
+    let (_, b) = two.ids.clone();
+    // One that is not on screen.
+    press_remove(cx, &rig, &b);
+    assert_eq!(core_asked(cx, &rig), [E2eeSignOut::Ask]);
+    assert!(kept_server(cx, &rig, &b));
+    core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::LastDevice);
+    assert!(drawn(cx, &rig, "sign-out-delete"));
+    assert!(kept_server(cx, &rig, &b));
+    settle(cx, &rig);
+    click(cx, &rig, "sign-out-cancel");
+    assert!(!drawn(cx, &rig, "sign-out-delete"));
+    assert!(kept_server(cx, &rig, &b));
+    assert!(signed_in(cx, &rig, &b));
+
+    press_remove(cx, &rig, &b);
+    core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::LastDevice);
+    settle(cx, &rig);
+    click(cx, &rig, "sign-out-keep");
+    core_says(cx, &rig, E2eeSignOut::Keep, E2eeAnswer::Taken);
+    until(cx, &rig, "removed", |root, cx| {
+        root.server_root_of(&b, cx).is_none() && root.several.removing.is_none()
+    });
+    let said = format!("e2ee-keys-kept-{b:?}");
+    let text = toast(cx, &rig, &said).expect("said");
+    assert!(text.starts_with("Beta: This device keeps"), "{text}");
+}
+
+#[gpui_kit::test]
+fn the_question_goes_with_a_session_the_server_ended(cx: &mut TestAppContext) {
+    let (two, rig) = encrypted(cx);
+    let (a, _) = two.ids.clone();
+    press_sign_out(cx, &rig);
+    core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::LastDevice);
+    let core = rig
+        .root
+        .update(cx, |root, cx| root.leaving_core(&a, cx))
+        .expect("core");
+    let (sender, done) = std::sync::mpsc::channel();
+    crate::runtime::net_runtime().spawn(async move {
+        core.sign_out().await.ok();
+        sender.send(()).ok();
+    });
+    done.recv_timeout(Duration::from_secs(20)).expect("ended");
+    until(cx, &rig, "the question goes", |root, _| {
+        root.leaving.is_none()
+    });
 }

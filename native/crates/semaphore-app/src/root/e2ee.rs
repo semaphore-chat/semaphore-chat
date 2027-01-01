@@ -6,9 +6,9 @@ use super::AppRoot;
 use super::server_root::{ServerEvent, ServerRoot};
 use gpui_kit::*;
 use semaphore_core::Core;
-use semaphore_core::model::{E2eeAnswer, E2eeNotice, E2eeView};
+use semaphore_core::model::{E2eeAnswer, E2eeNotice, E2eeRecoveryMade, E2eeView};
 use semaphore_ui::kit::ToastRequest;
-use semaphore_ui::settings::{E2eeScreens, E2eeTap, E2eeUiEvent, SettingsTab};
+use semaphore_ui::settings::{E2eeScreens, E2eeTap, E2eeUiEvent, MadeKey, Secret, SettingsTab};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -52,6 +52,27 @@ async fn run(core: Arc<Core>, tap: E2eeTap) -> E2eeAnswer {
         E2eeTap::UseServerDevices { doubt } => core.e2ee_use_server_devices(doubt).await,
         E2eeTap::SetUpAgain => core.e2ee_set_up_again().await,
         E2eeTap::OlderSeen => core.e2ee_older_seen().await,
+        E2eeTap::RecoveryConfirm { draft, typed } => {
+            core.e2ee_recovery_confirm(draft, typed.0).await
+        }
+        E2eeTap::RecoveryCancel { draft } => core.e2ee_recovery_cancel(draft),
+        E2eeTap::RecoveryRemove { id } => core.e2ee_recovery_remove(id).await,
+        E2eeTap::RecoveryLater => core.e2ee_recovery_later().await,
+    }
+}
+
+async fn make_key(core: Arc<Core>) -> Result<MadeKey, E2eeAnswer> {
+    match core.e2ee_recovery_make().await {
+        E2eeRecoveryMade::Shown {
+            draft,
+            key,
+            replaces,
+        } => Ok(MadeKey {
+            draft,
+            key: Secret(key.as_str().to_owned().into()),
+            replaces,
+        }),
+        E2eeRecoveryMade::No(answer) => Err(answer),
     }
 }
 
@@ -244,6 +265,14 @@ impl ServerRoot {
                 exec.run(window, cx, run(core, tap), move |_, answer, window, cx| {
                     screens
                         .update(cx, |screens, cx| screens.answered(seq, answer, window, cx))
+                        .ok();
+                });
+            }
+            E2eeUiEvent::MakeKey { seq } => {
+                let screens = screens.downgrade();
+                exec.run(window, cx, make_key(core), move |_, made, _, cx| {
+                    screens
+                        .update(cx, |screens, cx| screens.made(seq, made, cx))
                         .ok();
                 });
             }
