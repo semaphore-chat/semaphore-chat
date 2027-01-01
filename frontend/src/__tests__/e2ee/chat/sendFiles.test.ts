@@ -10,10 +10,11 @@ import { setE2eeNeed } from '../../../e2ee/device/need';
 import { clearDmSends, configureDmSend, sendDm } from '../../../data/chat/dmSend';
 import * as words from '../../../data/chat/encryptionWords';
 import { bindFiles } from '../../../e2ee/chat/fileUpload';
-import { clearFiles, fileState, sealedFileId } from '../../../e2ee/chat/files';
+import { clearFiles, fileState, keepSent, rememberFiles, sealedFileId } from '../../../e2ee/chat/files';
 import { CHUNK_LEN, decryptFile } from '../../../e2ee/crypto/file';
 import {
   abortAllAttachmentSends,
+  releaseAllAttachmentSends,
   removeAttachment,
   resetAttachmentSendsForTests,
   retryAttachment,
@@ -254,7 +255,6 @@ describe('a file of an encrypted chat', () => {
     let made: e2ee.MessageFileRef[] = [];
     h.send.mockImplementation(async (request) => {
       made = request.files;
-      const { rememberFiles } = await import('../../../e2ee/chat/files');
       rememberFiles('msg-1', made);
       return posted(request);
     });
@@ -513,6 +513,80 @@ describe('a file of an encrypted chat', () => {
   });
 });
 
+describe('encrypted uploads never go into a readable message', () => {
+  const refs1 = [{ id: 'f', key: 'k', hash: 'h', name: NAME, mime: 'text/plain', size: 1 }];
+  const withFiles = { ...payload(), attachments: [], clientNonce: 'nonce-1', files: refs1 };
+
+  it('not over the socket where encrypted chats are off by then', async () => {
+    chatIs('readable');
+    setE2eeNeed('none');
+    expect((await sendDm(socket, withFiles)).success).toBe(false);
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('not into what turns out to be a group', async () => {
+    h.snapshot = { phase: 'listed', why: null, leader: null, finishingUnknown: false, chats: {} };
+    configureDmSend(async () => ({ isGroup: true, other: null }));
+    expect((await sendDm(socket, withFiles)).success).toBe(false);
+    expect(emit).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it('not where the message the server has proves to be a readable one: its picked files stay here', async () => {
+    const file = secret();
+    bindFiles([file]);
+    chatIs('readable');
+    h.send.mockImplementationOnce(async (request) => ({ type: 'sent', message: { id: 'msg-old', clientNonce: request.id } }));
+    await go([file]);
+    await vi.waitFor(() => expect(pending().files[0].status).toBe('failed'));
+    expect(uploads.map((u) => u.form.get('resourceType'))).toEqual(['ENCRYPTED_ATTACHMENT']);
+    expect(h.attach).not.toHaveBeenCalled();
+    await expectNothingReadable();
+  });
+
+  it('posts nothing from under an unsent row until Retry', async () => {
+    h.send.mockResolvedValueOnce({ type: 'post_failed', status: 500, code: null, message: null, encrypted: true });
+    await go([secret('a'), secret('b')]);
+    await vi.waitFor(() => expect(rows()[0].sendStatus).toBe('failed'));
+    await removeAttachment(pending().clientId, 'f0');
+    expect(h.send).toHaveBeenCalledTimes(1);
+    await retryEncryptedSend(pending().clientId, send);
+    expect(h.send).toHaveBeenCalledTimes(2);
+    expect(refs(1)).toHaveLength(1);
+  });
+
+  it('signing out releases no slot and deletes nothing: there is no message yet', async () => {
+    auto = false;
+    await go([secret()]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    await releaseAllAttachmentSends();
+    expect(uploads[0].aborted).toBe(true);
+    expect(listPendingUploads()).toEqual([]);
+    expect(h.attach).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it('signing out while the message is on its way releases no slot either', async () => {
+    let answer!: (value: unknown) => void;
+    h.send.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await go([secret()]);
+    await vi.waitFor(() => expect(h.send).toHaveBeenCalled());
+    const released = releaseAllAttachmentSends();
+    answer(await posted({ id: 'n' }));
+    await released;
+    expect(h.attach).not.toHaveBeenCalled();
+    expect(h.remove).not.toHaveBeenCalled();
+  });
+
+  it('keeps no copy of a sent file once everything was cleared', async () => {
+    rememberFiles('msg-9', [refs1[0]]);
+    const kept = keepSent(sealedFileId('msg-9', 'f'), 'file', secret());
+    clearFiles();
+    await kept;
+    expect(fileState(sealedFileId('msg-9', 'f'), 'file')).toEqual({ status: 'idle' });
+  });
+});
+
 describe('a readable message whose chat turns on while its files go up', () => {
   /** The message is stored readable, one file is on its way, and the chat turns on. */
   async function midway(text: string, files = [secret()]) {
@@ -529,6 +603,17 @@ describe('a readable message whose chat turns on while its files go up', () => {
     uploads = [];
     auto = true;
   }
+
+  it('uploads nothing readable where it turns on between the message and its files', async () => {
+    chatIs('readable');
+    h.send.mockImplementationOnce(async (request) => {
+      chatIs('encrypted');
+      return { type: 'sent', message: { id: 'msg-old', clientNonce: request.id } };
+    });
+    await go([secret()]);
+    await vi.waitFor(() => expect(pending().files[0].status).toBe('failed'));
+    expect(uploads).toEqual([]);
+  });
 
   it('stops them with words of its own', async () => {
     await midway('words');

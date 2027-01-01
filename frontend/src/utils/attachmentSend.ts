@@ -293,7 +293,7 @@ async function attach(clientId: string, localId: string): Promise<void> {
 async function upload(clientId: string, localId: string): Promise<void> {
   const entry = getPendingUpload(clientId);
   const file = findFile(clientId, localId);
-  if (!entry?.messageId || entry.sealed || !file) return;
+  if (!entry?.messageId || !file) return;
   // Picked for an encrypted chat: it goes nowhere readable
   if (isBound(file.file)) return fail(clientId, localId, new Error(FILE_CHAT_ENCRYPTED));
   const controller = new AbortController();
@@ -488,9 +488,11 @@ async function postEncrypted(clientId: string): Promise<SendMessageResult | null
     // My own copies into the cache, so that the row does not download them
     for (const [i, file] of sent.entries()) {
       const id = sealedFileId(result.messageId, refs[i].id);
-      await keepSent(id, "file", file.file);
       const thumb = file.sealed!.thumb;
-      if (thumb) await keepSent(id, "thumb", thumb);
+      // Only a saved download: a file that can't be read by now is fetched like any other
+      await Promise.all([keepSent(id, "file", file.file), thumb && keepSent(id, "thumb", thumb)]).catch(
+        () => undefined,
+      );
     }
     reconcile();
     forget(clientId);
