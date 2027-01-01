@@ -1,11 +1,19 @@
 /**
  * Files of encrypted messages as the chat's rows show them, decrypted for real in the browser from bytes made here:
- * loaded, asked for, loading and each way of failing.
+ * loaded, asked for, loading and each way of failing. Then the sender's side: the tray, and the tiles of files on
+ * their way into an encrypted message.
  */
-import { useEffect, useState, type JSX } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { e2ee } from '@semaphore-chat/shared';
-import { MessageRow, MessageText, Stack } from '../../kit';
+import { MessageRow, MessageText, Stack, Text } from '../../kit';
+import * as words from '../../data/chat/encryptionWords';
+import { makeThumb } from '../../e2ee/chat/fileUpload';
+import { ChatComposer } from '../../shell/lounge/screens/chat/ChatComposer';
+import type { DropInto } from '../../shell/lounge/screens/chat/composerDrop';
+import { Uploads } from '../../shell/lounge/screens/chat/ChatRow';
+import { EMPTY_MESSAGE_FIELDS, type Message } from '../../types/message.type';
+import { resetPendingUploadsForTests, setPendingUpload, type PendingFile } from '../../utils/pendingUploadStore';
 import { toAttachmentViews, type AttachmentView } from '../../data/chat/messageRowModel';
 import { useAttachmentOpener } from '../../data/chat/useAttachmentOpener';
 import { encryptFile } from '../../e2ee/crypto/file';
@@ -260,3 +268,202 @@ export const TenFiles = story([
     ],
   },
 ]);
+
+// Sending
+
+type Going = Partial<PendingFile> & { name: string };
+
+const pendingFile = ({ name, ...more }: Going, i: number): PendingFile => ({
+  localId: `f${i}`,
+  file: new File(['x'], name),
+  name,
+  size: 4 * MB,
+  mimeType: 'application/pdf',
+  previewUrl: null,
+  status: 'waiting',
+  progress: 0,
+  fileId: null,
+  error: null,
+  ...more,
+});
+
+interface Sent {
+  says: string;
+  files: readonly Going[];
+  /** Files of a message already stored readable; else of one that is posted after them. */
+  stored?: boolean;
+  unsent?: boolean;
+}
+
+function Sending({ rows }: { rows: readonly Sent[] }): JSX.Element {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    resetPendingUploadsForTests();
+    rows.forEach((row, i) =>
+      setPendingUpload({
+        clientId: `pending-story-${i}`,
+        messageId: row.stored ? `story-sent-${i}` : null,
+        hasText: true,
+        sealed: !row.stored,
+        files: row.files.map(pendingFile),
+      }),
+    );
+    setReady(true);
+    return resetPendingUploadsForTests;
+  }, [rows]);
+  const message = (row: Sent, i: number): Message => ({
+    ...EMPTY_MESSAGE_FIELDS,
+    id: row.stored ? `story-sent-${i}` : `pending-story-${i}`,
+    clientId: `pending-story-${i}`,
+    directMessageGroupId: 'story-dm',
+    authorId: 'me',
+    sentAt: new Date().toISOString(),
+    spans: [],
+    attachments: [],
+    reactions: [],
+    ...(row.unsent ? { sendStatus: 'failed' as const } : {}),
+  });
+  return (
+    <OnPalette palette={PALETTES[0]}>
+      <ChatColumn>
+        {ready &&
+          rows.map((row, i) => (
+            <MessageRow
+              key={row.says}
+              author="you"
+              avatarColour="#6FB1F5"
+              time="8:20 PM"
+              state={row.unsent ? 'failed' : row.stored ? undefined : 'pending'}
+              body={<MessageText segments={text(row.says)} />}
+              attachments={
+                row.files.length > 0 ? (
+                  <Stack gap="sm" align="start">
+                    <Uploads message={message(row, i)} />
+                  </Stack>
+                ) : undefined
+              }
+            />
+          ))}
+      </ChatColumn>
+    </OnPalette>
+  );
+}
+
+const sending = (rows: readonly Sent[]) =>
+  defineComponent(bigCommunityScenario, () => <Sending rows={rows} />, { maxWidth: false });
+
+export const Encrypting = sending([
+  {
+    says: 'two at a time, the rest wait',
+    files: [
+      { name: 'the-whole-night.mp4', status: 'encrypting' },
+      { name: `${LONG}.pdf`, status: 'encrypting' },
+      { name: 'friday-plan.pdf' },
+    ],
+  },
+]);
+
+export const UploadingEncrypted = sending([
+  {
+    says: 'one is there, one on its way',
+    files: [
+      { name: 'friday-plan.pdf', status: 'ready', progress: 1 },
+      { name: 'the-whole-night.mp4', status: 'uploading', progress: 0.4 },
+    ],
+  },
+]);
+
+export const FailedToSend = sending([
+  {
+    says: 'one failed, the other waits',
+    files: [
+      { name: 'friday-plan.pdf', status: 'ready', progress: 1 },
+      { name: 'backup.zip', status: 'failed', error: 'Storage quota exceeded' },
+      { name: 'moved-away.txt', status: 'failed', error: words.FILE_UNREADABLE, errorKind: 'gone' },
+    ],
+  },
+  { says: 'the message was not sent', unsent: true, files: [{ name: 'friday-plan.pdf', status: 'ready', progress: 1 }] },
+]);
+
+export const TurnedOnMidway = sending([
+  {
+    says: 'encryption was turned on while these went up',
+    stored: true,
+    files: [
+      { name: 'friday-plan.pdf', status: 'failed', error: words.FILE_CHAT_ENCRYPTED, errorKind: 'plain' },
+      { name: `${LONG}.zip`, status: 'failed', error: words.FILE_CHAT_ENCRYPTED, errorKind: 'plain' },
+    ],
+  },
+]);
+
+export const WaitingToUpload = sending([
+  { says: 'waiting for encryption to be on', unsent: true, files: [{ name: 'friday-plan.pdf' }] },
+]);
+
+export const CanceledDownToText = sending([{ says: 'the file was canceled, the words still go', files: [] }]);
+
+function Tray(): JSX.Element {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const into: DropInto = useRef(null);
+  useEffect(() => {
+    into.current?.([
+      new File(['x'], 'friday-plan.pdf', { type: 'application/pdf' }),
+      new File(['x'], `${LONG}.zip`, { type: 'application/zip' }),
+    ]);
+  }, []);
+  return (
+    <OnPalette palette={PALETTES[0]}>
+      <ChatComposer
+        target={{ kind: 'dm', dmGroupId: 'story-dm' }}
+        me="me"
+        inputRef={input}
+        replyTo={null}
+        onCancelReply={noop}
+        dropInto={into}
+        encrypted={{ label: words.encryptedMessageTo('gracie') }}
+      />
+    </OnPalette>
+  );
+}
+
+export const TrayOfEncryptedChat = defineComponent(bigCommunityScenario, () => <Tray />, { maxWidth: false });
+
+/** What the sender's browser makes of a large picture with see-through parts: its type, size and corner. */
+function Thumbnail(): JSX.Element {
+  const [made, setMade] = useState<{ says: string; url: string } | null>(null);
+  useEffect(() => {
+    let url = '';
+    void (async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1600;
+      canvas.height = 1000;
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = '#6FB1F5';
+      context.fillRect(400, 250, 800, 500);
+      const source = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!), 'image/png'));
+      const thumb = (await makeThumb(new File([source], 'a.png', { type: 'image/png' })))?.thumb;
+      if (!thumb) return setMade({ says: 'none', url: '' });
+      const image = new Image();
+      url = URL.createObjectURL(thumb.blob);
+      image.src = url;
+      await image.decode();
+      context.clearRect(0, 0, 1600, 1000);
+      context.drawImage(image, 0, 0);
+      const corner = context.getImageData(1, 1, 1, 1).data;
+      setMade({ says: `${thumb.blob.type} ${image.naturalWidth}x${image.naturalHeight} corner ${corner.join(',')}`, url });
+    })();
+    return () => URL.revokeObjectURL(url);
+  }, []);
+  return (
+    <OnPalette palette={PALETTES[0]}>
+      {made && (
+        <Stack gap="sm" align="start">
+          <Text>{made.says}</Text>
+          <img src={made.url} alt="" width={320} />
+        </Stack>
+      )}
+    </OnPalette>
+  );
+}
+
+export const MadeThumbnail = defineComponent(bigCommunityScenario, () => <Thumbnail />, { maxWidth: false });
