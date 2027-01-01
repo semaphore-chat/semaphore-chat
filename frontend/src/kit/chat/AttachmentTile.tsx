@@ -226,7 +226,7 @@ const AudioBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Sur
 
 const AudioHead = styled('div')({ display: 'flex', alignItems: 'center', gap: `${tokens.space.md}px`, minWidth: 0 });
 
-const FileButton = styled('button', { shouldForwardProp: transientProps })<{ $on: Surface }>(({ theme, $on }) => {
+const FileButton = styled('button', { shouldForwardProp: transientProps })<{ $on: Surface; $note?: boolean }>(({ theme, $on, $note = false }) => {
   const { palette } = kitTheme(theme);
   return {
     ...pressable(palette),
@@ -243,6 +243,12 @@ const FileButton = styled('button', { shouldForwardProp: transientProps })<{ $on
     textAlign: 'start',
     fontFamily: theme.typography.fontFamily,
     '@media (hover: hover)': { '&:hover': { background: mix(palette.text, tintBase(palette, $on), tokens.state.hover) } },
+    // A note may take two lines: it takes the room of the row's padding for the second, so the row is as tall as
+    // without a note
+    ...($note && {
+      height: `${tokens.space.sm * 2 + tokens.text.body.line + tokens.text.small.line}px`,
+      paddingBlock: 0,
+    }),
   };
 });
 
@@ -308,15 +314,6 @@ const Action = styled('span')(({ theme }) => ({
 
 /** A row's first line with its action at the end. */
 const NameLine = styled('span')({ display: 'flex', alignItems: 'center', gap: `${tokens.space.sm}px`, minWidth: 0 });
-
-/**
- * A row's note may take two lines: it takes the room of the row's padding for the second, so the row is as tall as
- * without a note.
- */
-const NoteRow = styled(FileButton)({
-  height: `${tokens.space.sm * 2 + tokens.text.body.line + tokens.text.small.line}px`,
-  paddingBlock: 0,
-});
 
 const NoteLine = styled(FileDetail)({
   display: '-webkit-box',
@@ -417,7 +414,7 @@ function Tile({
     const label = [name, note === name ? undefined : note, action].filter(Boolean).join(', ');
     // The same elements as the tile without a note, so focus stays on it
     const role = pressable
-      ? { type: 'button' as const, tabIndex, 'aria-busy': busy || undefined, onClick: press }
+      ? { type: 'button' as const, tabIndex, 'aria-busy': busy || undefined, 'aria-disabled': busy || undefined, onClick: press }
       : { as: 'div' as const, role: 'group' };
     if (kind === 'image' || kind === 'video') {
       const box = imageBox(width, height);
@@ -438,7 +435,7 @@ function Tile({
       );
     }
     return (
-      <NoteRow {...role} aria-label={label} $on={on}>
+      <FileButton {...role} aria-label={label} $on={on} $note>
         <Icon name={kind === 'audio' ? 'Music' : 'Paperclip'} size="md" tone="secondary" />
         <FileText aria-hidden="true">
           <NameLine>
@@ -447,7 +444,7 @@ function Tile({
           </NameLine>
           <NoteLine>{note}</NoteLine>
         </FileText>
-      </NoteRow>
+      </FileButton>
     );
   }
   if (!pressable) {

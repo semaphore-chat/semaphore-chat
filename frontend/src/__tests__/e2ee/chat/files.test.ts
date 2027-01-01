@@ -218,6 +218,17 @@ describe('what is kept', () => {
     expect(revoked.mock.calls).toEqual([['blob:1'], ['blob:2']]);
   });
 
+  it.each([
+    ['its type', (ref: NonNullable<ReturnType<typeof refOf>>) => ({ ...ref, mime: 'application/zip' }), true],
+    ['its thumbnail', (ref: NonNullable<ReturnType<typeof refOf>>) => ({ ...ref, thumb: { id: 't', key: ref.key, hash: ref.hash, size: 1 } }), true],
+    ['only its name', (ref: NonNullable<ReturnType<typeof refOf>>) => ({ ...ref, name: 'another.png' }), false],
+  ])('opens a file anew after an edit that changed %s', async (_what, change, anew) => {
+    const [id] = message('m', await storedFile(png(1, 1)));
+    await openFile(id, 'file');
+    rememberFiles('m', [change(refOf(id)!)]);
+    expect(fileUrl(id, 'file')).toBe(anew ? null : 'blob:1');
+  });
+
   it('lets go of the file waiting for a second tap', async () => {
     const share = vi.fn(async () => {
       throw Object.assign(new Error(), { name: 'NotAllowedError' });
@@ -344,15 +355,38 @@ describe('an answer that stops', () => {
   it('fails as a network failure after a while without bytes, however long it took before', async () => {
     const one = await storedFile(new Uint8Array(CHUNK_LEN * 2));
     const [id] = message('m', one);
-    let controller!: ReadableStreamDefaultController<Uint8Array>;
-    served.fetch.mockResolvedValueOnce(new Response(new ReadableStream({ start: (made) => void (controller = made) })));
+    const realTimeout = setTimeout;
+    // One entry each time the app waits for more: only then does the clock go on
+    const waits: ((bytes: Uint8Array) => void)[] = [];
+    served.fetch.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull: (controller) =>
+              new Promise<void>((given) => {
+                waits.push((bytes) => {
+                  controller.enqueue(bytes);
+                  given();
+                });
+              }),
+          },
+          { highWaterMark: 0 },
+        ),
+      ),
+    );
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const opening = openFile(id, 'file');
     const ended = expect(opening).rejects.toEqual(failure('network'));
+    const waiting = async (count: number) => {
+      while (waits.length < count) await new Promise((done) => realTimeout(done, 0));
+      await new Promise((done) => realTimeout(done, 0));
+    };
     for (let n = 0; n < 4; n++) {
+      await waiting(n + 1);
       await vi.advanceTimersByTimeAsync(STALL_MS - 1000);
-      controller.enqueue(one.stored.slice(n * 100, (n + 1) * 100));
+      waits[n](one.stored.slice(n * 100, (n + 1) * 100));
     }
+    await waiting(5);
     await vi.advanceTimersByTimeAsync(STALL_MS - 1000);
     expect(fileState(id, 'file').status).toBe('loading');
     await vi.advanceTimersByTimeAsync(1000);
@@ -372,10 +406,14 @@ describe('an answer that stops', () => {
 });
 
 describe('the budget in bytes', () => {
+  /** Small files that count as large ones. */
+  const countAs = (bytes: number) => vi.spyOn(Blob.prototype, 'size', 'get').mockReturnValue(bytes);
+
   it('applies when a file is released, and not before', async () => {
-    const big = await storedFile(new Uint8Array(MAX_CACHED_BYTES * 0.6), { mime: 'application/zip' });
+    const big = await storedFile(text('a large file'), { mime: 'application/zip' });
     const [first, second] = message('m', big, { ...big, ref: { ...big.ref, id: 'again' } });
     files.set('again', big.stored);
+    countAs(MAX_CACHED_BYTES * 0.6);
     const releases = [holdFile(first, 'file'), holdFile(second, 'file')];
     await openFile(first, 'file');
     await openFile(second, 'file');
@@ -387,17 +425,27 @@ describe('the budget in bytes', () => {
     await tick();
     expect(fileUrl(first, 'file') && fileUrl(second, 'file')).toBeNull();
     expect(revoked).toHaveBeenCalledTimes(1);
-  }, 60_000);
+  });
+
+  it('does not keep a file past the budget by itself that nobody holds', async () => {
+    const [id] = message('m', await storedFile(text('a large file'), { mime: 'application/zip' }));
+    countAs(MAX_CACHED_BYTES + 1);
+    await expect(openFile(id, 'file')).resolves.toBeInstanceOf(Blob);
+    await tick();
+    expect(fileUrl(id, 'file')).toBeNull();
+    expect(revoked).toHaveBeenCalledTimes(1);
+  });
 
   it('keeps a file whose holder is replaced at once', async () => {
-    const [id] = message('m', await storedFile(new Uint8Array(MAX_CACHED_BYTES + 1), { mime: 'application/zip' }));
+    const [id] = message('m', await storedFile(text('a large file'), { mime: 'application/zip' }));
+    countAs(MAX_CACHED_BYTES + 1);
     const release = holdFile(id, 'file');
     await openFile(id, 'file');
     release();
     holdFile(id, 'file');
     await tick();
     expect(fileUrl(id, 'file')).not.toBeNull();
-  }, 60_000);
+  });
 });
 
 describe('the refs kept', () => {
