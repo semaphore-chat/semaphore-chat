@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.19.1] - 2027-01-01
+
+**Security and bug fixes.** Update the server soon: it closes holes that let someone slow down or stop a server from outside.
+
+### ⚠️ Breaking changes / upgrade checklist
+
+- **Update the server.** There are no database migrations, no new environment variables and no proxy changes.
+
+### Security
+
+- The server's WebSocket library (`ws`) is updated to 8.23.4, which closes four denial-of-service holes: CVE-2026-162250, CVE-2026-162251, CVE-2026-162252 and CVE-2026-162253. (#1895)
+- The Linux desktop app's D-Bus libraries have the fix for RUSTSEC-2026-0741: a malformed message from another program on the same desktop could crash the app. (#1894)
+
+### Fixed
+
+- **Android push notifications stay on when the server can't be asked**, for instance right after an app update or while it restarts, and come back by themselves. The notice about a permanent connection goes away once push works again. (#1888)
+
+### Upgrade notes
+
+- Pull the 0.19.1 images and restart the server. The apps update themselves, and can be updated before or after the server.
+
 ## [0.19.0] - 2026-12-28
 
 **Sign in with a code, custom invite links, and several servers in the desktop app.** Sign in on a new device with a QR code or eight-letter code shown by one you are already signed in on, give each community its own readable invite link, pick an entrance sound for voice channels, set each channel's voice quality, and use several servers at once in the desktop app. The desktop capture dialog has a new replay trimmer.
