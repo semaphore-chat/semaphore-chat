@@ -35,6 +35,8 @@ pub(crate) struct Signals {
     questions: Mutex<question::Questions>,
     /// Users whose lists the server said changed, not yet looked at.
     changed: Mutex<BTreeSet<String>>,
+    /// The recovery key being made, until it is on the list.
+    recovery: Mutex<engine::Drafts>,
     /// The keys a device signing in with a code made, until the engine takes them.
     made: Mutex<Option<scan::Made>>,
     /// The device a code of this one signs in, which is let in without a question.
@@ -61,6 +63,7 @@ impl Default for Signals {
             leaving: watch::Sender::new(false),
             questions: Mutex::default(),
             changed: Mutex::default(),
+            recovery: Mutex::default(),
             made: Mutex::default(),
             expected: Mutex::default(),
         }
@@ -88,6 +91,10 @@ impl Signals {
 
     fn questions(&self) -> std::sync::MutexGuard<'_, question::Questions> {
         lock(&self.questions)
+    }
+
+    fn recovery(&self) -> std::sync::MutexGuard<'_, engine::Drafts> {
+        lock(&self.recovery)
     }
 
     fn taps(&self) -> Option<(engine::Key, tap::Taps)> {

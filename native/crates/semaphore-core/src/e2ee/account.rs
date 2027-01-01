@@ -254,6 +254,9 @@ struct FileText {
     /// and starts again from the newest.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     history: BTreeMap<String, HistoryMark>,
+    /// "Later" was said to the offer of a recovery key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    recovery_later: bool,
 }
 
 /// Where the last page of one task's keys ended.
@@ -285,6 +288,7 @@ pub struct Device {
     saves: Option<u64>,
     old: Vec<String>,
     history: BTreeMap<String, HistoryMark>,
+    recovery_later: bool,
     /// The secret store answered with something this build reads, or with nothing.
     secret_read: bool,
     secret: Option<Secret>,
@@ -342,6 +346,15 @@ impl Device {
         }
     }
 
+    pub(crate) fn recovery_later(&self) -> bool {
+        self.recovery_later
+    }
+
+    /// Nothing is stored until [`save`] is carried out.
+    pub(crate) fn set_recovery_later(&mut self) {
+        self.recovery_later = true;
+    }
+
     pub fn old_keys(&self) -> &[OldKey] {
         self.secret.as_ref().map_or(&[], |secret| &secret.old)
     }
@@ -369,6 +382,7 @@ impl Device {
             state: serde_json::to_string(&self.state)
                 .expect("strings, numbers and maps with string keys"),
             history: self.history.clone(),
+            recovery_later: self.recovery_later,
         })
         .expect("strings and numbers");
         Write::File { text, expect }
@@ -398,6 +412,7 @@ pub struct StoredFile {
     registered: Option<Registered>,
     old: Vec<String>,
     history: BTreeMap<String, HistoryMark>,
+    recovery_later: bool,
 }
 
 impl fmt::Debug for StoredFile {
@@ -437,6 +452,7 @@ pub fn read_file(
         registered: file.registered,
         old: file.old,
         history: file.history,
+        recovery_later: file.recovery_later,
     }))
 }
 
@@ -541,6 +557,7 @@ pub fn open(
         saves: Some(file.saves),
         old: file.old,
         history: file.history,
+        recovery_later: file.recovery_later,
         secret_read: secret.is_ok(),
         secret: None,
     };
@@ -601,6 +618,7 @@ fn finish_first(who: &Account, secret: Secret) -> Opening {
         saves: None,
         old: Vec::new(),
         history: BTreeMap::new(),
+        recovery_later: false,
         secret_read: true,
         secret: None,
     };
@@ -692,6 +710,7 @@ pub fn new_keys(
         saves: current.and_then(|device| device.saves),
         old: old_ids,
         history: BTreeMap::new(),
+        recovery_later: current.is_some_and(|device| device.recovery_later),
         secret_read: true,
         secret: None,
     };

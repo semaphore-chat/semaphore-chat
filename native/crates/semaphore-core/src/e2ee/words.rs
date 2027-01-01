@@ -23,6 +23,33 @@ pub fn sending_older_to(device: &str) -> String {
     format!("{SENDING_OLDER}: {device}")
 }
 
+// The recovery key
+pub const LOSS_WARNING: &str = "If you lose all your devices and your recovery key, nobody can bring these messages back for you. Keep a copy of anything important somewhere else.";
+pub const RECOVERY_KEY: &str = "Recovery key";
+pub const RECOVERY_WHAT: &str =
+    "It brings your encrypted messages back if you lose all your devices.";
+pub const RECOVERY_MAKE: &str = "Make a recovery key";
+pub const RECOVERY_MAKE_NEW: &str = "Make a new recovery key";
+pub const LATER: &str = "Later";
+pub const RECOVERY_WRITE_DOWN: &str =
+    "Write this down and keep it somewhere safe. It's shown only once.";
+pub const RECOVERY_HOUSE_KEY: &str = "Keep it like a house key. Whoever finds it and can get into your account can read your encrypted messages.";
+pub const RECOVERY_WROTE_IT: &str = "I wrote it down";
+pub const RECOVERY_CHECK: &str = "Type the last two groups.";
+pub const RECOVERY_MISMATCH: &str = "That doesn't match. Check what you wrote down.";
+pub const RECOVERY_TURNING_ON: &str = "Turning it on…";
+pub const RECOVERY_SAVING: &str = "Adding your older messages. Keep this device until that's done.";
+pub const RECOVERY_ON: &str = "Your recovery key is ready.";
+pub const RECOVERY_REPLACES: &str = "Your old recovery key will stop working. An old copy of the server's data still opens with it.";
+pub const HAVE_RECOVERY_KEY: &str = "You have a recovery key.";
+pub const REMOVE_RECOVERY_KEY: &str = "Remove recovery key";
+pub const RECOVERY_REMOVE_ASK: &str = "Remove your recovery key? If you lose all your devices, your encrypted messages can't be brought back.";
+pub const RECOVERY_ADDED: &str = "Recovery key added. Not you? Remove it and change your password.";
+/// The button of [`RECOVERY_ADDED`].
+pub const SEE_DEVICES: &str = "See my devices";
+/// In place of [`CANT_BE_BROUGHT_BACK`] for someone with a recovery key.
+pub const RECOVERY_LOST_TOO: &str = "If you start over, your recovery key stops working and your encrypted messages can't be brought back.";
+
 pub const NEW_DEVICE: &str = "A new device";
 pub const SIGNED_IN_NOW: &str = "Signed in just now";
 pub const YES_WARNING: &str =
@@ -192,10 +219,18 @@ mod tests {
             SEND_OLDER,
             SENDING_OLDER,
             OLDER_STILL_SENDING,
+            RECOVERY_KEY,
+            HAVE_RECOVERY_KEY,
+            REMOVE_RECOVERY_KEY,
+            RECOVERY_REMOVE_ASK,
+            RECOVERY_ADDED,
+            RECOVERY_LOST_TOO,
         ] {
             let quoted = [format!("'{words}'"), format!("\"{words}\"")];
             assert!(quoted.iter().any(|words| web.contains(words)), "{words}");
         }
+        let chat = include_str!("../../../../../frontend/src/data/chat/encryptionWords.ts");
+        assert!(chat.contains(&format!("'{SEE_DEVICES}'")), "{SEE_DEVICES}");
         // The web builds these two from the sentences above.
         for (made, name) in [
             (send_older_to("${device}"), "SEND_OLDER"),

@@ -20,7 +20,7 @@ use crate::lifecycle::ConnectionState;
 use crate::model::{E2eeAnswer, E2eeBusy, E2eeSignOut};
 
 /// The longest one of a tap's reads may take.
-const TAP_CALL: Duration = Duration::from_secs(4);
+pub(super) const TAP_CALL: Duration = Duration::from_secs(4);
 /// The longest signing out waits for the server, all calls together.
 const SIGN_OUT_SERVER: Duration = Duration::from_secs(5);
 /// The longest one call of signing out may take.
@@ -30,7 +30,7 @@ const TAP_KEYS: Duration = Duration::from_secs(8);
 /// The longest the call that starts a list over may take.
 const START_CALL: Duration = Duration::from_secs(8);
 
-async fn within<T>(
+pub(super) async fn within<T>(
     limit: Duration,
     call: impl Future<Output = Result<T, E2eeCallError>>,
 ) -> Result<T, E2eeCallError> {
@@ -43,7 +43,7 @@ async fn within<T>(
         }))
 }
 
-fn is_conflict(error: &E2eeCallError) -> bool {
+pub(super) fn is_conflict(error: &E2eeCallError) -> bool {
     matches!(error, E2eeCallError::Failed { code, .. } if code.as_deref() == Some("CONFLICT"))
 }
 
@@ -117,7 +117,19 @@ impl Run<'_> {
                 }
             }
             Tap::Dismiss { key } => self.dismiss(&key, &claim).await,
-            Tap::SignOut(choice) => self.sign_out(choice, &claim).await,
+            Tap::SignOut(choice) => {
+                let result = self.sign_out(choice, &claim).await;
+                if matches!(result, E2eeAnswer::Taken | E2eeAnswer::KeptKeys) {
+                    self.core.read(|state| state.e2ee.recovery().clear());
+                }
+                result
+            }
+            Tap::RecoveryMake { shown } => self.recovery_make(shown, &claim).await,
+            Tap::RecoveryConfirm { draft, typed } => {
+                self.recovery_confirm(draft, typed, &claim).await
+            }
+            Tap::RecoveryLater => self.recovery_later(&claim).await,
+            Tap::RecoveryRemove { id } => self.recovery_remove(id, &claim).await,
             Tap::StartOver { password } => self.start_over(password, &claim).await,
         };
         // The screens have what the tap did before it is answered.
@@ -237,7 +249,7 @@ impl Run<'_> {
 
     /// Reads my devices and lists now, and stores what they say. `Err` says whether that was
     /// because the session is over.
-    async fn read_me(&mut self, limit: Duration) -> Result<(), bool> {
+    pub(super) async fn read_me(&mut self, limit: Duration) -> Result<(), bool> {
         if self.suspended() || self.device.is_none() {
             return Err(false);
         }
@@ -402,7 +414,7 @@ impl Run<'_> {
                 .is_some_and(|held| held.state.own().refused.iter().any(|id| id == device))
     }
 
-    fn is_removing(&self, device: &str) -> bool {
+    pub(super) fn is_removing(&self, device: &str) -> bool {
         self.device.as_ref().is_some_and(|held| {
             let removing = &held.state.own().removing;
             removing.iter().any(|removing| removing.device == device)
@@ -549,7 +561,7 @@ impl Run<'_> {
         }
     }
 
-    fn signing_key(&self) -> Option<SigningKey> {
+    pub(super) fn signing_key(&self) -> Option<SigningKey> {
         Some(self.device.as_ref()?.keys()?.signing_key())
     }
 

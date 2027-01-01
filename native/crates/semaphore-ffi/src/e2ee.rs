@@ -7,9 +7,11 @@
 use crate::{Abandoned, SemaphoreCore};
 use semaphore_core::e2ee::{question, words};
 use semaphore_core::model::{
-    E2eeAnswer, E2eeAsk, E2eeBusy, E2eeDevice, E2eeNotice, E2eePhase, E2eeQuestion, E2eeRole,
-    E2eeSignOut, E2eeStep, E2eeStopped, E2eeUnavailable, E2eeView, E2eeWaiting,
+    E2eeAnswer, E2eeAsk, E2eeBusy, E2eeDevice, E2eeNotice, E2eePhase, E2eeQuestion, E2eeRecovery,
+    E2eeRecoveryMade as Made, E2eeRole, E2eeSignOut, E2eeStep, E2eeStopped, E2eeUnavailable,
+    E2eeView, E2eeWaiting, RecoveryText,
 };
+use std::sync::Arc;
 
 #[uniffi::remote(Enum)]
 pub enum E2eeRole {
@@ -87,6 +89,49 @@ pub enum E2eeAnswer {
     NeedsProof { warn: bool },
     WrongPassword,
     ClockWrong,
+    Mismatch,
+}
+
+#[uniffi::remote(Enum)]
+pub enum E2eeRecovery {
+    Unavailable,
+    None { offer: bool },
+    TurningOn,
+    Saving { id: String },
+    On { id: String },
+}
+
+/// A new recovery key, to be shown. Nothing prints it: it is an object, not a string in a record.
+/// Keep it only while its screen is open, and close it then.
+#[derive(uniffi::Object)]
+pub struct E2eeRecoveryKey(RecoveryText);
+
+#[uniffi::export]
+impl E2eeRecoveryKey {
+    /// 8 groups of 4, with dashes.
+    pub fn text(&self) -> String {
+        self.0.as_str().to_owned()
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum E2eeRecoveryMade {
+    Shown {
+        draft: u64,
+        key: Arc<E2eeRecoveryKey>,
+        replaces: bool,
+    },
+    No {
+        answer: E2eeAnswer,
+    },
+}
+
+impl Abandoned for E2eeRecoveryMade {
+    fn abandoned() -> Self {
+        E2eeRecoveryMade::No {
+            answer: E2eeAnswer::Failed,
+        }
+    }
 }
 
 impl Abandoned for E2eeAnswer {
@@ -124,6 +169,8 @@ pub struct E2eeWaiting {
 pub struct E2eeNotice {
     pub key: String,
     pub text: String,
+    pub action: Option<String>,
+    pub danger: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -156,6 +203,7 @@ pub struct E2eeView {
     pub notices: Vec<E2eeNotice>,
     pub line: Option<String>,
     pub can_retry: bool,
+    pub recovery: E2eeRecovery,
 }
 
 /// The fixed words of Settings' rows, signing out and starting over.
@@ -181,6 +229,25 @@ pub struct E2eeWords {
     pub send_older: String,
     pub sending_older: String,
     pub older_still_sending: String,
+    pub loss_warning: String,
+    pub recovery_key: String,
+    pub recovery_what: String,
+    pub recovery_make: String,
+    pub recovery_make_new: String,
+    pub later: String,
+    pub recovery_write_down: String,
+    pub recovery_house_key: String,
+    pub recovery_wrote_it: String,
+    pub recovery_check: String,
+    pub recovery_mismatch: String,
+    pub recovery_turning_on: String,
+    pub recovery_saving: String,
+    pub recovery_on: String,
+    pub recovery_replaces: String,
+    pub have_recovery_key: String,
+    pub remove_recovery_key: String,
+    pub recovery_remove_ask: String,
+    pub recovery_lost_too: String,
 }
 
 #[uniffi::export]
@@ -206,6 +273,25 @@ pub fn e2ee_words() -> E2eeWords {
         send_older: words::SEND_OLDER.to_owned(),
         sending_older: words::SENDING_OLDER.to_owned(),
         older_still_sending: words::OLDER_STILL_SENDING.to_owned(),
+        loss_warning: words::LOSS_WARNING.to_owned(),
+        recovery_key: words::RECOVERY_KEY.to_owned(),
+        recovery_what: words::RECOVERY_WHAT.to_owned(),
+        recovery_make: words::RECOVERY_MAKE.to_owned(),
+        recovery_make_new: words::RECOVERY_MAKE_NEW.to_owned(),
+        later: words::LATER.to_owned(),
+        recovery_write_down: words::RECOVERY_WRITE_DOWN.to_owned(),
+        recovery_house_key: words::RECOVERY_HOUSE_KEY.to_owned(),
+        recovery_wrote_it: words::RECOVERY_WROTE_IT.to_owned(),
+        recovery_check: words::RECOVERY_CHECK.to_owned(),
+        recovery_mismatch: words::RECOVERY_MISMATCH.to_owned(),
+        recovery_turning_on: words::RECOVERY_TURNING_ON.to_owned(),
+        recovery_saving: words::RECOVERY_SAVING.to_owned(),
+        recovery_on: words::RECOVERY_ON.to_owned(),
+        recovery_replaces: words::RECOVERY_REPLACES.to_owned(),
+        have_recovery_key: words::HAVE_RECOVERY_KEY.to_owned(),
+        remove_recovery_key: words::REMOVE_RECOVERY_KEY.to_owned(),
+        recovery_remove_ask: words::RECOVERY_REMOVE_ASK.to_owned(),
+        recovery_lost_too: words::RECOVERY_LOST_TOO.to_owned(),
     }
 }
 
@@ -246,6 +332,10 @@ impl SemaphoreCore {
     pub fn e2ee_retry(&self) {
         self.sync(move |core| core.e2ee_retry());
     }
+
+    pub fn e2ee_recovery_cancel(&self, draft: u64) {
+        self.sync(move |core| core.e2ee_recovery_cancel(draft));
+    }
 }
 
 #[uniffi::export]
@@ -285,6 +375,41 @@ impl SemaphoreCore {
 
     pub async fn e2ee_sign_out(&self, choice: E2eeSignOut) -> E2eeAnswer {
         self.run(move |core| async move { core.e2ee_sign_out(choice).await })
+            .await
+    }
+
+    /// The new key is given once; see `semaphore_core::Core::e2ee_recovery_make`.
+    pub async fn e2ee_recovery_make(&self) -> E2eeRecoveryMade {
+        self.run(move |core| async move {
+            match core.e2ee_recovery_make().await {
+                Made::Shown {
+                    draft,
+                    key,
+                    replaces,
+                } => E2eeRecoveryMade::Shown {
+                    draft,
+                    key: Arc::new(E2eeRecoveryKey(key)),
+                    replaces,
+                },
+                Made::No(answer) => E2eeRecoveryMade::No { answer },
+            }
+        })
+        .await
+    }
+
+    pub async fn e2ee_recovery_confirm(&self, draft: u64, last_groups: String) -> E2eeAnswer {
+        let typed = last_groups.into();
+        self.run(move |core| async move { core.e2ee_recovery_confirm(draft, typed).await })
+            .await
+    }
+
+    pub async fn e2ee_recovery_later(&self) -> E2eeAnswer {
+        self.run(move |core| async move { core.e2ee_recovery_later().await })
+            .await
+    }
+
+    pub async fn e2ee_recovery_remove(&self, id: String) -> E2eeAnswer {
+        self.run(move |core| async move { core.e2ee_recovery_remove(id).await })
             .await
     }
 

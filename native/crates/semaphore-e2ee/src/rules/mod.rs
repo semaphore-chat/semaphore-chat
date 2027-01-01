@@ -970,7 +970,9 @@ impl State {
     }
 
     /// Whether this device may speak for the list.
-    fn vouches(&self) -> bool {
+    /// Whether this device can speak for its list: its keys are readable and nothing puts the
+    /// list in doubt.
+    pub fn vouches(&self) -> bool {
         self.readable_keys() && !self.claimed_me()
     }
 

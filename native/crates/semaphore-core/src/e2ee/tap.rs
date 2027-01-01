@@ -13,7 +13,7 @@ use tokio::time::timeout;
 use zeroize::Zeroizing;
 
 use crate::Core;
-use crate::model::{E2eeAnswer, E2eeSignOut};
+use crate::model::{E2eeAnswer, E2eeRecoveryMade, E2eeSignOut, RecoveryText};
 
 /// How long a tap waits to be claimed; a claimed one is then given as long again to end.
 pub(crate) const TAP_LIMIT: Duration = Duration::from_secs(10);
@@ -87,10 +87,29 @@ pub(crate) enum Tap {
         device: String,
     },
     SignOut(E2eeSignOut),
+    /// The new key goes back by itself, beside the answer.
+    RecoveryMake {
+        shown: oneshot::Sender<Shown>,
+    },
+    /// What was typed is wiped when this is dropped.
+    RecoveryConfirm {
+        draft: u64,
+        typed: Zeroizing<String>,
+    },
+    RecoveryLater,
+    RecoveryRemove {
+        id: String,
+    },
     /// The password is wiped when this is dropped.
     StartOver {
         password: Option<Zeroizing<String>>,
     },
+}
+
+pub(crate) struct Shown {
+    pub draft: u64,
+    pub key: RecoveryText,
+    pub replaces: bool,
 }
 
 pub(crate) struct Tapped {
@@ -166,6 +185,61 @@ impl Core {
     /// "Start over": without a password, asks whether one is needed and whether to warn.
     pub async fn e2ee_start_over(&self, password: Option<Zeroizing<String>>) -> E2eeAnswer {
         self.e2ee_tap(Tap::StartOver { password }, E2eeAnswer::Failed)
+            .await
+    }
+
+    /// "Make a recovery key", also to replace the one there is: gives the new key, which counts
+    /// once its last two groups are typed back ([`Self::e2ee_recovery_confirm`]). Nothing is
+    /// sent or stored. Making again drops the key made before.
+    pub async fn e2ee_recovery_make(&self) -> E2eeRecoveryMade {
+        let (shown, mut key) = oneshot::channel();
+        let tap = Tap::RecoveryMake { shown };
+        let answer = self.e2ee_tap(tap, E2eeAnswer::Failed).await;
+        match key.try_recv() {
+            Ok(Shown {
+                draft,
+                key,
+                replaces,
+            }) => E2eeRecoveryMade::Shown {
+                draft,
+                key,
+                replaces,
+            },
+            Err(_) => E2eeRecoveryMade::No(answer),
+        }
+    }
+
+    /// "I wrote it down", with the key's last two groups. [`E2eeAnswer::Taken`] once the key is
+    /// on my list. [`E2eeAnswer::Underway`]: the server's answer is not known, and it is tried
+    /// again by itself. [`E2eeAnswer::Mismatch`]: other groups. [`E2eeAnswer::Stale`]: the draft
+    /// is gone, or the recovery key it would replace is no longer the one on the list.
+    pub async fn e2ee_recovery_confirm(
+        &self,
+        draft: u64,
+        last_groups: Zeroizing<String>,
+    ) -> E2eeAnswer {
+        let typed = last_groups;
+        self.e2ee_tap(Tap::RecoveryConfirm { draft, typed }, E2eeAnswer::Failed)
+            .await
+    }
+
+    /// Closes the screen of a new key: the draft is wiped and not sent again.
+    pub fn e2ee_recovery_cancel(&self, draft: u64) {
+        self.read(|state| {
+            state.e2ee.recovery().cancel(draft);
+            state.e2ee.wake();
+        });
+    }
+
+    /// "Later": the offer of a recovery key does not come back.
+    pub async fn e2ee_recovery_later(&self) -> E2eeAnswer {
+        self.e2ee_tap(Tap::RecoveryLater, E2eeAnswer::Failed).await
+    }
+
+    /// Takes my recovery key off the list, after the person said so. `id` is the one the view
+    /// names; [`E2eeAnswer::Stale`] for anything else.
+    pub async fn e2ee_recovery_remove(&self, id: String) -> E2eeAnswer {
+        self.e2ee_tap(Tap::RecoveryRemove { id }, E2eeAnswer::Failed)
             .await
     }
 

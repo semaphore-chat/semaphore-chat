@@ -109,7 +109,7 @@ fn head_of(list: &List) -> Option<Head> {
     })
 }
 
-fn device_id(text: &str) -> Option<DeviceId> {
+pub(super) fn device_id(text: &str) -> Option<DeviceId> {
     let id = uuid::Uuid::parse_str(text).ok()?;
     Some(DeviceId::new(id.into_bytes()))
 }
