@@ -141,6 +141,9 @@ impl Run<'_> {
         if self.bad_list {
             return E2eeAnswer::Failed;
         }
+        if remove.as_deref().is_some_and(|id| self.moving_from(id)) {
+            return E2eeAnswer::StillMoving;
+        }
         if !matches!(self.status(), Some(Status::Waiting | Status::Listed)) {
             return E2eeAnswer::Stale;
         }
@@ -316,15 +319,23 @@ impl Run<'_> {
         }
         let device = self.device.as_ref()?;
         let listed = phase == E2eePhase::Listed;
-        let Some(mark) = device.reseal() else {
-            let missing = self.older_missing(&device.state.own().device);
-            let some_missing = missing.filter(|_| listed)?;
-            return Some(E2eeOlder::Back { some_missing });
-        };
-        if self.arriving() {
+        let mark = device.reseal();
+        if mark.is_some() && self.arriving() {
             return Some(E2eeOlder::ComingBack);
         }
-        (self.recovery_on_list().as_deref() == Some(mark)).then_some(E2eeOlder::NeedsRecoveryKey)
+        // Before the moving: what the key holds is what making or removing one can lose.
+        if mark.is_some_and(|mark| self.recovery_on_list().as_deref() == Some(mark)) {
+            return Some(E2eeOlder::NeedsRecoveryKey);
+        }
+        if listed && device.reseal_old() {
+            return Some(E2eeOlder::Moving);
+        }
+        if mark.is_some() {
+            return None;
+        }
+        let missing = self.older_missing(&device.state.own().device);
+        let some_missing = missing.filter(|_| listed)?;
+        Some(E2eeOlder::Back { some_missing })
     }
 
     /// Whether older messages are coming in with a typed key. Held work goes on only when the

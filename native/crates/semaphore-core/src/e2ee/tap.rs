@@ -106,6 +106,11 @@ pub(crate) enum Tap {
     RecoveryRemove {
         id: String,
     },
+    ThatWasMe,
+    UseServerDevices {
+        doubt: String,
+    },
+    SetUpAgain,
     /// The password is wiped when this is dropped.
     StartOver {
         password: Option<Zeroizing<String>>,
@@ -190,6 +195,7 @@ impl Core {
     }
 
     /// "Start over": without a password, asks whether one is needed and whether to warn.
+    /// [`E2eeAnswer::StartOverInBrowser`]: this account has no password to give here.
     pub async fn e2ee_start_over(&self, password: Option<Zeroizing<String>>) -> E2eeAnswer {
         self.e2ee_tap(Tap::StartOver { password }, E2eeAnswer::Failed)
             .await
@@ -289,6 +295,27 @@ impl Core {
     pub async fn e2ee_recovery_remove(&self, id: String) -> E2eeAnswer {
         self.e2ee_tap(Tap::RecoveryRemove { id }, E2eeAnswer::Failed)
             .await
+    }
+
+    /// "That was me", on a device stopped because its list was started over: it gets new keys,
+    /// keeps the old ones, and waits for a yes. [`E2eeAnswer::Taken`] once that is stored.
+    pub async fn e2ee_that_was_me(&self) -> E2eeAnswer {
+        self.e2ee_tap(Tap::ThatWasMe, E2eeAnswer::Failed).await
+    }
+
+    /// "Use the devices the server has now", after the person looked at them. `doubt` is
+    /// [`E2eeView::doubt`](crate::model::E2eeView::doubt) of what was on the screen:
+    /// [`E2eeAnswer::Stale`] if that is no longer so.
+    pub async fn e2ee_use_server_devices(&self, doubt: String) -> E2eeAnswer {
+        self.e2ee_tap(Tap::UseServerDevices { doubt }, E2eeAnswer::Failed)
+            .await
+    }
+
+    /// "Set up again", after the person said so: new keys. Old keys that can be read stay.
+    /// Where the view's way out says `deletes_keys`, the keys this device can't read are
+    /// deleted. [`E2eeAnswer::Failed`] while a store can't be asked.
+    pub async fn e2ee_set_up_again(&self) -> E2eeAnswer {
+        self.e2ee_tap(Tap::SetUpAgain, E2eeAnswer::Failed).await
     }
 
     /// "Try again": asks the secret store and the server anew.

@@ -13,6 +13,7 @@
 //! - `history`: older messages for another device, a request at a time and after everything else.
 //! - `recovery`: making my recovery key and taking it off.
 //! - `recover`: coming back with a typed recovery key.
+//! - `ways`: the ways out of a state in which this device can't go on.
 //! - `taps`: what a person tapped. One at a time; a call under way for a task is given up for it,
 //!   which is as if its answer were lost.
 //!
@@ -44,8 +45,8 @@ use crate::Core;
 use crate::backend::{Backend, E2eeCallError, E2eeSession};
 use crate::lifecycle::ConnectionState;
 use crate::model::{
-    E2eeDevice, E2eeNotice, E2eePhase, E2eeStopped, E2eeUnavailable, E2eeView, SessionState,
-    ViewKey,
+    E2eeDevice, E2eeNotice, E2eePhase, E2eeStopped, E2eeUnavailable, E2eeView, E2eeWayOut,
+    SessionState, ViewKey,
 };
 
 /// The pauses before trying again. After the last one, only something new tries again.
@@ -62,10 +63,12 @@ mod history;
 mod recover;
 mod recovery;
 mod taps;
+mod ways;
 
 use devices::{Session, Waiting};
 pub(super) use recovery::Drafts;
 use taps::{maybe_taken, session_over};
+use ways::Unreadable;
 
 type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -86,6 +89,8 @@ enum RetryKey {
     Sessions,
     /// Older keys for this device, which no task of the rules asks for.
     Reseal,
+    /// Older messages to be moved from this device's earlier keys.
+    Old,
     /// The post of a recovery key whose answer is not known.
     Recovery,
     Task(u64),
@@ -481,6 +486,8 @@ struct Run<'a> {
     problem: Option<E2eeUnavailable>,
     /// The secret store is not to be asked again in this run.
     secret_off: bool,
+    /// Whether the secret never reads.
+    unreadable: Unreadable,
 
     /// My lists as the server last gave them.
     lists: Vec<List>,
@@ -558,6 +565,7 @@ impl Run<'_> {
             if counts.retries != self.asked_again {
                 self.asked_again = counts.retries;
                 self.secret_off = false;
+                self.unreadable = self.unreadable.asked();
                 // A locked store is opened anew, which asks it again.
                 if matches!(self.held, Some(Stop::KeysUnreadable(_))) {
                     self.forget();
@@ -707,6 +715,9 @@ impl Run<'_> {
     async fn read_file(&mut self) -> Result<Option<account::StoredFile>, ()> {
         account::read_file(&self.who, self.store.read_file().await).map_err(|why| {
             self.forget();
+            if matches!(why, Stop::StateUnreadable(_)) {
+                self.unreadable = Unreadable::No;
+            }
             let (problem, again) = stopped(why);
             self.problem = Some(problem);
             if again {
@@ -742,6 +753,11 @@ impl Run<'_> {
         if secret == Err(StoreError::Locked) {
             self.secret_off = true;
         }
+        let failed = match &secret {
+            Err(error) => *error == StoreError::Failed,
+            Ok(text) => text.as_deref().is_some_and(account::damaged_secret),
+        };
+        self.unreadable = self.unreadable.read(failed);
         let Ok(file) = self.read_file().await else {
             return;
         };
@@ -1471,6 +1487,7 @@ impl Run<'_> {
             self.read_waiting(&me.devices);
             self.settle_pending_recovery();
             self.drop_stale_mark().await;
+            self.drop_stale_move().await;
             self.end_stale_start().await;
         }
         stored
@@ -1657,10 +1674,12 @@ impl Run<'_> {
             };
         }
         let Some(device) = &self.device else {
+            let phase = self
+                .problem
+                .map_or(E2eePhase::Starting, E2eePhase::Unavailable);
             return E2eeView {
-                phase: self
-                    .problem
-                    .map_or(E2eePhase::Starting, E2eePhase::Unavailable),
+                phase,
+                ways_out: self.ways_out(phase),
                 ..E2eeView::default()
             };
         };
@@ -1728,7 +1747,19 @@ impl Run<'_> {
                 device.note = Some(words::OLDER_KEEP_OPEN.to_owned());
             }
         }
+        for device in devices.iter_mut().filter(|device| !device.this_device) {
+            if self.moving_from(&device.id) {
+                device.note = Some(words::OLDER_MOVING.to_owned());
+            }
+        }
+        let ways_out = self.ways_out(phase);
+        let doubt = ways_out
+            .contains(&E2eeWayOut::UseServerDevices)
+            .then(|| self.doubt())
+            .flatten();
         E2eeView {
+            ways_out,
+            doubt,
             recovery: self.recovery_view(phase),
             older: self.older_view(phase),
             phase,
@@ -2035,6 +2066,7 @@ impl Core {
             held: None,
             problem: None,
             secret_off: false,
+            unreadable: Unreadable::No,
             lists: Vec::new(),
             sessions: HashMap::new(),
             need_sync: false,

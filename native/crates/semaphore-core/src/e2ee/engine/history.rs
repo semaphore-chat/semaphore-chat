@@ -2,7 +2,8 @@
 //! to it, newest first, a page at a time. For another device they are opened with this device's
 //! keys, as the rules' task asks. For this device itself they are opened with a typed recovery
 //! key; that work has no task, so where it is stays in memory, and it starts from the newest
-//! again when the key is typed again: what was posted is no longer listed.
+//! again when the key is typed again: what was posted is no longer listed. After new keys, what
+//! this device's earlier ones open is moved to the new ones in the same way, by itself.
 //!
 //! One request is under way at a time, and everything else goes first. A page is listed, read in
 //! parts, each sealed as it arrives, and posted; then where it ended is stored. A request given
@@ -61,8 +62,16 @@ struct Goal {
 }
 
 impl Goal {
+    /// Without a task, this device serves itself: with the typed key, or with its earlier
+    /// ones.
     fn retry_key(&self) -> RetryKey {
-        self.task.map_or(RetryKey::Reseal, RetryKey::Task)
+        self.task.map_or(
+            match self.opener {
+                Opener::Recovery => RetryKey::Reseal,
+                Opener::Mine => RetryKey::Old,
+            },
+            RetryKey::Task,
+        )
     }
 }
 
@@ -178,14 +187,27 @@ impl Run<'_> {
     /// has.
     fn own_goal(&self) -> Option<Goal> {
         let device = self.device.as_ref()?;
-        device.reseal()?;
-        let goal = Goal {
-            target: device.state.own().device.clone(),
-            opener: Opener::Recovery,
-            task: None,
-        };
-        (self.retries.due(goal.retry_key()) && self.serves(&goal.target, goal.opener).is_some())
-            .then_some(goal)
+        let recovery = device.reseal().map(|_| Opener::Recovery);
+        let old = device.reseal_old().then_some(Opener::Mine);
+        recovery.into_iter().chain(old).find_map(|opener| {
+            let goal = Goal {
+                target: device.state.own().device.clone(),
+                opener,
+                task: None,
+            };
+            (self.retries.due(goal.retry_key()) && self.serves(&goal.target, opener).is_some())
+                .then_some(goal)
+        })
+    }
+
+    /// Whether the work still has its reason: its task, or for the earlier keys the file saying
+    /// so.
+    fn still_wanted(&self, goal: &Goal) -> bool {
+        match (goal.task, goal.opener) {
+            (Some(task), _) => self.has_task(task),
+            (None, Opener::Mine) => self.device.as_ref().is_some_and(|held| held.reseal_old()),
+            (None, Opener::Recovery) => true,
+        }
     }
 
     /// The first work that can be done now.
@@ -219,8 +241,7 @@ impl Run<'_> {
         // pause keeps its page, unless another can be worked on meanwhile.
         let stays = self.history.work.as_ref().is_some_and(|work| {
             let goal = &work.goal;
-            goal.task.is_none_or(|task| self.has_task(task))
-                && self.serves(&goal.target, goal.opener).is_some()
+            self.still_wanted(goal) && self.serves(&goal.target, goal.opener).is_some()
         });
         let due = (self.history.work.as_ref())
             .is_some_and(|work| self.retries.due(work.goal.retry_key()));
@@ -362,7 +383,7 @@ impl Run<'_> {
             .history
             .work
             .as_ref()
-            .is_some_and(|work| work.goal.task.is_none_or(|task| self.has_task(task)));
+            .is_some_and(|work| self.still_wanted(&work.goal));
         if !stays {
             self.history.work = None;
             return;
@@ -649,9 +670,10 @@ impl Run<'_> {
         let Some(work) = self.history.work.take() else {
             return;
         };
-        if let Opener::Recovery = work.goal.opener {
-            self.recovered(work.missing).await;
-            return;
+        match (task, work.goal.opener) {
+            (_, Opener::Recovery) => return self.recovered(work.missing).await,
+            (None, Opener::Mine) => return self.moved(work.missing).await,
+            (Some(_), Opener::Mine) => {}
         }
         let (Some(task), Some(mut next)) = (task, self.device.clone()) else {
             return;

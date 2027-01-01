@@ -17,6 +17,8 @@ mod recovery_make;
 mod recovery_use;
 #[path = "e2ee/scan.rs"]
 mod scan;
+#[path = "e2ee/ways.rs"]
+mod ways;
 
 use async_trait::async_trait;
 use common::e2ee::*;
@@ -186,6 +188,17 @@ impl E2eeAccountStore for Opened {
         Ok(())
     }
 
+    async fn delete_damaged(&self, text: String) -> Result<(), StoreError> {
+        let mut disk = self.store.disk();
+        if disk.files.get(&self.name).is_some_and(|file| *file != text) {
+            return Err(StoreError::Conflict);
+        }
+        disk.files.remove(&self.name);
+        drop(disk);
+        self.store.log("file.delete_damaged");
+        Ok(())
+    }
+
     async fn read_secret(&self) -> Result<Option<String>, StoreError> {
         self.store.disk().secret_reads += 1;
         let mut prompt = self.store.prompt.subscribe();
@@ -256,6 +269,9 @@ impl Phone {
         *rig.backend.e2ee.server.lock().unwrap() = Some(server.clone());
         *rig.backend.e2ee.session.lock().unwrap() = Some(session(user, sid));
         server.rows.lock().unwrap().sessions.push(sid.to_owned());
+        rig.backend
+            .w3
+            .answer("sign_in_methods", methods(true, true));
         let rig = rig.signed_in().await;
         let (core, stores) = (rig.core.clone(), Arc::new(store.clone()));
         let engine = tokio::spawn(async move { core.drive_e2ee(stores).await });
@@ -305,6 +321,11 @@ impl Phone {
         self.rig.core.ingest(connected());
         self.rig.core.ingest(subscribed());
     }
+}
+
+/// How the account can prove who it is.
+fn methods(password: bool, passwords_on: bool) -> Value {
+    json!({ "hasPassword": password, "passwordSignIn": passwords_on, "provider": null })
 }
 
 fn session(user: &str, sid: &str) -> E2eeSession {

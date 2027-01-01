@@ -330,6 +330,20 @@ impl E2eeAccountStore for AccountStore {
         .await
     }
 
+    async fn delete_damaged(&self, text: String) -> Result<(), StoreError> {
+        self.on_file(move |path| {
+            let Some(stored) = read(path)? else {
+                return Ok(());
+            };
+            if stored != text {
+                return Err(StoreError::Conflict);
+            }
+            std::fs::remove_file(path).map_err(|error| file_failed("removing", &error))?;
+            sync_folder(path.parent().unwrap_or(path))
+        })
+        .await
+    }
+
     async fn read_secret(&self) -> Result<Option<String>, StoreError> {
         self.secret(SecretChange::Read).await
     }

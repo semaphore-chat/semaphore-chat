@@ -10,7 +10,7 @@ use crate::{Kind, Role};
 use std::collections::BTreeMap;
 
 impl List {
-    pub(super) fn head(&self) -> Head {
+    pub fn head(&self) -> Head {
         Head {
             generation: self.generation,
             number: self.entries.len() as u64,

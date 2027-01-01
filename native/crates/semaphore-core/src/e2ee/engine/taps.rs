@@ -26,7 +26,7 @@ const SIGN_OUT_SERVER: Duration = Duration::from_secs(5);
 /// The longest one call of signing out may take.
 const SIGN_OUT_CALL: Duration = Duration::from_secs(3);
 /// The longest the secret store may take for a tap's write.
-const TAP_KEYS: Duration = Duration::from_secs(8);
+pub(super) const TAP_KEYS: Duration = Duration::from_secs(8);
 /// The longest the call that starts a list over may take.
 const START_CALL: Duration = Duration::from_secs(8);
 
@@ -132,6 +132,9 @@ impl Run<'_> {
             Tap::Recover { key, remove } => self.recover(key, remove, &claim).await,
             Tap::RecoveryLater => self.recovery_later(&claim).await,
             Tap::RecoveryRemove { id } => self.recovery_remove(id, &claim).await,
+            Tap::ThatWasMe => self.that_was_me(&claim).await,
+            Tap::UseServerDevices { doubt } => self.use_server_devices(doubt, &claim).await,
+            Tap::SetUpAgain => self.set_up_again(&claim).await,
             Tap::StartOver { password } => self.start_over(password, &claim).await,
         };
         // The screens have what the tap did before it is answered.
@@ -358,6 +361,9 @@ impl Run<'_> {
         if device == own {
             return (E2eeAnswer::Stale, plain);
         }
+        if self.moving_from(&device) {
+            return (E2eeAnswer::StillMoving, words::OLDER_MOVING);
+        }
         // An approval of a code for this device ends with the no.
         if let Some(waiting) = row_of(&self.waiting, &device) {
             let (who, now) = (&self.who, self.core.now_ms());
@@ -423,7 +429,7 @@ impl Run<'_> {
         })
     }
 
-    fn on_list(&self, device: &str) -> bool {
+    pub(super) fn on_list(&self, device: &str) -> bool {
         self.device
             .as_ref()
             .and_then(|held| newest_own(&held.state))
@@ -435,14 +441,18 @@ impl Run<'_> {
 
     /// Older messages that a device was promised and has not been sent.
     fn history_to_send(&self) -> bool {
-        self.device.as_ref().is_some_and(|device| {
-            device.state.own().adding.values().any(|older| *older)
-                || device
-                    .state
-                    .todo()
-                    .iter()
-                    .any(|task| matches!(task.action, Action::SealHistory { .. }))
-        })
+        // Only this device's earlier keys open what is still to be moved.
+        let moving =
+            self.device.as_ref().is_some_and(|d| d.reseal_old()) && self.old_entry_on_list();
+        moving
+            || self.device.as_ref().is_some_and(|device| {
+                device.state.own().adding.values().any(|older| *older)
+                    || device
+                        .state
+                        .todo()
+                        .iter()
+                        .any(|task| matches!(task.action, Action::SealHistory { .. }))
+            })
     }
 
     async fn sign_out(&mut self, choice: E2eeSignOut, claim: &Claim) -> E2eeAnswer {
@@ -811,7 +821,15 @@ impl Run<'_> {
             return E2eeAnswer::Stale;
         }
         let Some(password) = password else {
-            return E2eeAnswer::NeedsProof { warn: self.sealed };
+            // Asked before the password is: an account without one proves itself in a browser.
+            let call = self.backend.auth_methods_controller_methods();
+            return match timeout(TAP_CALL, call).await {
+                Ok(Ok(methods)) if methods.has_password && methods.password_sign_in => {
+                    E2eeAnswer::NeedsProof { warn: self.sealed }
+                }
+                Ok(Ok(_)) => E2eeAnswer::StartOverInBrowser,
+                _ => E2eeAnswer::Failed,
+            };
         };
         self.starting_over = true;
         let sent = self.start_list_over(password, claim).await;

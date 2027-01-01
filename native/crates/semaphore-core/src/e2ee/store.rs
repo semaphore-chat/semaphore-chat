@@ -86,6 +86,10 @@ pub trait E2eeAccountStore: Send + Sync {
     /// `None` for no file; another is [`StoreError::Conflict`], and nothing is written.
     async fn write_file(&self, text: String, expect_saves: Option<u64>) -> Result<(), StoreError>;
     async fn delete_file(&self, expect_saves: u64) -> Result<(), StoreError>;
+    /// Deletes a file that does not read, which has no number to compare. Only if it holds
+    /// exactly `text`, as [`Self::read_file`] gave it; anything else is
+    /// [`StoreError::Conflict`]. No file is done already.
+    async fn delete_damaged(&self, text: String) -> Result<(), StoreError>;
     async fn read_secret(&self) -> Result<Option<String>, StoreError>;
     async fn write_secret(&self, text: String) -> Result<(), StoreError>;
     async fn delete_secret(&self) -> Result<(), StoreError>;
@@ -126,6 +130,7 @@ pub async fn execute(
             Write::DeleteSecret => store.delete_secret().await,
             Write::File { text, expect } => store.write_file(text.clone(), *expect).await,
             Write::DeleteFile { expect } => store.delete_file(*expect).await,
+            Write::DeleteDamaged(text) => store.delete_damaged(text.clone()).await,
         };
         match done {
             Ok(()) => {}
