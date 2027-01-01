@@ -269,6 +269,9 @@ struct FileText {
     /// its new ones.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     reseal_old: bool,
+    /// The person closed what is said once this device's older messages are back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    older_seen: bool,
 }
 
 /// Where the last page of one task's keys ended.
@@ -307,6 +310,7 @@ pub struct Device {
     recovery_later: bool,
     reseal: Option<String>,
     reseal_old: bool,
+    older_seen: bool,
     /// The secret store answered with something this build reads, or with nothing.
     secret_read: bool,
     secret: Option<Secret>,
@@ -332,6 +336,7 @@ impl Device {
             older: BTreeMap::new(),
             recovery_later: false,
             reseal: None,
+            older_seen: false,
             secret_read: true,
             secret: None,
         }
@@ -404,6 +409,28 @@ impl Device {
         self.older.insert(target.to_owned(), missing);
     }
 
+    /// Whether some of this device's own older messages are not coming.
+    pub(crate) fn own_older_missing(&self) -> bool {
+        self.older_missing(&self.state.own().device) == Some(true)
+    }
+
+    /// What this device's own older messages came to, to be said again. Nothing is stored
+    /// until [`save`] is carried out.
+    pub(crate) fn set_own_older(&mut self, missing: bool) {
+        let own = self.state.own().device.clone();
+        self.set_older_missing(&own, missing);
+        self.older_seen = false;
+    }
+
+    pub(crate) fn older_seen(&self) -> bool {
+        self.older_seen
+    }
+
+    /// Nothing is stored until [`save`] is carried out.
+    pub(crate) fn set_older_seen(&mut self) {
+        self.older_seen = true;
+    }
+
     /// The recovery key whose older messages are still to come.
     pub(crate) fn reseal(&self) -> Option<&str> {
         self.reseal.as_deref()
@@ -455,10 +482,15 @@ impl Device {
                     && matches!(&task.action, Action::SealHistory { device } if device == target)
             })
         });
-        // What was sent to a device or key goes with its entry.
+        // What was sent to a device or key goes with its entry. This device's own stays, also
+        // while it waits to be on the list.
+        let own = &self.state.own().device;
         let list =
             (self.state.person(&self.state.own().user)).and_then(|person| person.lists.last());
         self.older.retain(|target, _| {
+            if target == own {
+                return true;
+            }
             let last = list.and_then(|list| {
                 let mut entries = list.entries.iter().rev();
                 entries.find(|entry| entry.device == *target)
@@ -479,6 +511,7 @@ impl Device {
             recovery_later: self.recovery_later,
             reseal: self.reseal.clone(),
             reseal_old: self.reseal_old,
+            older_seen: self.older_seen,
         })
         .expect("strings and numbers");
         Write::File { text, expect }
@@ -512,6 +545,7 @@ pub struct StoredFile {
     recovery_later: bool,
     reseal: Option<String>,
     reseal_old: bool,
+    older_seen: bool,
 }
 
 impl fmt::Debug for StoredFile {
@@ -555,6 +589,7 @@ pub fn read_file(
         recovery_later: file.recovery_later,
         reseal: file.reseal,
         reseal_old: file.reseal_old,
+        older_seen: file.older_seen,
     }))
 }
 
@@ -666,6 +701,7 @@ pub fn open(
         recovery_later: file.recovery_later,
         reseal: file.reseal,
         reseal_old: file.reseal_old,
+        older_seen: file.older_seen,
         secret_read: secret.is_ok(),
         secret: None,
     };
@@ -794,6 +830,10 @@ pub fn new_keys(
         return Err(Refused::TooManyOld);
     }
     let (device_id, seal) = (pair.device(), pair.seal_mark());
+    // Still so under new keys: only a run that finishes with nothing missing ends it.
+    let older = current
+        .filter(|device| keep_old && device.own_older_missing())
+        .map(|_| (device_id.clone(), true));
     let mut next = Device {
         who: who.clone(),
         state: match current {
@@ -811,7 +851,8 @@ pub fn new_keys(
         reseal_old: !old_ids.is_empty(),
         old: old_ids,
         history: BTreeMap::new(),
-        older: BTreeMap::new(),
+        older: older.into_iter().collect(),
+        older_seen: false,
         recovery_later: current.is_some_and(|device| device.recovery_later),
         reseal: current.and_then(|device| device.reseal.clone()),
         secret_read: true,
@@ -822,16 +863,21 @@ pub fn new_keys(
         pairs: std::iter::once(pair).chain(previous.cloned()).collect(),
         old,
     };
-    let expect = Write::Expect { saves: next.saves };
+    let mut steps = vec![must(Write::Expect { saves: next.saves })];
+    // The file as it is, saved once more before the secret changes: a disk with no room
+    // stops this before a new pair is anywhere.
+    if let Some(mut unchanged) = current.filter(|device| device.saves.is_some()).cloned() {
+        steps.push(must(unchanged.file_write()));
+        next.saves = unchanged.saves;
+    }
     let file = next.file_write();
     let after = both.pruned(&next.state, &next.old);
-    let steps = vec![
-        must(expect),
+    steps.extend([
         must(Write::Secret(both.write())),
         must(Write::ReadBack(both.write())),
         must(file),
         must(Write::Secret(after.write())),
-    ];
+    ]);
     next.secret = Some(after);
     Ok(Plan {
         steps,
@@ -948,7 +994,8 @@ fn from_secret(who: &Account, held: &Secret, pair: Pair) -> Result<Plan, Refused
 ///
 /// - The keys of the file's device are not there: new keys, and the state and old keys stay.
 /// - There is no file: new keys beside the ones in the secret, which become old ones.
-/// - The file does not read: it is deleted, and then as with no file.
+/// - The file does not read: it is deleted, and then as with no file. With a secret that fails
+///   for good only the file goes, and the opening that follows says that the keys don't read.
 /// - The secret does not read and `delete_keys` says the person was offered this: the secret is
 ///   deleted. The only way here that destroys a key.
 pub fn set_up_again(
@@ -966,8 +1013,9 @@ pub fn set_up_again(
     let stored = match read_file(who, Ok(file.clone())) {
         Ok(stored) => stored,
         Err(Stop::StateDamaged) => {
-            // A store that can't be asked now says nothing about what would be left.
-            if secret.is_err() || newer {
+            // A store that can't be asked now says nothing about what would be left. One that
+            // fails for good is not waited for.
+            if matches!(&secret, Err(error) if *error != StoreError::Failed) || newer {
                 return Err(failed);
             }
             let mut plan = match held.filter(|held| held.settled) {
