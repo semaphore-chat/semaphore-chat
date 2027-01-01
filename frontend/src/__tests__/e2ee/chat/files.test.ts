@@ -218,6 +218,17 @@ describe('what is kept', () => {
     expect(revoked.mock.calls).toEqual([['blob:1'], ['blob:2']]);
   });
 
+  it.each([
+    ['its type', (ref: NonNullable<ReturnType<typeof refOf>>) => ({ ...ref, mime: 'application/zip' }), true],
+    ['its thumbnail', (ref: NonNullable<ReturnType<typeof refOf>>) => ({ ...ref, thumb: { id: 't', key: ref.key, hash: ref.hash, size: 1 } }), true],
+    ['only its name', (ref: NonNullable<ReturnType<typeof refOf>>) => ({ ...ref, name: 'another.png' }), false],
+  ])('opens a file anew after an edit that changed %s', async (_what, change, anew) => {
+    const [id] = message('m', await storedFile(png(1, 1)));
+    await openFile(id, 'file');
+    rememberFiles('m', [change(refOf(id)!)]);
+    expect(fileUrl(id, 'file')).toBe(anew ? null : 'blob:1');
+  });
+
   it('lets go of the file waiting for a second tap', async () => {
     const share = vi.fn(async () => {
       throw Object.assign(new Error(), { name: 'NotAllowedError' });
@@ -413,6 +424,15 @@ describe('the budget in bytes', () => {
     releases[1]();
     await tick();
     expect(fileUrl(first, 'file') && fileUrl(second, 'file')).toBeNull();
+    expect(revoked).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not keep a file past the budget by itself that nobody holds', async () => {
+    const [id] = message('m', await storedFile(text('a large file'), { mime: 'application/zip' }));
+    countAs(MAX_CACHED_BYTES + 1);
+    await expect(openFile(id, 'file')).resolves.toBeInstanceOf(Blob);
+    await tick();
+    expect(fileUrl(id, 'file')).toBeNull();
     expect(revoked).toHaveBeenCalledTimes(1);
   });
 

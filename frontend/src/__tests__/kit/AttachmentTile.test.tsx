@@ -43,8 +43,20 @@ describe('AttachmentTile', () => {
     rerender(<AttachmentTile kind={kind} name="a.png" width={300} height={200} note="Loading… 4%" busy onOpen={onOpen} />);
     expect(screen.getByRole('button')).toBe(button);
     expect(button).toHaveFocus();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(button);
     expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['image', 'video', 'audio', 'file'] as const)('keeps focus on the %s when a note comes and goes', (kind) => {
+    const tile = <AttachmentTile kind={kind} name="a.png" width={300} height={200} onOpen={() => undefined} />;
+    const { rerender } = renderWithKit(tile);
+    const button = screen.getByRole('button');
+    button.focus();
+    rerender(<AttachmentTile kind={kind} name="a.png" width={300} height={200} note="Loading… 4%" busy onOpen={() => undefined} />);
+    expect(button).toHaveFocus();
+    rerender(tile);
+    expect(button).toHaveFocus();
   });
 
   it('with a note and nothing to press it is no button', () => {

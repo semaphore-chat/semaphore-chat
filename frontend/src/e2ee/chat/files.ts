@@ -166,8 +166,13 @@ function dropCopies(id: string): void {
   dropSharedFile(id);
 }
 
-const sameBytes = (a: e2ee.MessageFileRef, b: e2ee.MessageFileRef) =>
-  a.id === b.id && a.key === b.key && a.hash === b.hash && a.size === b.size;
+type Bytes = Pick<e2ee.MessageFileRef, 'id' | 'key' | 'hash' | 'size'>;
+const sameBytes = (a: Bytes | undefined, b: Bytes | undefined) =>
+  a?.id === b?.id && a?.key === b?.key && a?.hash === b?.hash && a?.size === b?.size;
+
+/** Whether what was decrypted of `a` is still right for `b`: its thumbnail and its type are part of it. */
+const sameFile = (a: e2ee.MessageFileRef, b: e2ee.MessageFileRef) =>
+  sameBytes(a, b) && sameBytes(a.thumb, b.thumb) && plainType(a.mime) === plainType(b.mime);
 
 /** The oldest refs out past the limit, never one of a file that is on screen. */
 function trimRefs(): void {
@@ -204,7 +209,7 @@ export function rememberFiles(messageId: string, files: readonly e2ee.MessageFil
   let dropped = false;
   for (const id of ofMessage.get(messageId) ?? []) {
     const next = named.get(id);
-    if (next && refs.has(id) && sameBytes(refs.get(id)!, next)) continue;
+    if (next && refs.has(id) && sameFile(refs.get(id)!, next)) continue;
     refs.delete(id);
     dropCopies(id);
     dropped = true;
@@ -459,6 +464,8 @@ export function openFile(id: string, part: FilePart, { signal, press = false }: 
       const url = URL.createObjectURL(blob);
       cache.set(key, { blob, state: { status: 'ready', url, type: blob.type } });
       evict(key);
+      // Once the caller has it: one past the budget by itself stays only while held
+      queueMicrotask(() => evict());
       notify();
       resolve(blob);
     } catch (error) {
