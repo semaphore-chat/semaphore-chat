@@ -25,7 +25,7 @@ import { oidcSettings } from '../fixtures/oidcSettings';
 import { E2eeSourceContext } from '../../data/e2eeDevices';
 import { SignOutQuestionHost } from '../../shell/lounge/pieces/signOutConfirm';
 import { useSignOutRequest } from '../../shell/lounge/pieces/signOutRequest';
-import { createFakeE2ee, e2eeDevice, e2eeSnapshot, e2eeWaiting, THIS_DEVICE, type FakeAnswers } from '../fixtures/e2ee';
+import { createFakeE2ee, e2eeDevice, e2eeRecovery, e2eeSnapshot, e2eeWaiting, THIS_DEVICE, type FakeAnswers } from '../fixtures/e2ee';
 import type { E2eeSnapshot } from '../../e2ee/device';
 
 const listRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_PATH)!;
@@ -592,6 +592,32 @@ export const SessionsSignedOutDevice = settingsStory('sessions', {
   e2ee: { snapshot: e2eeSnapshot({ devices: [...readers, e2eeDevice('d-old', null)] }) },
 });
 
+// ── Encrypted chats: the recovery key ──
+
+const withRecoveryKey = e2eeSnapshot({ devices: [...readers, e2eeRecovery('r1')] });
+const askToRemove = { selector: 'button[aria-label="Remove recovery key"]' };
+const recoveryKeyStory = (options: Omit<FakeE2eeStory, 'snapshot'> = {}, story: StoryOptions = {}) =>
+  settingsStory('sessions', { ...story, e2ee: { snapshot: withRecoveryKey, ...options } });
+
+export const SessionsRecoveryKey = recoveryKeyStory();
+export const SessionsRecoveryKeyLight = recoveryKeyStory({}, { mode: 'light' });
+export const SessionsRecoveryKeyRemoveAsk = recoveryKeyStory({}, { click: askToRemove });
+export const SessionsRecoveryKeyRemoving = recoveryKeyStory(
+  { answer: 'never' },
+  { click: askToRemove, extra: <PressLater text="Remove" /> },
+);
+export const SessionsRecoveryKeyRemoveFailed = recoveryKeyStory(
+  { answer: null },
+  { click: askToRemove, extra: <PressLater text="Remove" /> },
+);
+
+/** Another device added a recovery key. */
+export const SessionsRecoveryKeyAdded = settingsStory('sessions', {
+  e2ee: {
+    snapshot: { ...withRecoveryKey, tells: [{ id: 1, what: { type: 'device_added', device: 'r1', by: 'd-desktop' } }] },
+  },
+});
+
 const waitingBrowser = e2eeSnapshot({ phase: 'waiting', devices: [] });
 const methods = ({ password = true, provider = false } = {}) =>
   http.get('/api/auth/methods', () =>
@@ -631,7 +657,7 @@ function StartOverOpen({ password }: { password?: string }): null {
   return null;
 }
 
-const startOverStory = (e2ee: Omit<FakeE2eeStory, 'snapshot'> = {}, password?: string, mode: ModeName = 'dark', ways = methods()) =>
+const startOverStory = (e2ee: Partial<FakeE2eeStory> = {}, password?: string, mode: ModeName = 'dark', ways = methods()) =>
   settingsStory('sessions', {
     mode,
     handlers: [ways],
@@ -649,6 +675,15 @@ export const SessionsStartOverWrongPassword = startOverStory(
   'not-the-password',
 );
 export const SessionsStartOverWorking = startOverStory({ startOver: 'never' }, 'hunter2');
+/** With a recovery key on the list, the apps are named above Start over. */
+const waitingWithKey = e2eeSnapshot({ phase: 'waiting', devices: [e2eeRecovery('r1')] });
+export const SessionsStartOverRecoveryKey = startOverStory({ snapshot: waitingWithKey });
+export const SessionsStartOverRecoveryKeyProvider = startOverStory(
+  { snapshot: waitingWithKey },
+  undefined,
+  'light',
+  methods({ password: false, provider: true }),
+);
 /** A start over that did not go through yet: the button stays. */
 export const SessionsStartingOver = thisBrowser({ phase: 'starting', startingOver: true });
 

@@ -178,6 +178,8 @@ type Tap =
   | { what: 'use_devices'; offer: DevicesOffer; message: string | null }
   /** The one tap that carries text, and only between this browser's tabs. Never logged. */
   | { what: 'send'; request: SendRequest }
+  /** A reaction, sealed and posted as a send is. Its own name: a tab that does not know it does nothing with it. */
+  | { what: 'react'; request: SendRequest }
   /** An unsent message was deleted. */
   | { what: 'drop'; message: string }
   | ChatNote;
@@ -210,6 +212,7 @@ const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
   cancel_turn: true,
   write_readable: true,
   send: true,
+  react: true,
   drop: true,
   open_chat: true,
   headers: true,
@@ -825,6 +828,11 @@ export class DeviceEngine {
     return this.tap({ what: 'send', request });
   }
 
+  /** Store my set of reactions on a message of a DM. */
+  react(request: SendRequest): Promise<TapAnswer | null> {
+    return this.tap({ what: 'react', request });
+  }
+
   useServerDevices(offer: DevicesOffer, message: string | null = null): Promise<TapAnswer | null> {
     return this.tap({ what: 'use_devices', offer, message });
   }
@@ -864,7 +872,7 @@ export class DeviceEngine {
       return Promise.resolve({ type: 'none' });
     }
     // Its steps go into the loop one by one: the loop is not held for the whole send
-    if (tap.what === 'send') {
+    if (tap.what === 'send' || tap.what === 'react') {
       return this.leading ? this.outbox.send(tap.request, until) : Promise.resolve(null);
     }
     const change = (event: Event) => this.change(event, {}, true, until);
@@ -915,7 +923,7 @@ export class DeviceEngine {
     const channel = this.channel;
     if (channel === null || this.stopping.signal.aborted) return Promise.resolve(null);
     // A send waits its turn behind the chat's others, so its answer may take as long as theirs too
-    const chat = tap.what === 'send' ? tap.request.chat : null;
+    const chat = tap.what === 'send' || tap.what === 'react' ? tap.request.chat : null;
     const ahead = chat === null ? 0 : (this.handed.get(chat) ?? 0);
     if (chat !== null) this.handed.set(chat, ahead + 1);
     const request = crypto.randomUUID();
@@ -2459,6 +2467,8 @@ export class DeviceEngine {
       tells,
       startingOver: mine.starting !== null,
       lastingStorage: this.lasting,
+      sendsFiles: true,
+      reacts: true,
       leader: null,
       chats: this.chatViews(state),
       finishingUnknown: finishingUnknown(state),

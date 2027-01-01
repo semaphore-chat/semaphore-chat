@@ -13,6 +13,7 @@ import { SessionsSection } from '../../../../../shell/lounge/screens/settings/Se
 import {
   createFakeE2ee,
   e2eeDevice,
+  e2eeRecovery,
   e2eeSnapshot,
   THIS_DEVICE,
   type FakeE2ee,
@@ -336,5 +337,48 @@ describe('Settings, Sessions', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Start over?' });
     await within(dialog).findByLabelText('Password');
     expect(within(dialog).queryByText(words.CANT_BE_BROUGHT_BACK)).toBeNull();
+  });
+});
+
+describe('starting over with a recovery key', () => {
+  const USE_IT = 'Have a recovery key? Use it in the desktop or Android app.';
+  const open = async (devices: ReturnType<typeof e2eeRecovery | typeof e2eeDevice>[]) => {
+    const source = createFakeE2ee(e2eeSnapshot({ phase: 'waiting', devices }));
+    const { user } = show(source, <SessionsSection />);
+    await user.click(await screen.findByRole('button', { name: words.NO_DEVICES }));
+    return screen.findByRole('dialog', { name: 'Start over?' });
+  };
+
+  it('names the apps above Start over', async () => {
+    const dialog = await open([e2eeRecovery('r1')]);
+    const line = await within(dialog).findByText(USE_IT);
+    const button = within(dialog).getByRole('button', { name: 'Start over' });
+    expect(line.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The key comes first, then what starting over costs
+    const cost = within(dialog).getByText(words.RECOVERY_LOST_TOO);
+    expect(line.compareDocumentPosition(cost) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(dialog).queryByText(words.CANT_BE_BROUGHT_BACK)).toBeNull();
+  });
+
+  it('says nothing of it without one', async () => {
+    const dialog = await open([e2eeDevice('d-desktop', 's-desktop')]);
+    await within(dialog).findByLabelText('Password');
+    expect(within(dialog).queryByText(/recovery key/)).toBeNull();
+  });
+
+  it('names the apps above the button of a sign-in provider too', async () => {
+    server.use(
+      http.get(`${BASE}/auth/methods`, () =>
+        HttpResponse.json({
+          hasPassword: false,
+          passwordSignIn: false,
+          provider: { buttonText: 'Sign in with Authentik', linked: true, label: null },
+        }),
+      ),
+    );
+    const dialog = await open([e2eeRecovery('r1')]);
+    const line = await within(dialog).findByText(USE_IT);
+    const button = within(dialog).getByRole('button', { name: 'Sign in with Authentik' });
+    expect(line.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

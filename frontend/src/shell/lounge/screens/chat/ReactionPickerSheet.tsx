@@ -6,6 +6,7 @@
 import { useCallback, type JSX } from 'react';
 import { pickReaction, type EmojiPick } from '../../../../data/chat/useEmojiPicker';
 import { useMessageActions } from '../../../../data/chat/useMessageActions';
+import { useReactionPress } from './useReactionPress';
 import type { Message } from '../../../../types/message.type';
 import { EmojiPickerSheet } from './EmojiPickerSheet';
 
@@ -29,9 +30,8 @@ export function ReactionPickerSheet({ request, ...rest }: ReactionPickerSheetPro
 }
 
 function PickerFor({ request, me, communityId, touch, onDone }: ReactionPickerSheetProps & { request: ReactionPickerRequest }): JSX.Element {
-  const actions = useMessageActions(request.message, me);
-  const { handleReactionClick } = actions;
-  const onPick = useCallback((pick: EmojiPick) => void handleReactionClick(pickReaction(pick)), [handleReactionClick]);
+  const react = useReactionPress(useMessageActions(request.message, me).handleReactionClick);
+  const onPick = useCallback((pick: EmojiPick) => react(pickReaction(pick)), [react]);
   return (
     <EmojiPickerSheet
       title="Add reaction"

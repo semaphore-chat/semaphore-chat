@@ -3,7 +3,7 @@
  * marked, a sign-out per other device, and "Sign out of all other devices" after a question (Discord's "Log out of all
  * known devices"). Results are toasts.
  */
-import { useEffect, useState, type JSX } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { Alert, Button, IconButton, ListRow, Pill, Stack, Text, useConfirmDestructive, useToasts } from '../../../../kit';
 import { useSessions, type SessionInfo } from '../../../../data/sessions';
@@ -20,6 +20,53 @@ import { SignInMethods } from './SignInMethods';
 function lastActive(session: SessionInfo): string {
   const when = `Active ${formatDistanceToNow(new Date(session.lastUsedAt), { addSuffix: true })}`;
   return session.ipAddress ? `${when} · ${session.ipAddress}` : when;
+}
+
+/**
+ * The recovery key on my list, with its removal, or where to make one. It stays
+ * mounted as the key comes and goes, so a question that is open survives that.
+ */
+function RecoveryKey({ view }: { view: E2eeSnapshot }): JSX.Element {
+  const source = useE2eeSource();
+  const key = view.devices.find((device) => device.role === 'recovery');
+  /** The key the question is about: one that replaces it meanwhile is not removed. */
+  const asked = useRef('');
+  const remove = useConfirmDestructive({
+    title: words.RECOVERY_KEY,
+    description: words.RECOVERY_REMOVE_ASK,
+    confirmLabel: words.REMOVE,
+    run: async () => {
+      const answer = await source.remove([asked.current]);
+      if (answer?.type !== 'done') throw new Error('The recovery key is still on the list');
+    },
+    errorMessage: () => words.FAILED,
+  });
+  return (
+    <>
+      {key ? (
+        <Stack direction="row" gap="sm" wrap>
+          <Text as="p">{words.HAVE_RECOVERY_KEY}</Text>
+          <Button
+            size="sm"
+            variant="soft"
+            aria-label={words.REMOVE_RECOVERY_KEY}
+            loading={key.removing}
+            onClick={() => {
+              asked.current = key.id;
+              remove.request();
+            }}
+          >
+            {words.REMOVE}
+          </Button>
+        </Stack>
+      ) : (
+        <Text as="p" variant="meta" tone="secondary">
+          {words.RECOVERY_IN_APPS}
+        </Text>
+      )}
+      {remove.dialog}
+    </>
+  );
 }
 
 /** What this browser says about its own encrypted chats, under "This device". Nothing while they are off. */
@@ -42,12 +89,7 @@ function ThisBrowser({ view }: { view: E2eeSnapshot }): JSX.Element | null {
         <StartOverDialog startOver={startOver} />
       </Stack>
     );
-  if (view.phase === 'listed' && !view.devices.some((device) => device.role === 'recovery'))
-    return (
-      <Text as="p" variant="meta" tone="secondary">
-        {words.RECOVERY_IN_APPS}
-      </Text>
-    );
+  if (view.phase === 'listed') return <RecoveryKey view={view} />;
   if (view.phase !== 'stopped' && view.phase !== 'unreadable') return null;
   if (view.why === 'too_new')
     return (

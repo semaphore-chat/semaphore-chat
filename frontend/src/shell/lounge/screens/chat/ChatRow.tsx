@@ -66,6 +66,8 @@ import { useMessagePermissions } from '../../../../hooks/useMessagePermissions';
 import { useAuthorColour } from '../../../../data/roleStyles';
 import { useMessageActions } from '../../../../data/chat/useMessageActions';
 import { rowOpen } from '../../../../e2ee/chat/rows';
+import { shownReactions } from '../../../../e2ee/chat/reactions';
+import { useReactionPress } from './useReactionPress';
 import { isSealedFileId } from '../../../../e2ee/chat/files';
 import { SealedAttachment } from './SealedAttachment';
 import { toSegments, type ToSegmentsOptions } from '../../../../data/chat/toSegments';
@@ -89,6 +91,7 @@ import { attachmentAction, useAttachmentBusy, viewableImages, type AttachmentOpe
 import { useIsEditing, type EditingStore } from '../../../../data/chat/editingStore';
 import { usePendingUpload } from '../../../../hooks/usePendingUpload';
 import { removeAttachment, retryAttachment, startAttachmentUploads } from '../../../../utils/attachmentSend';
+import { sealedFileId } from '../../../../e2ee/chat/files';
 import { formatFileSize } from '../../../../utils/format';
 import { isOptimisticMessageId } from '../../../../utils/messageCacheUpdaters';
 import type { PendingFile } from '../../../../utils/pendingUploadStore';
@@ -134,8 +137,6 @@ export interface ChatRowShared {
   openActions(message: Message, request: OpenActionsRequest, anchor?: HTMLElement | null): void;
   /** Not touch-first: rows have the hover toolbar and reactions say who reacted on hover. */
   pointerFirst: boolean;
-  /** An encrypted chat: no reaction is added; one's own can be taken back. */
-  reactionsClosed?: boolean;
   encryption?: RowEncryption;
   /** The toolbar's Reply (quote reply); undefined inside a thread. */
   reply?: (message: Message) => void;
@@ -510,8 +511,11 @@ function Reactions({ message, row }: { message: Message; row: { current: HTMLDiv
   const shared = useShared();
   const announce = useAnnounce();
   const { canReact } = useMessagePermissions({ message, currentUserId: shared.me, communityId: shared.communityId });
-  const { handleReactionClick } = useMessageActions(message, shared.me);
-  const reactions = toReactionViews(message.reactions, shared.me, shared.segments);
+  const react = useReactionPress(useMessageActions(message, shared.me).handleReactionClick);
+  const all = shownReactions(message);
+  const reactions = toReactionViews(all, shared.me, shared.segments);
+  // No reaction is offered on a message that is not open here
+  const open = rowOpen(message);
   if (reactions.length === 0) return null;
   return (
     <>
@@ -524,9 +528,9 @@ function Reactions({ message, row }: { message: Message; row: { current: HTMLDiv
           label={reaction.label}
           count={reaction.count}
           mine={reaction.mine}
-          aria-disabled={!canReact || !shared.writable || (shared.reactionsClosed && !reaction.mine)}
-          onUnavailablePress={() => announce(shared.reactionsClosed ? words.NO_NEW_REACTIONS : "You can't react in this channel")}
-          onToggle={() => void handleReactionClick(reaction.key)}
+          aria-disabled={!canReact || !shared.writable || !open}
+          onUnavailablePress={() => announce(open ? "You can't react in this channel" : words.CANT_REACT)}
+          onToggle={() => react(reaction.key)}
           onShowPeople={() => {
             // Focus comes back to the chip that asked when it had focus, else to the row (a touch long press focuses nothing).
             const active = document.activeElement;
@@ -537,7 +541,7 @@ function Reactions({ message, row }: { message: Message; row: { current: HTMLDiv
         );
         if (!shared.pointerFirst) return chip;
         return (
-          <WhoReacted key={reaction.key} userIds={message.reactions.find((r) => r.emoji === reaction.key)?.userIds} what={reaction.emoji} me={shared.me}>
+          <WhoReacted key={reaction.key} userIds={all.find((r) => r.emoji === reaction.key)?.userIds} what={reaction.emoji} me={shared.me}>
             {chip}
           </WhoReacted>
         );
@@ -593,7 +597,7 @@ function RowToolbar({ message, row }: { message: Message; row: { current: HTMLDi
   const { reply, openThread, openActions, pickReaction } = shared;
   return (
     <>
-      {canReact && !shared.reactionsClosed && <IconButton icon="SmilePlus" size="sm" variant="ghost" label="Add reaction" onClick={() => pickReaction(message, row.current)} />}
+      {canReact && rowOpen(message) && <IconButton icon="SmilePlus" size="sm" variant="ghost" label="Add reaction" onClick={() => pickReaction(message, row.current)} />}
       {reply !== undefined && rowOpen(message) && <IconButton icon="Reply" size="sm" variant="ghost" label="Reply" onClick={() => reply(message)} />}
       {openThread !== undefined && rowOpen(message) && (
         <IconButton icon="MessageSquare" size="sm" variant="ghost" label="Reply in thread" onClick={() => openThread(message, row.current)} />
@@ -619,6 +623,10 @@ function uploadDetail(file: PendingFile, sendFailed: boolean): string {
   switch (file.status) {
     case 'waiting':
       return sendFailed ? "Not uploaded: the message wasn't sent" : 'Waiting to upload…';
+    case 'encrypting':
+      return words.ENCRYPTING;
+    case 'ready':
+      return sendFailed ? 'Not sent' : words.WAITING_TO_SEND;
     case 'attaching':
       return 'Finishing…';
     default:
@@ -627,17 +635,32 @@ function uploadDetail(file: PendingFile, sendFailed: boolean): string {
   }
 }
 
+/** No bar for a file that is not going up: failed, being encrypted, or of an encrypted message that was not sent. */
+function uploadProgress(file: PendingFile, notSent: boolean): number | undefined {
+  if (file.status === 'failed' || file.status === 'encrypting') return undefined;
+  if (notSent && (file.status === 'waiting' || file.status === 'ready')) return undefined;
+  return file.status === 'attaching' ? 100 : Math.round(file.progress * 100);
+}
+
+function uploadError(file: PendingFile): string {
+  if (file.errorKind && file.error) return file.error;
+  return file.error ? `Upload failed: ${file.error}` : 'Upload failed';
+}
+
 /** The files the reader's own message is still uploading: progress, and Retry or Remove when one failed. */
 export function Uploads({ message }: { message: Message }): JSX.Element | null {
   const entry = usePendingUpload(message);
   const isServerMessage = !message.sendStatus && !isOptimisticMessageId(message.id);
   // The message became real without its uploads hearing about it (a late echo): start them now (as the old chat).
   useEffect(() => {
-    if (entry && !entry.messageId && isServerMessage) startAttachmentUploads(entry.clientId, message.id);
-  }, [entry, isServerMessage, message.id]);
+    if (entry && !entry.messageId && isServerMessage) {
+      startAttachmentUploads(entry.clientId, message.id, !!message.sealed || !!message.sealedState);
+    }
+  }, [entry, isServerMessage, message.id, message.sealed, message.sealedState]);
   if (!entry) return null;
   const attached = new Set((message.attachments ?? []).map((a) => a.id));
-  const files = entry.files.filter((f) => f.status !== 'done' && !(f.fileId && attached.has(f.fileId)));
+  const shown = (fileId: string) => attached.has(fileId) || attached.has(sealedFileId(message.id, fileId));
+  const files = entry.files.filter((f) => f.status !== 'done' && !(f.fileId && shown(f.fileId)));
   if (files.length === 0) return null;
   const sendFailed = message.sendStatus === 'failed';
   return (
@@ -649,12 +672,18 @@ export function Uploads({ message }: { message: Message }): JSX.Element | null {
           name={file.name}
           detail={uploadDetail(file, sendFailed)}
           src={file.previewUrl && file.mimeType.startsWith('image/') ? file.previewUrl : undefined}
-          progress={file.status === 'failed' ? undefined : file.status === 'attaching' ? 100 : Math.round(file.progress * 100)}
-          error={file.status === 'failed' ? (file.error ? `Upload failed: ${file.error}` : 'Upload failed') : undefined}
-          onRetry={file.status === 'failed' ? () => void retryAttachment(entry.clientId, file.localId) : undefined}
+          progress={uploadProgress(file, sendFailed && !!entry.sealed)}
+          error={file.status === 'failed' ? uploadError(file) : undefined}
+          onRetry={
+            file.status === 'failed' && file.errorKind !== 'gone'
+              ? () => void retryAttachment(entry.clientId, file.localId)
+              : undefined
+          }
           // Only where `removeAttachment` acts.
           onRemove={
-            file.status === 'failed' || file.status === 'uploading'
+            file.status === 'failed' ||
+            file.status === 'uploading' ||
+            (entry.sealed && file.status !== 'attaching')
               ? () => void removeAttachment(entry.clientId, file.localId)
               : undefined
           }
@@ -995,7 +1024,7 @@ function ChatRowBody({
             </Stack>
           ) : undefined
         }
-        reactions={!view.optimistic && message.reactions.length > 0 ? <Reactions message={message} row={rowRef} /> : undefined}
+        reactions={!view.optimistic && shownReactions(message).length > 0 ? <Reactions message={message} row={rowRef} /> : undefined}
         footer={
           // Only marks need a column: alone, the line stands in the slot itself and the row keeps its height
           marks.length > 0 ? (

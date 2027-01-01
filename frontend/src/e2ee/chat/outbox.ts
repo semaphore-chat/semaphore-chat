@@ -18,6 +18,7 @@ import {
   chat as chatOf,
   draft as draftOf,
   keyMade,
+  mode as modeOf,
   outgoing,
   own,
   release,
@@ -33,7 +34,7 @@ import {
   type Unsaved,
 } from '../rules';
 import { keepKey, openKeyOf, type OpenKey } from './keyCache';
-import { editDm, postDm, type DmBody, type PostReply } from './post';
+import { editDm, postDm, putReaction, type DmBody, type PostReply } from './post';
 
 /** How long a send that got no answer waits for a new connection before it is tried once more. */
 export const RECONNECT_WAIT_MS = 5_000;
@@ -43,6 +44,8 @@ export const RECORDS_WAIT_MS = 10_000;
 export const MAX_RETRY_AFTER_MS = 10_000;
 /** How often the gate is asked again for one send, at most. */
 const MAX_ROUNDS = 6;
+/** How long dropping a reaction's draft waits for its turn. */
+const DONE_MS = 5_000;
 
 export interface SendRequest {
   /** The DM and its other member, as the app knows it. */
@@ -53,6 +56,8 @@ export interface SendRequest {
   readonly spans: readonly Span[];
   readonly replyToId: string | null;
   readonly pendingAttachments: number;
+  /** A new message's files, already uploaded encrypted. They only go into a sealed message. */
+  readonly files?: readonly e2ee.MessageFileRef[];
   /** What the screen was drawn with. */
   readonly seen: Seen;
   /** The same message was tried before. */
@@ -65,6 +70,11 @@ export interface SendRequest {
     /** The attachment ids a readable edit keeps. */
     readonly attachments?: readonly string[];
   } | null;
+  /**
+   * My whole set of reactions on a message, as it is to be stored. With this, `id` is only the draft's: it passes
+   * the gate as a message does, and nothing else of the request is written.
+   */
+  readonly reaction?: { readonly message: string; readonly emoji: readonly string[]; readonly revision: number };
 }
 
 export type SendBlocked =
@@ -90,6 +100,10 @@ export type SendAnswer =
   | { readonly type: 'saved'; readonly sealed: string; readonly revision: number }
   /** An edit of a sealed message that another of my devices edited: what is stored now. */
   | { readonly type: 'conflict'; readonly sealed: string; readonly revision: number }
+  /** My set of reactions is stored. */
+  | { readonly type: 'reacted'; readonly sealed: string; readonly revision: number }
+  /** Another revision of my set is stored: what it is, or null for none. */
+  | { readonly type: 'reaction_stale'; readonly sealed: string | null; readonly revision: number }
   | { readonly type: 'other_person' };
 
 export interface OutboxHost {
@@ -124,13 +138,17 @@ function contentSpan(span: Span): e2ee.MessageSpan {
   ) as unknown as e2ee.MessageSpan;
 }
 
-function contentOf(request: SendRequest): e2ee.MessageContent {
+function contentOf(
+  request: Pick<SendRequest, 'spans' | 'replyToId' | 'files' | 'edit' | 'reaction'>,
+): e2ee.MessageContent {
+  if (request.reaction) return { kind: 'reactions', emoji: [...request.reaction.emoji] };
+  const files = request.edit ? request.edit.files : request.files;
   return {
     kind: 'message',
     body: {
       spans: request.spans.map(contentSpan),
       ...(request.replyToId ? { replyTo: request.replyToId } : {}),
-      ...(request.edit?.files?.length ? { files: [...request.edit.files] } : {}),
+      ...(files?.length ? { files: [...files] } : {}),
     },
   };
 }
@@ -141,12 +159,32 @@ const fits = (content: e2ee.MessageContent) => {
   return json !== null && e2ee.padMessageContent(json) !== null;
 };
 
-/** Whether a message with these spans can be sealed: the one rule of the counter and the send. */
-export const fitsEncrypted = (spans: readonly Span[], replyToId: string | null): boolean =>
-  fits({
-    kind: 'message',
-    body: { spans: spans.map(contentSpan), ...(replyToId ? { replyTo: replyToId } : {}) },
-  });
+/** The most a file's entry can take once it is uploaded: its ids, keys and measures are not known before. */
+function largestRef(file: File, index: number): e2ee.MessageFileRef {
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const key = b64(new Uint8Array(32));
+  const drawn = /^(image|video)\//i.test(file.type);
+  return {
+    id: id(2 * index),
+    key,
+    hash: key,
+    name: e2ee.cleanFileName(file.name),
+    mime: file.type || 'application/octet-stream',
+    size: file.size,
+    ...(drawn ? { width: 99_999, height: 99_999, thumb: { id: id(2 * index + 1), key, hash: key, size: 9_999_999 } } : {}),
+  };
+}
+
+/** Whether a message with these spans and files can be sealed: the one rule of the counter and the send. */
+export const fitsEncrypted = (spans: readonly Span[], replyToId: string | null, files: readonly File[] = []): boolean =>
+  fits(
+    contentOf({
+      spans,
+      replyToId,
+      files: files.map(largestRef),
+      edit: null,
+    }),
+  );
 
 type Made = OpenKey & { readonly ref: string };
 /** `stale`: ask the gate again; `again`: the same; else how it ended. */
@@ -181,7 +219,10 @@ export class Outbox {
     const before = this.tails.get(request.chat) ?? Promise.resolve();
     // Its time counts from its turn: waiting behind others takes none of it
     const time = until - Date.now();
-    const result = before.then(() => this.run(request, Date.now() + time));
+    const result = before.then(() => this.run(request, Date.now() + time)).finally(() =>
+      // A reaction leaves no draft behind, however it ended
+      request.reaction ? this.change(Date.now() + DONE_MS, { type: 'done', message: request.id }) : undefined,
+    );
     const tail: Promise<unknown> = result
       .catch(() => {})
       .then(() => {
@@ -224,6 +265,7 @@ export class Outbox {
 
     let waited = false;
     let limited = false;
+    let looked = false;
     // Once sealed, or refused as encrypted, whatever a later round says of it
     let bound = false;
     /** Grows where the stored revision turns out to be an earlier save of this edit. */
@@ -234,13 +276,22 @@ export class Outbox {
         if (gate === null) return null;
         const encrypted = draftOf(host.state()!, id)?.encrypted === true;
         const restarts = seenOf(host.state()!, chat, request.with).restarts;
-        return { gate, encrypted, restarts };
+        // A message is asked about this by the screen; a reaction answers no question for the person
+        const asks = !!request.reaction && modeOf(host.state()!, chat).type === 'asked';
+        return { gate, encrypted, restarts, asks };
       });
       if (asked === null) return null;
       const { gate } = asked;
       let { encrypted } = asked;
+      if (asked.asks) return { type: 'blocked', blocked: { why: 'could_not_send' }, encrypted: true };
       if (gate.kind === 'blocked') {
         const why = gate.blocked;
+        // The server said the chat is encrypted before this device read why
+        if (request.reaction && why.why === 'no_record' && !looked) {
+          looked = true;
+          if (!(await this.refreshed(request, until))) return null;
+          continue;
+        }
         const blocked: SendBlocked =
           why.why === 'started_over' ? { ...why, count: new Map(Object.entries(asked.restarts)).get(why.user) ?? 0 } : why;
         return { type: 'blocked', blocked, encrypted: encrypted || bound };
@@ -272,10 +323,16 @@ export class Outbox {
         key = made;
         const bytes = request.edit
           ? await this.editBytes(request, key, content, revision)
-          : await this.seal(request, key, content, 0);
+          : await this.seal(request, key, content, request.reaction?.revision ?? 0);
         if (bytes === null) return refuse('too_long');
-        body = { kind: 'sealed', bytes };
+        const attachments = request.edit
+          ? []
+          : (request.files ?? []).flatMap((file) => (file.thumb ? [file.id, file.thumb.id] : [file.id]));
+        body = { kind: 'sealed', bytes, ...(attachments.length > 0 ? { attachments } : {}) };
       } else {
+        if (request.files?.length) return refuse('files');
+        // A sealed set never goes readable
+        if (request.reaction) return refuse('no_edit');
         body = { kind: 'readable', spans: request.spans, pendingAttachments: request.pendingAttachments };
       }
 
@@ -283,6 +340,10 @@ export class Outbox {
       const posted = await host.step(until, async (): Promise<{ reply: Promise<PostReply> } | 'again'> => {
         const leave = release(host.state()!, plan, Math.floor(Date.now() / 1000));
         if (!leave.ok || leave.release.key() !== (key?.ref ?? null)) return 'again';
+        if (request.reaction) {
+          const target = { user: host.userId, message: request.reaction.message };
+          return { reply: putReaction(leave.release, target, body) };
+        }
         const reply = request.edit
           ? editDm(
               leave.release,
@@ -300,6 +361,9 @@ export class Outbox {
       if (reply.ok) {
         if (request.edit) this.edits.delete(request.edit.message);
         await this.change(until, { type: 'done', message: id });
+        if (request.reaction && body.kind === 'sealed') {
+          return { type: 'reacted', sealed: body.bytes, revision: request.reaction.revision };
+        }
         return { type: 'sent', message: reply.message };
       }
       const words = (reply.body as { message?: unknown } | null)?.message;
@@ -330,6 +394,16 @@ export class Outbox {
         await this.change(until, { type: 'refused', message: id, why });
         if (!(await this.refreshed(request, until))) return null;
         continue;
+      }
+      if (code === 'E2EE_REVISION_STALE' && request.reaction) {
+        const stored = reply.body as { sealed?: unknown; revision?: unknown } | null;
+        return typeof stored?.revision === 'number'
+          ? {
+              type: 'reaction_stale',
+              sealed: typeof stored.sealed === 'string' ? stored.sealed : null,
+              revision: stored.revision,
+            }
+          : failed;
       }
       if (code === 'E2EE_REVISION_STALE') {
         const stored = reply.body as { sealed?: unknown; revision?: unknown } | null;
@@ -518,7 +592,7 @@ export class Outbox {
     revision: number,
   ): Promise<string | null> {
     const keys = this.host.keys();
-    const target = request.edit?.message ?? request.id;
+    const target = request.reaction?.message ?? request.edit?.message ?? request.id;
     const message = uuid(target) as e2ee.MessageId | null;
     if (!keys || !message) return null;
     const sealed = await sealMessage(

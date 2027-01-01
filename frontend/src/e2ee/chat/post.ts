@@ -8,10 +8,15 @@
  */
 import { ClientEvents } from '@semaphore-chat/shared';
 import type { Socket } from 'socket.io-client';
-import { messagesControllerCreateDirectMessage, messagesControllerUpdate } from '../../api-client/sdk.gen';
+import {
+  messagesControllerCreateDirectMessage,
+  messagesControllerSetSealedReaction,
+  messagesControllerUpdate,
+} from '../../api-client/sdk.gen';
 import type { CreateMessageSpanDto, MessageDto, UpdateMessageDto } from '../../api-client/types.gen';
 import type { Span } from '../../types/message.type';
 import { logger } from '../../utils/logger';
+import { FILE_CHAT_ENCRYPTED } from '../../data/chat/encryptionWords';
 import { emitSend, type SendResult } from '../../utils/sendAck';
 import { getAccessTokenUserId } from '../../utils/tokenService';
 import type { ChatView } from '../device/snapshot';
@@ -23,7 +28,8 @@ export const POST_MS = 10_000;
 
 export type DmBody =
   | { readonly kind: 'readable'; readonly spans: readonly Span[]; readonly pendingAttachments: number }
-  | { readonly kind: 'sealed'; readonly bytes: string };
+  /** `attachments`: the ids of a new message's encrypted uploads, which the post takes. */
+  | { readonly kind: 'sealed'; readonly bytes: string; readonly attachments?: readonly string[] };
 
 export type PostReply =
   | { readonly ok: true; readonly message: MessageDto }
@@ -37,7 +43,7 @@ export type PostReply =
 
 /** Something else than text was about to go into a chat that is, or may be, encrypted. */
 export class ChatEncryptedError extends Error {
-  constructor(message = "Photos and files can't be sent in encrypted chats yet.") {
+  constructor(message = FILE_CHAT_ENCRYPTED) {
     super(message);
     this.name = 'ChatEncryptedError';
   }
@@ -105,8 +111,12 @@ export function postDm(
         clientNonce: id,
         ...quote,
         ...(payload.kind === 'sealed'
-          ? // A sealed message has no readable fields
-            ({ sealed: payload.bytes } as { sealed: string; spans: CreateMessageSpanDto[]; attachments: string[] })
+          ? // A sealed message has no readable fields; its files are named by id alone
+            ({ sealed: payload.bytes, ...(payload.attachments ? { attachments: [...payload.attachments] } : {}) } as {
+              sealed: string;
+              spans: CreateMessageSpanDto[];
+              attachments: string[];
+            })
           : { spans: spanDtos(payload.spans), attachments: [], pendingAttachments: payload.pendingAttachments }),
       },
       signal,
@@ -128,6 +138,19 @@ export function editDm(
       : { spans: spanDtos(payload.spans), ...(attachments ? { attachments: [...attachments] } : {}) };
   return rest(leave instanceof ReadableLeave ? null : target.user, (signal) =>
     messagesControllerUpdate({ path: { id: target.message }, body: update, signal }),
+  );
+}
+
+/** My whole sealed set of reactions on a message, in place of the one stored. */
+export function putReaction(
+  leave: Release,
+  target: { readonly user: string; readonly message: string },
+  body: DmBody,
+): Promise<PostReply> {
+  const payload = writePayload(leave, body);
+  if (payload.kind !== 'sealed') throw new TypeError('a reaction set goes sealed');
+  return rest(target.user, (signal) =>
+    messagesControllerSetSealedReaction({ path: { id: target.message }, body: { sealed: payload.bytes }, signal }),
   );
 }
 

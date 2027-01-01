@@ -20,7 +20,7 @@ export interface ChatKind {
   readonly others: number;
 }
 
-/** Encrypted, or turning so: files, GIFs and new reactions are not possible then. */
+/** Encrypted, or turning so: GIFs and new reactions are not possible then. */
 export const encryptedChat = (view: ChatView | null | undefined): boolean =>
   !!view && (view.mode !== 'readable' || view.turning === 'on');
 
@@ -354,9 +354,6 @@ export function unsentFor(
       const text = why === 'forked' ? deviceWords.DISAGREE : words.STARTED_OVER_ELSEWHERE;
       return { text, actions: ['retry'] };
     }
-    // Nothing but Delete would help
-    case 'files':
-      return { text: words.NO_FILES, actions: [] };
     default:
       return null;
   }

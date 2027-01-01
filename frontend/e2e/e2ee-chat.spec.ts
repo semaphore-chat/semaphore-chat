@@ -228,4 +228,53 @@ test.describe('An encrypted chat', () => {
     await a.context.close();
     await b.context.close();
   });
+
+  test('takes reactions, seen by both people and my other device, and after a reload', async ({ browser, request }) => {
+    const { one, two, chat, a, b } = await encryptedPair(browser, request);
+    const second = await openSession(browser, one, WIDE);
+    await phase(second.page).toBe('waiting');
+    const yes = a.page.getByRole('dialog', { name: 'New sign-in. Is this you?' }).getByRole('button', { name: "Yes, that's me" });
+    await expect(yes).not.toHaveAttribute('aria-disabled', 'true', EVENTUAL);
+    await yes.click();
+    await phase(second.page).toBe('listed');
+    await second.page.goto(`/#/direct-messages/${chat}`);
+    await write(a.page, two.username, 'damson jelly');
+    for (const page of [b.page, second.page]) await expect(row(page, 'damson jelly')).toBeVisible(EVENTUAL);
+
+    /** What is sent for a reaction. */
+    const sent: string[] = [];
+    for (const page of [a.page, b.page]) {
+      page.on('request', (one) => {
+        if (one.url().includes('reaction')) sent.push(`${one.method()} ${one.url()} ${one.postData() ?? ''}`);
+      });
+    }
+    const chip = (page: Page, count: number) =>
+      row(page, 'damson jelly').getByRole('button', { name: `👍 reaction, ${count}`, exact: true });
+    const pages = [a.page, b.page, second.page];
+
+    await row(b.page, 'damson jelly').hover();
+    await row(b.page, 'damson jelly').getByRole('button', { name: 'More actions' }).click();
+    await b.page.getByRole('menu').getByLabel('React with thumbs up').click();
+    for (const page of pages) await expect(chip(page, 1)).toBeVisible(EVENTUAL);
+    await chip(a.page, 1).click();
+    for (const page of pages) await expect(chip(page, 2)).toBeVisible(EVENTUAL);
+    await expect(chip(second.page, 2)).toHaveAttribute('aria-pressed', 'true');
+
+    // Taken back from my other device
+    await chip(second.page, 2).click();
+    for (const page of pages) await expect(chip(page, 1)).toBeVisible(EVENTUAL);
+    await expect(chip(a.page, 1)).toHaveAttribute('aria-pressed', 'false');
+
+    for (const page of pages) {
+      await page.reload();
+      await expect(chip(page, 1)).toBeVisible(EVENTUAL);
+    }
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.join('\n')).toContain('sealed-reaction');
+    expect(decodeURIComponent(sent.join('\n'))).not.toContain('👍');
+
+    await second.context.close();
+    await a.context.close();
+    await b.context.close();
+  });
 });

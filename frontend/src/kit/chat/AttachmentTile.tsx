@@ -234,6 +234,8 @@ const FileButton = styled('button', { shouldForwardProp: transientProps })<{ $on
     alignItems: 'center',
     gap: `${tokens.space.md}px`,
     width: '100%',
+    // A long name is cut rather than widening the row past what stands beside it (Remove)
+    minWidth: 0,
     maxWidth: `${IMAGE_MAX.width}px`,
     boxSizing: 'border-box',
     padding: `${tokens.space.sm}px ${tokens.space.md}px`,

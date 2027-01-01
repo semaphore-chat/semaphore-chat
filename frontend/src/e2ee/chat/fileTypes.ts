@@ -105,22 +105,31 @@ function jpegSize(head: Uint8Array, view: DataView): Size | null {
   return null;
 }
 
-/** The screen's size, or the first frame's where that is larger. */
+/** The screen, grown to fit every frame in the bytes given. Null where there is no frame. */
 function gifSize(head: Uint8Array, view: DataView): Size | null {
   if (head.length < 13) return null;
   const table = (flags: number) => (flags & 0x80 ? 3 * 2 ** ((flags & 0x07) + 1) : 0);
-  const screen = { width: view.getUint16(6, true), height: view.getUint16(8, true) };
+  const size = { width: view.getUint16(6, true), height: view.getUint16(8, true) };
+  let frames = 0;
+  const skipBlocks = (from: number) => {
+    let next = from;
+    while (next < head.length && head[next] !== 0) next += head[next] + 1;
+    return next + 1;
+  };
   let at = 13 + table(head[10]);
   while (at + 10 <= head.length) {
-    if (head[at] === 0x2c) {
-      return largest(screen, { width: view.getUint16(at + 5, true), height: view.getUint16(at + 7, true) });
+    if (head[at] === 0x21) {
+      at = skipBlocks(at + 2);
+      continue;
     }
-    if (head[at] !== 0x21) return null;
-    at += 2;
-    while (at < head.length && head[at] !== 0) at += head[at] + 1;
-    at += 1;
+    if (head[at] !== 0x2c) break;
+    frames += 1;
+    size.width = Math.max(size.width, view.getUint16(at + 1, true) + view.getUint16(at + 5, true));
+    size.height = Math.max(size.height, view.getUint16(at + 3, true) + view.getUint16(at + 7, true));
+    // Its colors, the code size, then its data
+    at = skipBlocks(at + 10 + table(head[at + 9]) + 1);
   }
-  return null;
+  return frames > 0 ? size : null;
 }
 
 function webpSize(head: Uint8Array, view: DataView): Size | null {

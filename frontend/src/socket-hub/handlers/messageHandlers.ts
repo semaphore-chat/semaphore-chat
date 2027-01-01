@@ -9,6 +9,7 @@ import type {
   MessageUnpinnedPayload,
   ThreadReplyCountUpdatedPayload,
   ReadReceiptUpdatedPayload,
+  SealedReactionChangedPayload,
 } from '@semaphore-chat/shared';
 import type { MessagesInfiniteData } from '../../utils/messageCacheUpdaters';
 import type {
@@ -39,7 +40,8 @@ import { needsOpener, openerGeneration, openMessages } from '../../e2ee/chat/ope
 import { forgetFiles } from '../../e2ee/chat/files';
 import { dropOpened } from '../../e2ee/chat/openedStore';
 import { unopened } from '../../e2ee/chat/rows';
-import type { Message } from '../../types/message.type';
+import { mergeSets } from '../../e2ee/chat/reactions';
+import { EMPTY_MESSAGE_FIELDS, type Message } from '../../types/message.type';
 
 /**
  * A write into a DM's caches, after those of the events before it. With nothing waiting to be opened it happens
@@ -220,6 +222,25 @@ export const handleReactionRemoved: SocketEventHandler<typeof ServerEvents.REACT
       reactions,
     })),
   );
+};
+
+/** One person's sealed set changed, on a message that may not be loaded here: then nothing is written. */
+export const handleSealedReactionChanged: SocketEventHandler<typeof ServerEvents.SEALED_REACTION_CHANGED> = async (
+  { messageId, directMessageGroupId, userId, sealed, revision }: SealedReactionChangedPayload,
+  queryClient: QueryClient,
+) => {
+  const ref = { id: messageId, directMessageGroupId };
+  const carrier: Message = {
+    ...EMPTY_MESSAGE_FIELDS,
+    ...ref,
+    authorId: null,
+    spans: [],
+    attachments: [],
+    reactions: [],
+    sentAt: '',
+    sealedReactions: [{ userId, sealed, revision }],
+  };
+  await orderedMessage(carrier, (row) => applyToMessage(queryClient, ref, (old) => mergeSets(old, row)));
 };
 
 export const handleMessagePinned: SocketEventHandler<typeof ServerEvents.MESSAGE_PINNED> = async (

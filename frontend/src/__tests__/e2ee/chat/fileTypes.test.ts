@@ -39,6 +39,17 @@ describe('the type a file is given', () => {
     expect(pixelSize(webp(8000, 7000))).toEqual({ width: 8000, height: 7000 });
     // The first frame may be larger than the screen
     expect(pixelSize(gif([10, 10], [9000, 8000]))).toEqual({ width: 9000, height: 8000 });
+    // So may a later one, or one that starts away from the corner
+    const frame = (left: number, top: number, width: number, height: number) =>
+      [0x2c, ...[left, top, width, height].flatMap((n) => [n & 255, n >> 8]), 0x80, 1, 2, 3, 4, 5, 6, 2, 1, 0, 0];
+    const start = [...gif([10, 10], [1, 1]).subarray(0, 13)];
+    const extension = [0x21, 0xf9, 4, 0, 0, 0, 0, 0];
+    expect(pixelSize(new Uint8Array([...start, ...frame(0, 0, 10, 10), ...extension, ...frame(5, 7, 9000, 8000), 0x3b]))).toEqual({
+      width: 9005,
+      height: 8007,
+    });
+    // Its header alone names no frame
+    expect(pixelSize(new Uint8Array([...start, 0x3b]))).toBeNull();
     expect(pixelSize(png(5, 5).subarray(0, 12))).toBeNull();
     expect(pixelSize(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xff]))).toBeNull();
   });

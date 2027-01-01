@@ -7,7 +7,7 @@ import { useShareClip } from '../../../data/clips';
 import { useReplayCapture } from '../../../data/replayCapture';
 import { useMessageActions } from '../../../data/chat/useMessageActions';
 import { resetAttachmentSendsForTests, sendMessageWithAttachments, type AttachmentSendRuntime } from '../../../utils/attachmentSend';
-import { listPendingUploads, resetPendingUploadsForTests } from '../../../utils/pendingUploadStore';
+import { resetPendingUploadsForTests } from '../../../utils/pendingUploadStore';
 import { VoiceSessionType } from '../../../contexts/VoiceContext';
 import { createMessage, createTestQueryClient, createTestWrapper } from '../../test-utils';
 
@@ -96,12 +96,15 @@ const sendFile = () =>
   });
 
 describe('into an encrypted chat', () => {
-  it('a file: nothing is uploaded or attached', async () => {
+  it('a file: nothing readable is uploaded, and nothing is attached', async () => {
+    h.upload.mockResolvedValue({ id: 'file-1' });
     await sendFile();
     await settle();
-    expect(h.upload).not.toHaveBeenCalled();
+    for (const [file, options] of h.upload.mock.calls) {
+      expect(options.resourceType).toBe('ENCRYPTED_ATTACHMENT');
+      expect(file.name).toBe('file');
+    }
     expect(h.attach).not.toHaveBeenCalled();
-    expect(listPendingUploads()[0].files[0].status).toBe('failed');
   });
 
   it('a file whose chat turns on while it uploads: not attached', async () => {

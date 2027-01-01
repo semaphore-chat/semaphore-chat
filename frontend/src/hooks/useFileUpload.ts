@@ -29,7 +29,8 @@ export type ResourceType =
   | "COMMUNITY_BANNER"
   | "MESSAGE_ATTACHMENT"
   | "CUSTOM_EMOJI"
-  | "SOUNDBOARD_SOUND";
+  | "SOUNDBOARD_SOUND"
+  | "ENCRYPTED_ATTACHMENT";
 
 interface UploadFileOptions {
   resourceType: ResourceType;

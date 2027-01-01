@@ -25,7 +25,9 @@ import {
   discardAttachmentSend,
   hasAttachmentSend,
   pendingAttachmentCount,
+  retryEncryptedSend,
   startAttachmentUploads,
+  switchEncryptedSend,
   whileSending,
 } from "../utils/attachmentSend";
 import { EMPTY_MESSAGE_FIELDS, type Message } from "../types/message.type";
@@ -185,6 +187,12 @@ export async function retryOptimisticMessage(
   // Guard: a retry already in flight for this clientId (e.g. double-clicked
   // Retry) no-ops rather than firing a second concurrent send.
   if (inFlightClientIds.has(clientId)) return;
+  // Files of an encrypted chat go up first, then the message (utils/attachmentSend.ts)
+  const encrypted = retryEncryptedSend(clientId, rawSendMessage);
+  if (encrypted) {
+    await encrypted;
+    return;
+  }
 
   const sentAt = new Date().toISOString();
   const retryPayload = buildRetryPayload(message, sentAt, pendingAttachmentCount(clientId));
@@ -199,10 +207,15 @@ export async function retryOptimisticMessage(
       () => rawSendMessage(retryPayload),
       (sent) => sent.messageId,
     );
+    const switched = switchEncryptedSend(clientId, rawSendMessage, result.error);
+    if (switched) {
+      await switched;
+      return;
+    }
     reconcileAfterSend(queryClient, queryKey, clientId, optimisticMessage, result);
     // A message with files: now that it exists, upload them.
     if (result.success && result.messageId && hasAttachmentSend(clientId)) {
-      startAttachmentUploads(clientId, result.messageId);
+      startAttachmentUploads(clientId, result.messageId, false);
     }
     if (isDeletedWhileSending(result.error)) discardAttachmentSend(clientId);
   } finally {

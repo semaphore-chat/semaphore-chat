@@ -34,7 +34,8 @@ import type { GifResultDto } from '../../../../api-client/types.gen';
 import { pickText, type EmojiPick } from '../../../../data/chat/useEmojiPicker';
 import { ACCEPTED_FILE_TYPES } from '../../../../constants/messages';
 import { useChannelComposer, type ComposerNoticeKind } from '../../../../data/chat/useChannelComposer';
-import { NO_FILES, TOO_LONG } from '../../../../data/chat/encryptionWords';
+import { TOO_LONG } from '../../../../data/chat/encryptionWords';
+import { bindFiles } from '../../../../e2ee/chat/fileUpload';
 import { fitsEncrypted } from '../../../../e2ee/chat/outbox';
 import { tooLongText } from '../../../../data/chat/messageLimit';
 import { chatTargetContext, type ChatTarget } from '../../../../data/chat/chatTarget';
@@ -86,14 +87,14 @@ export type ChatComposerProps = (
   dropInto?: DropInto;
   /** ↑ in the empty field (hardware keyboard): edit the reader's last message; false when there is none. */
   onEditLastMessage?: () => boolean;
-  /** An encrypted DM: the field's name, and no files and no GIFs. */
+  /** An encrypted DM: no GIFs; with `label` (the field's name) it is encrypted now, not only turning so. */
   encrypted?: { label?: string };
   /** Something was sent. */
   onWrite?: () => void;
 };
 
-const tooLongEncrypted = (spans: Span[], replyToId: string | null) =>
-  fitsEncrypted(spans, replyToId) ? null : TOO_LONG;
+const tooLongEncrypted = (spans: Span[], replyToId: string | null, files: readonly File[]) =>
+  fitsEncrypted(spans, replyToId, files) ? null : TOO_LONG;
 
 function useReplyBanner(replyTo: Message | null, onCancel: () => void): ComposerBanner | undefined {
   const { data: author } = useQuery({
@@ -147,7 +148,6 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     onCancelReply: replyTo !== null ? onCancelReply : undefined,
     replyToId: replyId ?? null,
     onEditLastMessage,
-    filesRefused: encrypted ? NO_FILES : undefined,
     tooLong: encrypted ? tooLongEncrypted : undefined,
   });
   const banner = useReplyBanner(replyTo, onCancelReply);
@@ -215,6 +215,13 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         };
   const { attach, mentions } = composer;
 
+  // What is picked for an encrypted chat stays encrypted, whatever is chosen for the chat afterwards
+  const sealing = encrypted?.label !== undefined;
+  const picked = attach.files;
+  useEffect(() => {
+    if (sealing) bindFiles(picked);
+  }, [sealing, picked]);
+
   // Dropped files go to this composer's tray.
   const addFiles = attach.add;
   useEffect(() => {
@@ -235,7 +242,6 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const pickGif = useCallback((gif: GifResultDto) => void sendLink(gifSendUrl(gif)), [sendLink]);
   const { data: publicSettings } = useQuery(instanceControllerGetPublicSettingsOptions());
   const gifSearch = publicSettings?.gifSearchEnabled === true && !encrypted;
-  const held = !!encrypted && attach.queued.length > 0;
   const label = encrypted?.label ? encrypted.label : thread !== undefined ? 'Reply in thread' : composer.channelName ? `Message #${composer.channelName}` : 'Message';
 
   return (
@@ -267,22 +273,22 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             <IconButton ref={emojiButton} icon="Smile" label="Add emoji" onClick={() => setPicker('emoji')} />
           </>
         }
-        canSend={composer.canSend && !held}
+        canSend={composer.canSend}
         counter={composer.counter}
         onSendUnavailablePress={() =>
           announce(
-            composer.tooLong ?? (composer.over ? tooLongText(composer.remaining) : held ? NO_FILES : (slowmode ?? 'Write a message or attach a file first')),
+            composer.tooLong ?? (composer.over ? tooLongText(composer.remaining) : (slowmode ?? 'Write a message or attach a file first')),
           )
         }
         sending={composer.sending}
         submitOnEnter={!touch}
         cap={range === 'phone' ? (keyboardUp ? 'keyboard' : 'phone') : 'desktop'}
-        onAttach={encrypted ? undefined : () => attach.inputRef.current?.click()}
+        onAttach={() => attach.inputRef.current?.click()}
         attachUnavailable={!attach.allowed}
         onAttachUnavailablePress={() => announce(attach.unavailableText)}
         banner={banner}
         notice={notice}
-        slowmode={composer.tooLong ?? (held ? NO_FILES : (slowmode ?? undefined))}
+        slowmode={composer.tooLong ?? slowmode ?? undefined}
         attachments={
           attach.queued.length > 0 ? (
             <>

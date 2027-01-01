@@ -165,7 +165,40 @@ describe('an encrypted chat', () => {
     expectNoWords(bodies);
   });
 
-  it('takes no files', async () => {
+  const b64 = (byte: number) => e2ee.bytesToBase64Url(new Uint8Array(32).fill(byte));
+  const file = (n: number, thumb: boolean): e2ee.MessageFileRef => ({
+    id: `77777777-7777-4777-8777-00000000000${n}`,
+    key: b64(1),
+    hash: b64(2),
+    name: 'holiday-plans.png',
+    mime: 'image/png',
+    size: 5,
+    ...(thumb ? { thumb: { id: `66666666-6666-4666-8666-00000000000${n}`, key: b64(3), hash: b64(4), size: 2 } } : {}),
+  });
+
+  it('seals a message’s files and names them to the server by id alone', async () => {
+    const { a } = await encryptedChat();
+    const files = [file(1, true), file(2, false)];
+    expect(await a.send(request({ files }))).toMatchObject({ type: 'sent' });
+    expect(posts()).toEqual([
+      expect.objectContaining({
+        sealed: expect.any(String),
+        attachments: [files[0].id, files[0].thumb!.id, files[1].id],
+      }),
+    ]);
+    const sent = JSON.stringify(bodies);
+    for (const hidden of ['holiday-plans', 'image/png', b64(1), b64(3)]) expect(sent).not.toContain(hidden);
+    expectNoWords(bodies);
+  });
+
+  it('puts encrypted uploads into no readable message', async () => {
+    const { a } = await both();
+    const answer = await a.send(request({ files: [file(1, false)] }));
+    expect(answer).toMatchObject({ type: 'blocked', blocked: { why: 'files' } });
+    expect(posts()).toEqual([]);
+  });
+
+  it('takes no files that are still to be uploaded readable', async () => {
     const { a } = await encryptedChat();
     expect(await a.send(request({ pendingAttachments: 1 }))).toMatchObject({ type: 'blocked', blocked: { why: 'files' } });
     expect(posts()).toEqual([]);

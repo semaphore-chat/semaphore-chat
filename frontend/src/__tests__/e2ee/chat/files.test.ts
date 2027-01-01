@@ -17,6 +17,7 @@ import {
   openFile,
   refOf,
   rememberFiles,
+  keepSent,
   sealedFileId,
   subscribeFiles,
 } from '../../../e2ee/chat/files';
@@ -169,6 +170,13 @@ describe('a thumbnail', () => {
 });
 
 describe('what is kept', () => {
+  it('types my own sent copy by its bytes and the ref, never by what the picked file claims', async () => {
+    const one = await storedFile(png(1, 1), { mime: 'image/png' });
+    const [id] = rememberFiles('m', [one.ref]).map((file) => file.id);
+    await keepSent(id, 'file', new File(['<script></script>'], 'x.png', { type: 'text/html' }));
+    expect(fileState(id, 'file')).toMatchObject({ status: 'ready', type: 'application/octet-stream' });
+  });
+
   it('drops the oldest past the budget, never a held one', async () => {
     const one = await storedFile(png(1, 1));
     files.set(one.ref.id, one.stored);

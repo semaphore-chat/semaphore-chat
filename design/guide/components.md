@@ -2538,7 +2538,8 @@ the paperclip's place when it is a picture (`src` on a `file`), and a Remove
 button (`onRemove`, "Remove notes.txt"). Uploading under a pending message it
 has a bar (`progress`, "Uploading notes.txt") and, when the upload failed, the
 reason in the danger tone with Retry (`error`, `onRetry`, "Retry uploading
-notes.txt").
+notes.txt"). A name too long for the row is cut, so that Remove and Retry stay
+on screen.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
@@ -2562,7 +2563,8 @@ Stories: `kit-attachment-tile--states`, `kit-attachment-tile--states-light`,
 `kit-attachment-tile--states-tinted`, `kit-attachment-tile--queued`,
 `kit-attachment-tile--queued-light`, `kit-attachment-tile--media-states`,
 `kit-attachment-tile--media-states-light`,
-`kit-attachment-tile--video-fill`. Native, for the queued file:
+`kit-attachment-tile--video-fill`,
+`kit-attachment-tile--failed-long-name`. Native, for the queued file:
 `kit-attachment-tile-queued-thumbnail`, `kit-attachment-tile-queued-thumbnail-light`.
 
 **Native.** A queued file's thumbnail that cannot be drawn gives way to the

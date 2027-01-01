@@ -6,7 +6,7 @@
 import { e2ee } from '@semaphore-chat/shared';
 import { e2EeKeysControllerGetKeys } from '../../api-client/sdk.gen';
 import type { EeKeyDto } from '../../api-client/types.gen';
-import type { Message, Span, SpanType } from '../../types/message.type';
+import type { Message, OpenedReactions, SealedState, Span, SpanType } from '../../types/message.type';
 import { logger } from '../../utils/logger';
 import { getAccessTokenUserId } from '../../utils/tokenService';
 import { loadDeviceKeys, openMessage, openSeal, type DeviceKeys } from '../crypto';
@@ -17,7 +17,8 @@ import { chat as chatOf, opening, type Seals, type State } from '../rules';
 import { clearDmOrder } from './eventQueue';
 import { clearFiles, forgetFiles, rememberFiles } from './files';
 import { clearKeys, fetchKey, keepKey, openKeyOf, type OpenKey } from './keyCache';
-import { clearOpenedStore, dropOpened, keepOpened, openedOf, type Opened } from './openedStore';
+import { clearOpenedStore, dropOpened, keepOpened, dropSet, keepSet, openedOf, setOf, type Opened } from './openedStore';
+import { mergeSets, needsSets, withoutSet } from './reactions';
 import { needsOpening, nothingUnsealed, sealedQuote, unopened } from './rows';
 
 /** How long a page or a live event waits to be opened before it goes on as not open. */
@@ -352,8 +353,99 @@ async function openRow(page: Page, blank: Message): Promise<Message> {
   return filled(blank, opened);
 }
 
+/**
+ * One person's sealed set of reactions, on a sealed or a readable message: taken only from one of the chat's two
+ * people, and only as it names this chat, this message, that person and that revision.
+ */
+async function openSet(
+  page: Page,
+  messageId: string,
+  row: NonNullable<Message['sealedReactions']>[number],
+  mine: Account,
+  other: string,
+): Promise<OpenedReactions | null> {
+  const asked = generation;
+  const { userId, revision, sealed } = row;
+  const done = (state: OpenedReactions['state'], emoji: readonly string[] = []): OpenedReactions | null => {
+    if (asked !== generation) return null;
+    keepSet(messageId, { chat: page.dm, userId, revision, sealed, state, emoji });
+    return { userId, revision, state, emoji };
+  };
+  if (userId !== mine.me && userId !== other) return done('damaged');
+  const before = setOf(messageId, userId);
+  const settled = before?.state === 'open' || before?.state === 'damaged';
+  if (before && settled && before.chat === page.dm && (before.revision > revision || before.sealed === sealed)) {
+    return { userId, revision: before.revision, state: before.state, emoji: before.emoji };
+  }
+  const bytes = e2ee.base64UrlToBytes(sealed);
+  const chat = idBytes(page.dm) as e2ee.ChatId | null;
+  const message = idBytes(messageId) as e2ee.MessageId | null;
+  const author = idBytes(userId) as e2ee.UserId | null;
+  if (!bytes || !chat || !message || !author) return done('damaged');
+  const expected = { kind: 'reactions' as const, chat, message, revision, rowAuthor: author, shownAuthor: null };
+  const outer = e2ee.readMessageOuter(bytes, expected);
+  if ('outcome' in outer) return done(outer.outcome === 'tooNew' ? 'too_new' : 'damaged');
+  const ref = b64(outer.keyRef);
+  const found = await keyFor(ref, page.dm, other, mine);
+  // A key that is damaged says nothing against the set's own bytes, which must not be written over
+  const keyIs = (state: SealedState['state']) => done(state === 'damaged' ? 'key_damaged' : state);
+  if (!isKey(found)) {
+    const is = opening(mine.state, ref, found);
+    return keyIs(is === 'open' ? 'waiting' : is);
+  }
+  if (!e2ee.equal(found.header.chat, chat)) return keyIs('damaged');
+  const is = opening(mine.state, ref, { author_known: true, sealed: true, too_new: false, damaged: false });
+  if (is !== 'open') return keyIs(is);
+  const read = await openMessage(bytes, expected, found.header, found.key);
+  if ('outcome' in read) {
+    return done(read.outcome === 'tooNew' ? 'too_new' : read.outcome === 'waiting' ? 'waiting' : 'damaged');
+  }
+  if (read.content.kind !== 'reactions') return done('damaged');
+  return done('open', read.content.emoji);
+}
+
+async function openSets(page: Page, row: Message): Promise<Message> {
+  const asked = generation;
+  const mine = await page.account;
+  const other = await page.other;
+  if (!mine || !other || asked !== generation) return row;
+  const opened = await Promise.all(row.sealedReactions!.map((one) => openSet(page, row.id, one, mine, other)));
+  return mergeSets(row, { openedReactions: opened.filter((one) => one !== null) });
+}
+
+/**
+ * Of a DM's page read again after a reconnect: where it has a person's set at a lower revision than `before` (the
+ * rows held as the read began), what the server holds is taken, as after it went back to a backup. Null where there
+ * is none. Else `rows` that had one, read anew, and what takes the higher set off a held row.
+ */
+export function takeServerSets(
+  dm: string,
+  rows: readonly Message[],
+  before: readonly Message[],
+): Promise<{ readonly read: ReadonlyMap<string, Message>; readonly forget: (row: Message) => Message }> | null {
+  const held = new Map(before.map((row) => [row.id, row.sealedReactions]));
+  const gone = new Map<string, { userId: string; revision: number }[]>();
+  const again = rows.filter((row) => {
+    const lower = (row.sealedReactions ?? []).flatMap(({ userId, revision }) => {
+      const old = held.get(row.id)?.find((one) => one.userId === userId);
+      return old && old.revision > revision ? [{ userId, revision: old.revision }] : [];
+    });
+    if (lower.length > 0) gone.set(row.id, lower);
+    return lower.length > 0;
+  });
+  if (again.length === 0) return null;
+  for (const [message, sets] of gone) for (const set of sets) dropSet(message, set.userId, set.revision);
+  const forget = (row: Message) =>
+    (gone.get(row.id) ?? []).reduce((next, set) => withoutSet(next, set.userId, set.revision), row);
+  return openMessages(dm, again.map((row) => ({ ...row, openedReactions: undefined }))).then((read) => ({
+    read: new Map(read.map((row) => [row.id, row])),
+    forget,
+  }));
+}
+
 /** Whether a row of a DM has to go through `openMessages`: something to open, or something opened before. */
-export const needsOpener = (row: Message): boolean => needsOpening(row) || openedOf(row.id) !== undefined;
+export const needsOpener = (row: Message): boolean =>
+  needsOpening(row) || needsSets(row) || openedOf(row.id) !== undefined;
 
 /**
  * The rows of a DM as the cache may hold them: encrypted ones opened, or marked as not open if that fails or
@@ -377,7 +469,8 @@ export async function openMessages(
     return known?.chat === dm ? filled(unopened(row), known) : unopened(row);
   });
   const me = deps.me();
-  const toOpen = (row: Message) => !!row.sealed && row.sealedState?.state === 'waiting';
+  const toRead = (row: Message) => !!row.sealed && row.sealedState?.state === 'waiting';
+  const toOpen = (row: Message) => toRead(row) || needsSets(row);
   if (!me || !blank.some(toOpen)) return blank;
 
   const account = currentAccount(me);
@@ -393,7 +486,10 @@ export async function openMessages(
     if (!toOpen(row)) return;
     let opened = row;
     try {
-      opened = await openRow(page, row);
+      if (toRead(row)) opened = await openRow(page, row);
+      // The text does not wait for the reactions
+      if (!returned) done[at] = opened;
+      if (needsSets(opened)) opened = await openSets(page, opened);
     } catch (error) {
       logger.warn('[e2ee] a message could not be opened', (error as Error)?.name);
     }
@@ -401,7 +497,7 @@ export async function openMessages(
       done[at] = opened;
       return;
     }
-    if (asked !== generation || opened.sealedState?.state === 'waiting') return;
+    if (asked !== generation || (opened.sealedState?.state === 'waiting' && !opened.openedReactions)) return;
     if (late.length === 0) {
       setTimeout(() => {
         const batch = late;

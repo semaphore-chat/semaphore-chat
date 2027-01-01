@@ -20,6 +20,7 @@ import {
   subscribeOpenedLate,
 } from './opener';
 import { hasOpened } from './openedStore';
+import { mergeSets, needsSets } from './reactions';
 import { applyOpened } from './rows';
 
 /** Saves come in bursts: what they make possible is asked for once. */
@@ -52,6 +53,11 @@ async function kindOf(queryClient: QueryClient, dm: string): Promise<DmKind | nu
   return { isGroup: group.isGroup, other: others.length === 1 ? others[0].user.id : null, others: others.length };
 }
 
+const toReadAgain = (row: Message, messageId?: string) => {
+  const state = row.sealedState?.state;
+  return !!row.pendingSealed || state === 'waiting' || !!(messageId && state && state !== 'open');
+};
+
 /** The loaded DM rows that are not open, or wait for a newer revision; by DM and then by message. */
 function waitingRows(queryClient: QueryClient, only?: string, messageId?: string): Map<string, Map<string, Message>> {
   const found = new Map<string, Map<string, Message>>();
@@ -63,9 +69,8 @@ function waitingRows(queryClient: QueryClient, only?: string, messageId?: string
     for (const row of pages.flatMap((page) => page.messages)) {
       const dm = row.directMessageGroupId;
       if (!dm || (only && dm !== only) || (messageId && row.id !== messageId) || row.deletedAt) continue;
-      const state = row.sealedState?.state;
       // Damaged and too new stay so until the person asks
-      if (!row.pendingSealed && !(state === 'waiting' || (messageId && state && state !== 'open'))) continue;
+      if (!toReadAgain(row, messageId) && !needsSets(row)) continue;
       const rows = found.get(dm) ?? new Map<string, Message>();
       found.set(dm, rows.set(row.id, row));
     }
@@ -104,9 +109,10 @@ async function write(queryClient: QueryClient, dm: string, opened: Message[]): P
   if (session !== openerGeneration()) return;
   for (const message of opened) {
     const state = message.sealedState?.state;
-    if (!state || state === 'waiting') continue;
+    const read = !!state && state !== 'waiting';
+    if (!read && !message.openedReactions) continue;
     void applyToMessage(queryClient, { id: message.id, directMessageGroupId: dm }, (row) =>
-      applyOpened(row, message),
+      mergeSets(read ? applyOpened(row, message) : row, { openedReactions: message.openedReactions }),
     );
   }
 }
@@ -117,13 +123,12 @@ export async function retryWaiting(dm?: string, messageId?: string): Promise<voi
   if (!queryClient) return;
   await Promise.all(
     [...waitingRows(queryClient, dm, messageId)].map(async ([chat, rows]) => {
-      const again = [...rows.values()].map((row) => ({
-        ...row,
-        ...(row.pendingSealed ?? {}),
-        spans: [],
-        sealedState: undefined,
-        pendingSealed: undefined,
-      }));
+      // A row whose reactions alone wait keeps its text
+      const again = [...rows.values()].map((row) =>
+        toReadAgain(row, messageId)
+          ? { ...row, ...(row.pendingSealed ?? {}), spans: [], sealedState: undefined, pendingSealed: undefined }
+          : row,
+      );
       void write(queryClient, chat, await openMessages(chat, again));
     }),
   );

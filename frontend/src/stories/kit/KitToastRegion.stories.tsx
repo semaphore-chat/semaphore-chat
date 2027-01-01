@@ -18,6 +18,7 @@ import type { ModeName } from '../../theme/derive/derivePalette';
 import { tokens } from '../../theme/generated/tokens';
 import { KitFrameStage } from '../fixtures/kitStory';
 import { FakeKeyboard } from '../fixtures/fakeKeyboard';
+import { HeldToast } from '../fixtures/heldToast';
 import {
   SampleCallBar,
   SampleChannels,
@@ -40,22 +41,6 @@ import {
  */
 
 const noop = () => undefined;
-
-/** Shows `request` on mount and again before its timer ends, so it stays for a screenshot; dismissed on unmount. */
-function HeldToast({ request }: { request: ToastRequest & { id: string } }): null {
-  const toasts = useToasts();
-  useEffect(() => {
-    toasts.show(request);
-    const again = setInterval(() => toasts.show(request), tokens.motion.toast / 2);
-    return () => {
-      clearInterval(again);
-      toasts.dismiss(request.id);
-    };
-    // The request is a literal per story: show it once per mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [toasts]);
-  return null;
-}
 
 let count = 0;
 /** Story controls: show a toast of each kind, and dismiss the one showing. */
