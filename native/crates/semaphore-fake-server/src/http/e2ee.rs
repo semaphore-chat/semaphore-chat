@@ -1,12 +1,13 @@
-//! Encrypted DMs: devices, device lists and handover notes (backend `e2ee.controller.ts` and
-//! `e2ee-keys.controller.ts`'s handover routes).
+//! Encrypted DMs: devices, device lists, handover notes and the seals of sending keys (backend
+//! `e2ee.controller.ts` and `e2ee-keys.controller.ts`).
 
 use super::{bearer_token, json_response};
-use crate::e2ee::{self, Refusal};
+use crate::e2ee::{self, Refusal, keys};
 use crate::{Inner, error_body};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
+use axum::http::header::HeaderName;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -24,6 +25,9 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
             "/api/e2ee/handover/{deviceId}",
             get(get_handover).put(put_handover),
         )
+        .route("/api/e2ee/keys", get(get_keys))
+        .route("/api/e2ee/keys/missing", get(get_missing_keys))
+        .route("/api/e2ee/keys/seals", post(post_seals))
 }
 
 pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str> {
@@ -35,6 +39,9 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("POST", "/api/e2ee/lists/{userId}/entries") => "E2eeController_addEntries",
         ("PUT", "/api/e2ee/handover/{deviceId}") => "E2eeKeysController_putHandover",
         ("GET", "/api/e2ee/handover/{deviceId}") => "E2eeKeysController_getHandover",
+        ("GET", "/api/e2ee/keys") => "E2eeKeysController_getKeys",
+        ("GET", "/api/e2ee/keys/missing") => "E2eeKeysController_getMissingKeys",
+        ("POST", "/api/e2ee/keys/seals") => "E2eeKeysController_postSeals",
         _ => return None,
     })
 }
@@ -400,5 +407,63 @@ async fn get_handover(
         Err(refusal) => return refusal_response(&inner, refusal),
     };
     let result = e2ee::get_handover(&inner, &user_id, &session_id, &device_id);
+    respond(&inner, result)
+}
+
+/// The caller of a sending key route, past its throttle and the setting's guard, in that order.
+fn key_caller(
+    inner: &Inner,
+    headers: &HeaderMap,
+    route: keys::Route,
+) -> Result<String, Box<Response>> {
+    let user_id = current_user(inner, headers);
+    if let Err((name, seconds)) = keys::throttle(inner, &user_id, route) {
+        // `@nestjs/throttler` says the wait in a header of the throttler's name only.
+        let mut response = refusal_response(
+            inner,
+            Refusal::new(429, "RATE_LIMITED", "ThrottlerException: Too Many Requests"),
+        );
+        if let Ok(header) = HeaderName::try_from(format!("retry-after-{name}")) {
+            response.headers_mut().insert(header, seconds.into());
+        }
+        return Err(Box::new(response));
+    }
+    if let Err(refusal) = e2ee::assert_available(inner, &user_id) {
+        return Err(Box::new(refusal_response(inner, refusal)));
+    }
+    Ok(user_id)
+}
+
+async fn get_keys(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Query(query): Query<Vec<(String, String)>>,
+) -> Response {
+    match key_caller(&inner, &headers, keys::Route::Keys) {
+        Ok(user_id) => respond(&inner, keys::get(&inner, &user_id, &query)),
+        Err(response) => *response,
+    }
+}
+
+async fn get_missing_keys(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Query(query): Query<Vec<(String, String)>>,
+) -> Response {
+    match key_caller(&inner, &headers, keys::Route::Missing) {
+        Ok(user_id) => respond(&inner, keys::missing(&inner, &user_id, &query)),
+        Err(response) => *response,
+    }
+}
+
+async fn post_seals(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes) -> Response {
+    let user_id = match key_caller(&inner, &headers, keys::Route::Seals) {
+        Ok(user_id) => user_id,
+        Err(response) => return *response,
+    };
+    let result = current_session(&inner, &headers).and_then(|session_id| {
+        let body = parse_body(&body)?;
+        keys::post_seals(&inner, &user_id, &session_id, &body)
+    });
     respond(&inner, result)
 }
