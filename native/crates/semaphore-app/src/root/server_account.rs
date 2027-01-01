@@ -69,6 +69,13 @@ pub struct DesktopSignIn {
     pub provider_linked: bool,
 }
 
+impl ServerAccount {
+    /// The settings page's sessions tab.
+    pub(super) fn sessions_tab(&self) -> Option<Entity<SessionsSettings>> {
+        self.sessions.clone()
+    }
+}
+
 impl AppRoot {
     /// The profile card for this user, over whatever is on screen (`ServerRoot::open_profile`).
     pub fn open_profile(
@@ -123,6 +130,8 @@ impl ServerRoot {
         let gate = cx.new(ZeroCommunityGate::new);
         let clock = self.time.now;
         sessions.update(cx, |sessions, cx| sessions.set_clock(clock, cx));
+        let screens = self.e2ee_screens(cx);
+        sessions.update(cx, |sessions, cx| sessions.set_e2ee(screens, cx));
         self.account = ServerAccount {
             subscriptions: vec![
                 cx.subscribe_in(&sessions, window, Self::on_sessions),
@@ -136,6 +145,8 @@ impl ServerRoot {
             ..ServerAccount::default()
         };
         self.refresh_home(cx);
+        // What core said before the screens were there. The app names the server.
+        self.e2ee_changed(None, false, cx);
     }
 
     /// Signed out: nothing of this session's account stays.
@@ -234,6 +245,9 @@ impl ServerRoot {
                         semaphore_core::cache::keys::SESSIONS,
                     ));
                     self.reread_server(window, cx);
+                    if let Some(tab) = &self.account.sessions {
+                        tab.update(cx, |tab, cx| tab.reopened(cx));
+                    }
                 }
                 self.refresh_sessions(cx);
             }
