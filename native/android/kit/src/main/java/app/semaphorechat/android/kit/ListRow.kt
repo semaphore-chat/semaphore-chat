@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -98,6 +99,12 @@ fun ListRow(
     spokenState: String? = null,
     /** What a press does, for TalkBack, where the row's words don't say it. */
     clickLabel: String? = null,
+    /**
+     * More of the row under [secondary], in its column and as close to it as the two are to each
+     * other: lines of text, a small button. The leading and trailing slots stay beside the first
+     * two lines. For a row that is not pressed itself.
+     */
+    below: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -113,7 +120,8 @@ fun ListRow(
         pressed == under -> Color.Transparent
         else -> pressed
     }
-    val shape = if (size == ListRowSize.Lg) RoundedCornerShape(Tokens.Radius.Card) else CircleShape
+    // A tall row is no pill: its corners would cut into what is below.
+    val shape = if (size == ListRowSize.Lg || below != null) RoundedCornerShape(Tokens.Radius.Card) else CircleShape
     val minHeight = when (size) {
         ListRowSize.Sm -> Kit.density.hitArea
         ListRowSize.Md -> Kit.density.listRowMd
@@ -182,7 +190,8 @@ fun ListRow(
             // As the web's: a row without one has no slot, so its text isn't indented.
             if (leading != null) {
                 Box(
-                    modifier = Modifier.widthIn(min = Tokens.Avatar.Sm).padding(start = Tokens.Space.Xs),
+                    modifier = Modifier.then(if (below == null) Modifier else Modifier.align(Alignment.Top).heightIn(min = minHeight))
+                        .widthIn(min = Tokens.Avatar.Sm).padding(start = Tokens.Space.Xs),
                     contentAlignment = Alignment.Center,
                 ) { leading() }
             }
@@ -222,6 +231,7 @@ fun ListRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                below?.invoke(this)
             }
             if (trailingLabel != null) {
                 BasicText(text = trailingLabel, style = kitTextStyle(TextVariant.Meta).copy(color = secondaryColour))
@@ -237,6 +247,8 @@ fun ListRow(
                         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) { trailing() }
+                } else if (below != null) {
+                    Box(Modifier.align(Alignment.Top).heightIn(min = minHeight), contentAlignment = Alignment.Center) { trailing() }
                 } else {
                     trailing()
                 }

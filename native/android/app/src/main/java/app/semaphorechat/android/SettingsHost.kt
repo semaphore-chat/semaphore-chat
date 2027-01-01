@@ -229,7 +229,10 @@ fun SettingsHost(
                     onRetry = model.store::retry,
                 )
             }
-            SessionsScreen(sessions, actions, onBack = model::back)
+            val e2ee = model.store.e2ee
+            val keys by e2ee.ui.collectOnMain()
+            E2eeSecureWindow(keys.section?.dialog)
+            SessionsScreen(sessions, actions, onBack = model::back, keys.section, remember(e2ee) { e2eeActions(e2ee) })
         }
         SettingsSection.Profile -> ProfileHost(model)
         SettingsSection.About -> AboutHost(model, openWeb)

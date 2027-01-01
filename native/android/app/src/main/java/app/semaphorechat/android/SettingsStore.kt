@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.semaphore.E2eeAnswer
 import uniffi.semaphore.Appearance
 import uniffi.semaphore.AppearancePatch
 import uniffi.semaphore.AppearanceView
@@ -393,6 +394,8 @@ class SessionsStore(
     private val now: () -> Long = System::currentTimeMillis,
     /** Runs work on [CoreStore]'s collector, after every event core has sent so far (inline without one). */
     private val onCollector: (() -> Unit) -> Unit = { it() },
+    /** Encrypted chats' device list; a signed-out session's device comes off it first. */
+    private val devices: ListedDevices? = null,
 ) {
     private val lock = Any()
     private val state = MutableStateFlow(SessionsModel())
@@ -494,22 +497,18 @@ class SessionsStore(
             publish()
         }
         scope.launch {
+            var ok = true
             val done: SettingsNotice? = try {
                 when (asked) {
-                    is SessionConfirm.One -> {
-                        backend.revokeSession(asked.id)
-                        SettingsNotice(SettingsText.signedOutOf(asked.device), positive = true)
-                    }
-                    is SessionConfirm.Others -> {
-                        val count = backend.revokeOtherSessions().toInt()
-                        SettingsNotice(SettingsText.othersDone(count), positive = true)
-                    }
+                    is SessionConfirm.One -> signOut(asked)
+                    is SessionConfirm.Others -> signOutOthers(asked.count)
                 }
             } catch (_: CoreException) {
+                ok = false
                 null
             }
             synchronized(lock) {
-                if (done != null) {
+                if (ok) {
                     confirm = null
                     notice = done
                 } else {
@@ -525,6 +524,60 @@ class SessionsStore(
                 publish()
             }
             onCollector { read() }
+        }
+    }
+
+    /**
+     * A session whose device is on the encrypted chats' list is taken off it first, which ends the
+     * session; where the list can't be changed, the session ends all the same and the person hears
+     * that the device is still on it. Null: the removal is stored and core ends the session once
+     * the server is reached, so nothing is said yet; the device's row shows it is being removed.
+     */
+    private suspend fun signOut(asked: SessionConfirm.One): SettingsNotice? {
+        val done = SettingsNotice(SettingsText.signedOutOf(asked.device), positive = true)
+        val keys = devices
+        val device = keys?.deviceOf(asked.id)
+        if (keys == null || device == null) {
+            backend.revokeSession(asked.id)
+            return done
+        }
+        return when (val answer = keys.take(device)) {
+            E2eeAnswer.Taken -> null.also { keys.refetchSessions() }
+            E2eeAnswer.SessionOnly -> {
+                keys.refetchSessions()
+                SettingsNotice(keys.signedOutStillListed(asked.device), positive = false)
+            }
+            // Nothing changed: the entry stays, and its session with it.
+            E2eeAnswer.StillMoving -> SettingsNotice(keys.stillMoving(device), positive = false)
+            E2eeAnswer.Underway -> SettingsNotice(keys.line(answer).orEmpty(), positive = false)
+            else -> {
+                backend.revokeSession(asked.id)
+                SettingsNotice(keys.signedOutStillListed(asked.device), positive = false)
+            }
+        }
+    }
+
+    /**
+     * Every listed device comes off first, then every other session ends. [before] is how many
+     * there were: core may have ended some of them before the server is asked to end the rest.
+     */
+    private suspend fun signOutOthers(before: Int): SettingsNotice {
+        val keys = devices
+        val others = keys?.others().orEmpty()
+        if (keys == null || others.isEmpty()) {
+            return SettingsNotice(SettingsText.othersDone(backend.revokeOtherSessions().toInt()), positive = true)
+        }
+        var listed = false
+        try {
+            others.forEach { if (keys.take(it) != E2eeAnswer.Taken) listed = true }
+            backend.revokeOtherSessions()
+        } finally {
+            keys.refetchSessions()
+        }
+        return if (listed) {
+            SettingsNotice(keys.someStillListed, positive = false)
+        } else {
+            SettingsNotice(SettingsText.othersDone(before), positive = true)
         }
     }
 
@@ -1165,9 +1218,10 @@ class SettingsStore(
     private val onOpened: () -> Unit = {},
     /** Runs work on [CoreStore]'s collector, after every event core has sent so far (inline without one). */
     onCollector: (() -> Unit) -> Unit = { it() },
+    private val e2ee: E2eeStore? = null,
 ) {
     val notifications = NotificationsStore(backend, scope, timezone, onCollector)
-    val sessions = SessionsStore(backend, scope, now, onCollector)
+    val sessions = SessionsStore(backend, scope, now, onCollector, e2ee)
     val profile = ProfileEditStore(backend, scope, meId, onCollector)
     val appearance = AppearanceSettings(backend, scope)
     val replayVoice = ReplayVoiceStore(backend, scope)
@@ -1189,7 +1243,10 @@ class SettingsStore(
     fun hide(section: SettingsSection) {
         when (section) {
             SettingsSection.Notifications -> notifications.hide()
-            SettingsSection.Sessions -> sessions.hide()
+            SettingsSection.Sessions -> {
+                sessions.hide()
+                e2ee?.hide()
+            }
             SettingsSection.Profile -> profile.hide()
             SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates, SettingsSection.About -> Unit
         }
@@ -1199,7 +1256,10 @@ class SettingsStore(
     fun close(section: SettingsSection) {
         when (section) {
             SettingsSection.Notifications -> notifications.close()
-            SettingsSection.Sessions -> sessions.close()
+            SettingsSection.Sessions -> {
+                sessions.close()
+                e2ee?.close()
+            }
             SettingsSection.Profile -> profile.close()
             SettingsSection.Privacy -> replayVoice.close()
             SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Updates, SettingsSection.About -> Unit

@@ -130,6 +130,7 @@ setting on or off. Use Switch.
 |`startIcon`|an icon|none|An icon before the label.|
 |`flush`|true, false|false|A `text` button on its own line under some text: its words start where that text starts, and its hover fill reaches out to the side. Web kit only so far.|
 |`fullWidth`|true, false|false|Stretches the button to the width of its space.|
+|`wrap`|true, false|false|Lets a label too long for one line, or at a large font size, take a second one; the button grows with it. Android only so far.|
 |`loading`|true, false|false|The button is busy. See the rules above.|
 |`disabled`|true, false|false|The action is not available.|
 |`aria-disabled`|true, false|false|Not available right now, but still focusable: it reads as unavailable, looks dimmed and ignores clicks. Use it when focus may already sit on the button (Cancel while a ConfirmDialog works).|
@@ -559,7 +560,7 @@ RadioGroup.
 |`disabled`|true, false|false|The field is not available.|
 |`labelHidden`|true, false|false|Hides the label from the eye. It still names the field.|
 |`shape`|`field`, `round`|`field`|`field` is the standard shape. `round` is the fully rounded shape.|
-|`type`|`text`, `password`, `email`, `search`, `url`, `time`|`text`|The kind of text. `time` is the browser's own time entry (`HH:MM`), as for Do Not Disturb's hours. Numbers have no type here: number entry will be its own component. Android also has `code`: the letters of a sign-in code, typed in capitals in the `title` style, with no suggestions, keyboard learning or autofill, and shown in two groups of four with a dash the field draws itself. A letter it drops leaves the cursor where it was. The web and desktop kits do not have it yet.|
+|`type`|`text`, `password`, `email`, `search`, `url`, `time`|`text`|The kind of text. `time` is the browser's own time entry (`HH:MM`), as for Do Not Disturb's hours. Numbers have no type here: number entry will be its own component. Android also has `code`: the letters of a sign-in code, typed in capitals in the `title` style, with no suggestions, keyboard learning or autofill, and shown in two groups of four with a dash the field draws itself. A letter it drops leaves the cursor where it was. The web and desktop kits do not have it yet. Android also has `secret`: a long key the user must read while typing, shown as typed, with no suggestions, autocorrect, keyboard learning or autofill.|
 |`multiline`, `rows`|true, false; a number|false|Makes the field several lines tall.|
 |`startIcon`|a name from the icon set|none|An icon at the start of the field.|
 
@@ -1691,6 +1692,12 @@ to its accessible name after the main line, and `unread` adds ", unread". A chan
 row reads "clips, unread, 2 mentions"; a member row "Samira, admin, keeping the
 server warm". Never put a per-screen `aria-label` on a row instead. Web kit only so
 far.
+
+### Lines under the row
+
+A row whose subject needs more said, or has a small action of its own, draws that under the
+second line, in the same column (`below`). The icon and the trailing button stay beside the first
+two lines. Do not use it on a row that is pressed itself. Android only so far.
 
 ### The row's own actions
 
@@ -2941,7 +2948,7 @@ confirmation too; keep the safe action first.
 |`actions`|Buttons|none (required)|The buttons, safe action first.|
 |`initialFocus`|a ref|none|Where focus starts instead of the first action, for a dialog whose first step is in its body (a field to type in). GPUI: `focus_body()`, and `aria_note` adds a body line to what describes the dialog.|
 |`size`|`sm`, `md`, `lg`|`sm`|The width. `sm` is 400 pixels, `md` is 560 and `lg` is 1000 (a dialog built around a video or a timeline; web kit only so far). On a narrow screen the dialog keeps the page gutter on both sides.|
-|`scroll`|`dialog`, `body`|`dialog`|What scrolls when the content is taller than the screen: the whole box, or (`body`) only the content, so the title and the actions stay in view. Use `body` for a long form with a Save. Web only so far.|
+|`scroll`|`dialog`, `body`|`dialog`|What scrolls when the content is taller than the screen: the whole box, or (`body`) only the content, so the title and the actions stay in view. Use `body` for a long form with a Save. Web only so far; Android's `scroll` is `body`, and the whole box scrolls where the screen is too low for the content to keep a readable height.|
 
 Stories: `kit-dialog--confirm`, `kit-dialog--with-content`,
 `kit-dialog--phone`, `kit-dialog--confirm-light`,
