@@ -43,17 +43,17 @@ export function StartOverDialog({ startOver }: { startOver: StartOver }): JSX.El
     body = (
       <form onSubmit={submit}>
         <Stack gap="md">
-          {view.warn && (
-            <Alert severity="warning" announce={false}>
-              {words.CANT_BE_BROUGHT_BACK}
-            </Alert>
-          )}
-          {view.alert !== null && <Alert severity="danger">{view.alert}</Alert>}
           {hasRecoveryKey && (
             <Alert severity="info" announce={false}>
               {words.USE_RECOVERY_KEY_IN_APPS}
             </Alert>
           )}
+          {view.warn && (
+            <Alert severity="warning" announce={false}>
+              {hasRecoveryKey ? words.RECOVERY_LOST_TOO : words.CANT_BE_BROUGHT_BACK}
+            </Alert>
+          )}
+          {view.alert !== null && <Alert severity="danger">{view.alert}</Alert>}
           {view.password && (
             <div ref={field}>
               <PasswordField

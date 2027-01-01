@@ -13,6 +13,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { formatDistanceToNow } from 'date-fns';
+import { useNavigate } from 'react-router-dom';
 import { Alert, Button, Dialog, Icon, ListRow, Stack, Switch, Text, useToasts } from '../../../../kit';
 import {
   atDeviceLimit,
@@ -21,8 +22,10 @@ import {
   type E2eeSnapshot,
   type E2eeWaiting,
 } from '../../../../data/e2eeDevices';
+import { SEE_DEVICES } from '../../../../data/chat/encryptionWords';
 import * as words from '../../../../data/e2eeDeviceWords';
 import { useSessions, type SessionInfo } from '../../../../data/sessions';
+import { userSettingsPath } from '../../screens/settings/sections';
 import { isModalOpen } from '../../../../utils/shortcuts';
 
 /** A new question takes no press this long: it must not open under a finger that is already pressing. */
@@ -318,6 +321,7 @@ function Questions(): JSX.Element {
     refetch();
   }, [missing, refetch]);
 
+  const navigate = useNavigate();
   const visible = useVisible();
   const wanted = memory.wanted();
   const next =
@@ -360,12 +364,17 @@ function Questions(): JSX.Element {
       const key = `${view.deviceId}:${tell.id}`;
       if (memory.shown.has(key)) continue;
       const device = view.devices.find((item) => item.id === tell.device);
-      if (device) {
-        const message =
-          device.role === 'recovery'
-            ? words.RECOVERY_ADDED
-            : words.canReadNow(sessionOf(device.sessionId)?.deviceName ?? words.NEW_DEVICE);
-        toasts.show({ id: `e2ee-added-${tell.id}`, message });
+      const id = `e2ee-added-${tell.id}`;
+      if (device?.role === 'recovery') {
+        // Stays until it is closed: someone else may have made it
+        toasts.show({
+          id,
+          tone: 'danger',
+          message: words.RECOVERY_ADDED,
+          action: { label: SEE_DEVICES, onAction: () => void navigate(userSettingsPath('sessions')) },
+        });
+      } else if (device) {
+        toasts.show({ id, message: words.canReadNow(sessionOf(device.sessionId)?.deviceName ?? words.NEW_DEVICE) });
       }
       memory.shown.add(key);
       void source.dismiss(tell.id);

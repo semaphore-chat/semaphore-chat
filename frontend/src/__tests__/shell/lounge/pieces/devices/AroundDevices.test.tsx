@@ -354,6 +354,10 @@ describe('starting over with a recovery key', () => {
     const line = await within(dialog).findByText(USE_IT);
     const button = within(dialog).getByRole('button', { name: 'Start over' });
     expect(line.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The key comes first, then what starting over costs
+    const cost = within(dialog).getByText(words.RECOVERY_LOST_TOO);
+    expect(line.compareDocumentPosition(cost) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(dialog).queryByText(words.CANT_BE_BROUGHT_BACK)).toBeNull();
   });
 
   it('says nothing of it without one', async () => {

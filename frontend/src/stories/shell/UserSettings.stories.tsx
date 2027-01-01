@@ -611,23 +611,11 @@ export const SessionsRecoveryKeyRemoveFailed = recoveryKeyStory(
   { click: askToRemove, extra: <PressLater text="Remove" /> },
 );
 
-/** Holds the toast that shows, as a pointer resting on it does. */
-function HoldToast(): null {
-  useDriver([
-    () => {
-      const toast = document.querySelector('[data-kit-toast-region]');
-      toast?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body }));
-      return toast !== null;
-    },
-  ]);
-  return null;
-}
 /** Another device added a recovery key. */
 export const SessionsRecoveryKeyAdded = settingsStory('sessions', {
   e2ee: {
     snapshot: { ...withRecoveryKey, tells: [{ id: 1, what: { type: 'device_added', device: 'r1', by: 'd-desktop' } }] },
   },
-  extra: <HoldToast />,
 });
 
 const waitingBrowser = e2eeSnapshot({ phase: 'waiting', devices: [] });

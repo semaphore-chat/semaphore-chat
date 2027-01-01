@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../../msw/server';
+import { useLocation } from 'react-router-dom';
 import { renderWithProviders } from '../../../../test-utils';
-import { Dialog, KitProvider, Menu } from '../../../../../kit';
+import { AppFrame, Dialog, KitProvider, Menu } from '../../../../../kit';
 import { E2eeSourceContext, useE2eeSource } from '../../../../../data/e2eeDevices';
 import {
   DeviceQuestionHost,
@@ -581,14 +582,15 @@ describe('Settings > Sessions', () => {
   });
 });
 
+const Where = () => <span data-testid="where">{useLocation().pathname}</span>;
+
 describe('a recovery key', () => {
   const app = () => [e2eeDevice(THIS_DEVICE, 's-this', true), e2eeDevice('d2', 's-work')];
   const withKey = (more: Parameters<typeof e2eeSnapshot>[0] = {}) =>
     e2eeSnapshot({ devices: [...app(), e2eeRecovery('r1')], ...more });
   const ASK =
     "Remove your recovery key? If you lose all your devices, your encrypted messages can't be brought back.";
-  const ADDED =
-    'A recovery key was added to your account. Not you? Remove it in Settings, Sessions, and change your password.';
+  const ADDED = 'Recovery key added. Not you? Remove it and change your password.';
   const askToRemove = async (source: FakeE2ee) => {
     const result = show(source, <SessionsSection />);
     await result.user.click(await screen.findByRole('button', { name: 'Remove recovery key' }));
@@ -599,10 +601,12 @@ describe('a recovery key', () => {
   it('is announced with its own sentence, not as a device', async () => {
     const tells = [{ id: 3, what: { type: 'device_added' as const, device: 'r1', by: 'd2' } }];
     const source = createFakeE2ee(withKey({ tells }));
-    show(source);
+    const { user } = show(source, <AppFrame><Where /></AppFrame>);
     expect(await screen.findByText(ADDED)).toBeInTheDocument();
     expect(screen.queryByText(/can read your encrypted chats now/)).toBeNull();
     expect(source.taps).toEqual([['dismiss', 3]]);
+    await user.click(screen.getByRole('button', { name: 'See my devices' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/settings/sessions');
   });
 
   it('is said to be there, and is no row among the devices', async () => {
