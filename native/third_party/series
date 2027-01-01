@@ -9,6 +9,7 @@ webrtc-sys     0.3.53   dbfe2c11c98bfd4839242abf9a4b8ddb16a7ff3cbf87416f40928a06
 webrtc-sys-build  0.3.21  8d67326bcdd69af2a902c37d2f19101eaf4298fc81b699b89a2017a9a0c46267  patches/webrtc-sys-build.patch
 libwebrtc      0.4.0    65444d0d6a96c9574bfaefb49829ef8cb112d611d77e888cf4e0081486084e8f    patches/libwebrtc.patch
 livekit        0.10.1   9ae9e2c73d80a565c359ceb014552f84a588f7b14f6817103c1a1715c8cda00c    patches/livekit.patch
-# zbus with 6.9.0's fix for RUSTSEC-2026-0724, one copy per major version in the lock.
-zbus 5.19.0 5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907 patches/zbus.patch
+# zbus 4 with 6.9.0's fix for RUSTSEC-2026-0724.
 zbus:zbus-4 4.4.0 bb97012beadd29e654708a0fdb4c84bc046f537aecfde2c3ee0a9e4b4d48c725 patches/zbus-4.patch
+# zvariant 4 with the conversion fix of RUSTSEC-2026-0741.
+zvariant:zvariant-4 4.2.0 2084290ab9a1c471c38fc524945837734fbf124487e105daec2bb57fd48c81fe patches/zvariant-4.patch
