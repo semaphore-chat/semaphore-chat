@@ -70,6 +70,9 @@ pub(crate) enum Tap {
         revision: u64,
         older: bool,
     },
+    SendOlder {
+        device: String,
+    },
     Ask {
         device: String,
     },
@@ -101,8 +104,8 @@ pub(crate) type Taps = mpsc::UnboundedSender<Tapped>;
 impl Core {
     /// "Yes, that is me", on the open question. `revision` is
     /// [`E2eeQuestion::revision`] of what the person pressed: anything else by now answers
-    /// [`E2eeAnswer::Stale`]. `older` is "show older messages", which no screen offers until
-    /// they can be sent.
+    /// [`E2eeAnswer::Stale`]. `older` is "Show older messages too": false
+    /// sends the device no older keys.
     ///
     /// [`E2eeQuestion::revision`]: crate::model::E2eeQuestion::revision
     pub async fn e2ee_yes(&self, device: String, revision: u64, older: bool) -> E2eeAnswer {
@@ -112,6 +115,13 @@ impl Core {
             older,
         };
         self.e2ee_tap(tap, E2eeAnswer::Failed).await
+    }
+
+    /// "Send older messages to this device", on a listed device's row. [`E2eeAnswer::Taken`]
+    /// once it is stored as to be done; [`E2eeAnswer::Stale`] if it may not be done anymore.
+    pub async fn e2ee_send_older(&self, device: String) -> E2eeAnswer {
+        self.e2ee_tap(Tap::SendOlder { device }, E2eeAnswer::Failed)
+            .await
     }
 
     /// "No": it is stored first, so that session is ended and the device is taken off the list

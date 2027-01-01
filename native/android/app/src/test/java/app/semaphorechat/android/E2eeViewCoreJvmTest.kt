@@ -97,7 +97,7 @@ class E2eeViewCoreJvmTest {
 
                 runBlocking {
                     assertEquals(E2eeAnswer.Stale, core.e2eeAsk("nobody"))
-                    assertEquals(E2eeAnswer.Stale, core.e2eeYes("nobody", 1uL))
+                    assertEquals(E2eeAnswer.Stale, core.e2eeYes("nobody", 1uL, false))
                     assertEquals(E2eeAnswer.Stale, core.e2eeCloseQuestion("nobody", 1uL))
                     assertEquals(E2eeAnswer.LastDevice, core.e2eeSignOut(E2eeSignOut.ASK))
                 }

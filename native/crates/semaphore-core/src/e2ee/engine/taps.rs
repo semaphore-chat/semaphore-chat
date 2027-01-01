@@ -104,6 +104,7 @@ impl Run<'_> {
                 self.denied(&device, result, session, denial);
                 result
             }
+            Tap::SendOlder { device } => self.send_older_to(device, &claim).await,
             Tap::Ask { device } => self.ask(&device),
             Tap::CloseQuestion { device, revision } => {
                 let closed = self
@@ -300,6 +301,33 @@ impl Run<'_> {
             // The screen is to stop: what it shows is not what is held.
             Some(Answer::Stale | Answer::OtherPerson) => E2eeAnswer::Stale,
             _ => E2eeAnswer::Failed,
+        }
+    }
+
+    /// The rules take the tap only while this device speaks for the list and the target is on
+    /// it. Pressed again, what had given up is tried once more.
+    async fn send_older_to(&mut self, device: String, claim: &Claim) -> E2eeAnswer {
+        if !self.keys_usable() {
+            return E2eeAnswer::Failed;
+        }
+        if self.hand_over(&device).is_none() {
+            return E2eeAnswer::Stale;
+        }
+        let event = Event::TapSendHistory {
+            device: device.clone(),
+        };
+        if !claim.claim() || !self.change(event).await {
+            return E2eeAnswer::Failed;
+        }
+        let task = self.task_where(
+            |action| matches!(action, Action::SealHistory { device: to } if *to == device),
+        );
+        match task {
+            Some(task) => {
+                self.retries.done(RetryKey::Task(task.id));
+                E2eeAnswer::Taken
+            }
+            None => E2eeAnswer::Stale,
         }
     }
 

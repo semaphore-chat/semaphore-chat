@@ -24,6 +24,8 @@ fn device(id: &str) -> E2eeDevice {
         this_device: false,
         added_by: "me".into(),
         removing: false,
+        sending_older: false,
+        can_send_older: false,
         note: None,
     }
 }

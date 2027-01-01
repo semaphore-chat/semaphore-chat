@@ -419,6 +419,8 @@ impl Questions {
             signed_in,
             phone,
             warning: text(yes, words::YES_WARNING),
+            older_label: text(yes, words::OLDER_LABEL),
+            older_hint: text(yes, words::OLDER_HINT),
             yes: text(yes, words::YES_BUTTON),
             no: text(asking, words::NO_BUTTON),
             done: text(!asking, words::DONE),

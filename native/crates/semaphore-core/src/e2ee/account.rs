@@ -18,10 +18,11 @@
 //!
 //! An older file for the same device opens as it is.
 
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fmt;
 
-use semaphore_e2ee::rules::{Answer, Event, LoadError, State, Status};
+use semaphore_e2ee::rules::{Action, Answer, Event, LoadError, State, Status};
 use semaphore_e2ee::{DeviceId, SealSecret, SigningKey, base64url, from_base64url};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -249,6 +250,17 @@ struct FileText {
     registered: Option<Registered>,
     old: Vec<String>,
     state: String,
+    /// How far older keys got, by the device they go to. A build without this field drops it,
+    /// and starts again from the newest.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    history: BTreeMap<String, HistoryMark>,
+}
+
+/// Where the last page of one task's keys ended.
+#[derive(Clone, Serialize, Deserialize)]
+struct HistoryMark {
+    task: u64,
+    before: String,
 }
 
 /// The number of saves a stored file says it has, for [`StoreError::Conflict`].
@@ -272,6 +284,7 @@ pub struct Device {
     /// The stored file's number; `None` before there is one.
     saves: Option<u64>,
     old: Vec<String>,
+    history: BTreeMap<String, HistoryMark>,
     /// The secret store answered with something this build reads, or with nothing.
     secret_read: bool,
     secret: Option<Secret>,
@@ -310,6 +323,25 @@ impl Device {
         }
     }
 
+    /// The key ref the task `task`, which sends older keys to `target`, goes on after.
+    pub(crate) fn history_mark(&self, target: &str, task: u64) -> Option<String> {
+        let mark = self.history.get(target).filter(|mark| mark.task == task)?;
+        Some(mark.before.clone())
+    }
+
+    /// Nothing is stored until [`save`] is carried out.
+    pub(crate) fn set_history_mark(&mut self, target: &str, task: u64, before: Option<String>) {
+        match before {
+            Some(before) => {
+                let mark = HistoryMark { task, before };
+                self.history.insert(target.to_owned(), mark);
+            }
+            None => {
+                self.history.remove(target);
+            }
+        }
+    }
+
     pub fn old_keys(&self) -> &[OldKey] {
         self.secret.as_ref().map_or(&[], |secret| &secret.old)
     }
@@ -319,6 +351,14 @@ impl Device {
         let expect = self.saves;
         let saves = expect.map_or(1, |saves| saves.saturating_add(1));
         self.saves = Some(saves);
+        // A mark goes with its task.
+        let todo = self.state.todo();
+        self.history.retain(|target, mark| {
+            todo.iter().any(|task| {
+                task.id == mark.task
+                    && matches!(&task.action, Action::SealHistory { device } if device == target)
+            })
+        });
         let text = serde_json::to_string(&FileText {
             v: FILE_VERSION,
             saves,
@@ -328,6 +368,7 @@ impl Device {
             old: self.old.clone(),
             state: serde_json::to_string(&self.state)
                 .expect("strings, numbers and maps with string keys"),
+            history: self.history.clone(),
         })
         .expect("strings and numbers");
         Write::File { text, expect }
@@ -356,6 +397,7 @@ pub struct StoredFile {
     saves: u64,
     registered: Option<Registered>,
     old: Vec<String>,
+    history: BTreeMap<String, HistoryMark>,
 }
 
 impl fmt::Debug for StoredFile {
@@ -394,6 +436,7 @@ pub fn read_file(
         saves: file.saves,
         registered: file.registered,
         old: file.old,
+        history: file.history,
     }))
 }
 
@@ -497,6 +540,7 @@ pub fn open(
         registered: file.registered,
         saves: Some(file.saves),
         old: file.old,
+        history: file.history,
         secret_read: secret.is_ok(),
         secret: None,
     };
@@ -556,6 +600,7 @@ fn finish_first(who: &Account, secret: Secret) -> Opening {
         registered: None,
         saves: None,
         old: Vec::new(),
+        history: BTreeMap::new(),
         secret_read: true,
         secret: None,
     };
@@ -646,6 +691,7 @@ pub fn new_keys(
         registered: None,
         saves: current.and_then(|device| device.saves),
         old: old_ids,
+        history: BTreeMap::new(),
         secret_read: true,
         secret: None,
     };

@@ -106,6 +106,8 @@ pub struct E2eeDevice {
     pub added_by: String,
     pub removing: bool,
     pub note: Option<String>,
+    pub sending_older: bool,
+    pub can_send_older: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -133,6 +135,8 @@ pub struct E2eeQuestion {
     pub signed_in: Option<String>,
     pub phone: bool,
     pub warning: Option<String>,
+    pub older_label: Option<String>,
+    pub older_hint: Option<String>,
     pub yes: Option<String>,
     pub no: Option<String>,
     pub done: Option<String>,
@@ -174,6 +178,9 @@ pub struct E2eeWords {
     pub cant_be_brought_back: String,
     pub start_over: String,
     pub clock_wrong: String,
+    pub send_older: String,
+    pub sending_older: String,
+    pub older_still_sending: String,
 }
 
 #[uniffi::export]
@@ -196,6 +203,9 @@ pub fn e2ee_words() -> E2eeWords {
         cant_be_brought_back: words::CANT_BE_BROUGHT_BACK.to_owned(),
         start_over: words::START_OVER.to_owned(),
         clock_wrong: words::CLOCK_WRONG.to_owned(),
+        send_older: words::SEND_OLDER.to_owned(),
+        sending_older: words::SENDING_OLDER.to_owned(),
+        older_still_sending: words::OLDER_STILL_SENDING.to_owned(),
     }
 }
 
@@ -203,6 +213,17 @@ pub fn e2ee_words() -> E2eeWords {
 #[uniffi::export]
 pub fn e2ee_answer_for(device: String) -> String {
     words::answer_for(&device)
+}
+
+/// The names of a row's "Send older messages" button, for a screen reader.
+#[uniffi::export]
+pub fn e2ee_send_older_to(device: String) -> String {
+    words::send_older_to(&device)
+}
+
+#[uniffi::export]
+pub fn e2ee_sending_older_to(device: String) -> String {
+    words::sending_older_to(&device)
 }
 
 /// What to say after [`E2eeAnswer::SessionOnly`].
@@ -229,10 +250,15 @@ impl SemaphoreCore {
 
 #[uniffi::export]
 impl SemaphoreCore {
-    /// Yes on the open question, handing back its revision. Older messages are not offered
-    /// until they can be sent.
-    pub async fn e2ee_yes(&self, device: String, revision: u64) -> E2eeAnswer {
-        self.run(move |core| async move { core.e2ee_yes(device, revision, false).await })
+    /// Yes on the open question, handing back its revision. `older` is the question's switch,
+    /// false where no switch is drawn.
+    pub async fn e2ee_yes(&self, device: String, revision: u64, older: bool) -> E2eeAnswer {
+        self.run(move |core| async move { core.e2ee_yes(device, revision, older).await })
+            .await
+    }
+
+    pub async fn e2ee_send_older(&self, device: String) -> E2eeAnswer {
+        self.run(move |core| async move { core.e2ee_send_older(device).await })
             .await
     }
 

@@ -10,6 +10,7 @@
 //! stop safe, and a file write that has begun finishes by itself.
 //!
 //! - `devices`: my other devices. Who waits, letting one in, notes, sessions, leaving.
+//! - `history`: older messages for another device, a request at a time and after everything else.
 //! - `taps`: what a person tapped. One at a time; a call under way for a task is given up for it,
 //!   which is as if its answer were lost.
 //!
@@ -55,6 +56,7 @@ const LEAVE_LIMIT: Duration = Duration::from_secs(30);
 const END_LIMIT: Duration = Duration::from_secs(30);
 
 mod devices;
+mod history;
 mod taps;
 
 use devices::{Session, Waiting};
@@ -77,6 +79,8 @@ enum RetryKey {
     Sync,
     SignIn,
     Sessions,
+    /// Older keys that are sent without a task of the rules.
+    Reseal,
     Task(u64),
 }
 
@@ -97,6 +101,17 @@ impl Retries {
         entry.1 = PAUSES
             .get(entry.0 - 1)
             .map(|secs| Instant::now() + Duration::from_secs(*secs));
+    }
+
+    /// [`Self::fail`], and no earlier than the server asked; what it named is waited for also
+    /// past the last pause.
+    fn fail_after(&mut self, key: RetryKey, asked: Option<Duration>) {
+        self.fail(key);
+        if let Some(asked) = asked {
+            let entry = self.0.entry(key).or_default();
+            let until = Instant::now() + asked;
+            entry.1 = Some(entry.1.map_or(until, |due| due.max(until)));
+        }
     }
 
     /// Given up until something new happens.
@@ -161,7 +176,8 @@ fn has_runner(action: &Action) -> bool {
         | Action::RemoveSelf
         | Action::EndSession { .. }
         | Action::DeleteKeys
-        | Action::DeleteState => true,
+        | Action::DeleteState
+        | Action::SealHistory { .. } => true,
         // Starting over is carried out by its tap only.
         Action::StartList { proof, .. } => !proof,
         _ => false,
@@ -178,6 +194,7 @@ fn kind(action: &Action) -> &'static str {
         Action::AddEntry { .. } => "add_entry",
         Action::RemoveEntry { .. } => "remove_entry",
         Action::WriteNote { .. } => "write_note",
+        Action::SealHistory { .. } => "seal_history",
         Action::FetchNote => "fetch_note",
         _ => "other",
     }
@@ -213,6 +230,8 @@ fn refusal(error: &E2eeCallError) -> Refusal {
 /// What a call to the server brought.
 enum Answered {
     Sessions(Result<Vec<wire::SessionInfoDto>, E2eeCallError>),
+    /// One request of sending older messages.
+    Older(history::Brought),
     /// Another user's lists, after the server said they changed.
     Other {
         user: String,
@@ -291,6 +310,7 @@ impl Answered {
         let error = match self {
             Self::Me(result) => result.as_ref().err(),
             Self::Sessions(result) => result.as_ref().err(),
+            Self::Older(brought) => brought.error(),
             Self::Other { result, .. } => result.as_ref().err(),
             Self::AddLook { result, .. } => result.as_ref().err(),
             Self::NoteLook { result, .. }
@@ -497,6 +517,7 @@ struct Run<'a> {
     off: bool,
     retries: Retries,
     server: Option<Pending<Answered>>,
+    history: history::History,
     secret: Option<Pending<Kept>>,
 }
 
@@ -538,7 +559,8 @@ impl Run<'_> {
             if self.off {
                 break;
             }
-            let next = [self.retries.next(began), question_due]
+            let asked_wait = self.history.waits_until().filter(|due| *due > began);
+            let next = [self.retries.next(began), question_due, asked_wait]
                 .into_iter()
                 .flatten()
                 .min();
@@ -568,6 +590,7 @@ impl Run<'_> {
         self.named.clear();
         self.need_sessions = false;
         self.drop_call();
+        self.history.forget();
         self.secret = None;
     }
 
@@ -978,7 +1001,8 @@ impl Run<'_> {
                 _ => {}
             }
         }
-        false
+        // Older messages come after everything else, and only with the server free.
+        self.server.is_none() && self.send_older()
     }
 
     fn is_registered(&self) -> bool {
@@ -1151,6 +1175,7 @@ impl Run<'_> {
             self.core.read(|state| state.e2ee.wake());
         }
         match answered {
+            Answered::Older(brought) => self.older_brought(brought).await,
             Answered::Me(Ok(me)) => {
                 self.synced(me).await;
             }
@@ -1633,6 +1658,8 @@ impl Run<'_> {
                 added_by: added_by.unwrap_or_else(|| entry.by.clone()),
                 removing: own.removing.iter().any(|r| r.device == entry.device),
                 note: None,
+                sending_older: false,
+                can_send_older: false,
             });
         }
         // "Still being removed": past its time, or its session is ended already.
@@ -1642,6 +1669,19 @@ impl Run<'_> {
                 .any(|task| matches!(&task.action, Action::EndSession { device: of } if *of == device.id));
             if self.overdue(&device.id) || !ending {
                 device.note = Some(words::STILL_REMOVING.to_owned());
+            }
+        }
+        for device in devices.iter_mut().filter(|device| !device.this_device) {
+            device.sending_older = device_todo(&self.device).iter().any(
+                |task| matches!(&task.action, Action::SealHistory { device: to } if *to == device.id),
+            );
+            device.can_send_older = phase == E2eePhase::Listed
+                && device.role == semaphore_e2ee::Role::App
+                && !device.sending_older
+                && self.hand_over(&device.id).is_some();
+            // Android stops the sending with the app.
+            if device.sending_older && device.note.is_none() && cfg!(target_os = "android") {
+                device.note = Some(words::OLDER_KEEP_OPEN.to_owned());
             }
         }
         E2eeView {
@@ -1956,6 +1996,7 @@ impl Core {
             off: false,
             retries: Retries::default(),
             server: None,
+            history: history::History::default(),
             secret: None,
         }
         .run()

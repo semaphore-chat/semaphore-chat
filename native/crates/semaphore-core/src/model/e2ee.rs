@@ -40,6 +40,10 @@ pub struct E2eeQuestion {
     /// Whether to draw a phone.
     pub phone: bool,
     pub warning: Option<String>,
+    /// The switch "Show older messages too", on until the person turns it off; its value goes
+    /// with the yes. `None`: no switch.
+    pub older_label: Option<String>,
+    pub older_hint: Option<String>,
     pub yes: Option<String>,
     pub no: Option<String>,
     /// The button that closes it, after a no.
@@ -172,4 +176,8 @@ pub struct E2eeDevice {
     pub removing: bool,
     /// What to say under the row: a removal that is taking long.
     pub note: Option<String>,
+    /// Older messages are on their way to it.
+    pub sending_older: bool,
+    /// Whether to offer "Send older messages to this device".
+    pub can_send_older: bool,
 }

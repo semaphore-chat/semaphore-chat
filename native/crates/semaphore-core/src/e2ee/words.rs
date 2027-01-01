@@ -1,10 +1,28 @@
 //! What people read about their devices and encrypted chats: the web's words
 //! (`frontend/src/data/e2eeDeviceWords.ts`), with the lines only a browser needs replaced by the
-//! apps' own. Nothing about older messages is here until they can be sent.
+//! apps' own.
 
 use crate::model::{E2eePhase, E2eeStopped, E2eeUnavailable};
 
 pub const QUESTION_TITLE: &str = "New sign-in. Is this you?";
+// Older messages
+pub const OLDER_LABEL: &str = "Show older messages too";
+pub const OLDER_HINT: &str = "Your encrypted messages from before today";
+pub const SEND_OLDER: &str = "Send older messages to this device";
+pub const SENDING_OLDER: &str = "Sending older messages";
+pub const OLDER_STILL_SENDING: &str = "Older messages are still being sent to your other device.";
+/// Android only: nothing is sent while the app is in the background.
+pub const OLDER_KEEP_OPEN: &str = "Keep this app open to send them faster.";
+
+/// The name of the "Send older messages" button of a device's row, for a screen reader.
+pub fn send_older_to(device: &str) -> String {
+    format!("{SEND_OLDER}: {device}")
+}
+
+pub fn sending_older_to(device: &str) -> String {
+    format!("{SENDING_OLDER}: {device}")
+}
+
 pub const NEW_DEVICE: &str = "A new device";
 pub const SIGNED_IN_NOW: &str = "Signed in just now";
 pub const YES_WARNING: &str =
@@ -169,9 +187,23 @@ mod tests {
             CANT_BE_BROUGHT_BACK,
             START_OVER,
             CLOCK_WRONG,
+            OLDER_LABEL,
+            OLDER_HINT,
+            SEND_OLDER,
+            SENDING_OLDER,
+            OLDER_STILL_SENDING,
         ] {
             let quoted = [format!("'{words}'"), format!("\"{words}\"")];
             assert!(quoted.iter().any(|words| web.contains(words)), "{words}");
+        }
+        // The web builds these two from the sentences above.
+        for (made, name) in [
+            (send_older_to("${device}"), "SEND_OLDER"),
+            (sending_older_to("${device}"), "SENDING_OLDER"),
+        ] {
+            let said = if name == "SEND_OLDER" { SEND_OLDER } else { SENDING_OLDER };
+            assert_eq!(made, format!("{said}: ${{device}}"));
+            assert!(web.contains(&format!("`${{{name}}}: ${{device}}`")), "{name}");
         }
         let listed = DENIED_LISTED.replace("this device can", "this browser can");
         assert!(web.contains(&format!("\"{listed}\"")), "{listed}");
