@@ -136,15 +136,74 @@ function webpSize(head: Uint8Array, view: DataView): Size | null {
   return null;
 }
 
-/** Every size property in the head; the largest one counts. */
-function avifSize(head: Uint8Array, view: DataView): Size | null {
-  let size: Size | null = null;
-  for (let at = 4; at + 16 <= head.length; at += 1) {
-    if (head[at] === 0x69 && ascii(head, at, 4) === 'ispe') {
-      size = largest(size, { width: view.getUint32(at + 8), height: view.getUint32(at + 12) });
+interface Box {
+  readonly type: string;
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * The boxes in `from`..`to`, or null if one does not fit. With `more` the file goes on past `to`, so a box that does
+ * ends the list.
+ */
+function boxes(head: Uint8Array, view: DataView, from: number, to: number, more = false): Box[] | null {
+  const list: Box[] = [];
+  for (let at = from; at + 8 <= to; ) {
+    let size = view.getUint32(at);
+    let header = 8;
+    if (size === 1 && at + 16 <= to) {
+      size = view.getUint32(at + 8) * 2 ** 32 + view.getUint32(at + 12);
+      header = 16;
+    } else if (size === 0) {
+      // To the end of the file
+      if (more) break;
+      size = to - at;
     }
+    if (size < header || at + size > to) return more && (size >= header || size === 1) ? list : null;
+    list.push({ type: ascii(head, at + 4, 4), from: at + header, to: at + size });
+    at += size;
   }
-  return size;
+  return list;
+}
+
+/** The one box of a type, or null where there is none or more than one. */
+const only = (list: Box[] | null, type: string): Box | null => {
+  const named = list?.filter((box) => box.type === type) ?? [];
+  return named.length === 1 ? named[0] : null;
+};
+
+/**
+ * The largest size the file's size boxes claim: its pictures' (`ispe`) and, in a sequence, its tracks' (`tkhd`).
+ * Null where they can't all be read from the head, or where no one of them covers all the others.
+ */
+function avifSize(head: Uint8Array, view: DataView): Size | null {
+  const top = boxes(head, view, 0, head.length, true);
+  // A `meta` box and an `ipco` box begin with their own fields or boxes: four bytes for `meta`
+  const meta = only(top, 'meta');
+  const iprp = meta && only(boxes(head, view, meta.from + 4, meta.to), 'iprp');
+  const ipco = iprp && only(boxes(head, view, iprp.from, iprp.to), 'ipco');
+  const properties = ipco && boxes(head, view, ipco.from, ipco.to);
+  if (!properties) return null;
+  const sizes: Size[] = [];
+  for (const box of properties) {
+    if (box.type !== 'ispe') continue;
+    if (box.to - box.from < 12) return null;
+    sizes.push({ width: view.getUint32(box.from + 4), height: view.getUint32(box.from + 8) });
+  }
+  if (sizes.length === 0 || sizes.some((size) => size.width === 0 || size.height === 0)) return null;
+
+  const sequence = ascii(head, 8, 4) === 'avis';
+  const moov = only(top, 'moov');
+  if (!moov && (sequence || top?.some((box) => box.type === 'moov'))) return null;
+  for (const trak of moov ? (boxes(head, view, moov.from, moov.to) ?? []) : []) {
+    if (trak.type !== 'trak') continue;
+    const tkhd = only(boxes(head, view, trak.from, trak.to), 'tkhd');
+    if (!tkhd || tkhd.to - tkhd.from < 84) return null;
+    // 16.16 fixed point, at the end of the box
+    sizes.push({ width: view.getUint32(tkhd.to - 8) >>> 16, height: view.getUint32(tkhd.to - 4) >>> 16 });
+  }
+  const most = sizes.reduce<Size | null>(largest, null)!;
+  return sizes.every((size) => size.width <= most.width && size.height <= most.height) ? most : null;
 }
 
 /** A picture's width and height from its header, or null where they can't be read. */

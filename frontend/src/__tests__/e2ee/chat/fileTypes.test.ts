@@ -43,3 +43,35 @@ describe('the type a file is given', () => {
     expect(pixelSize(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xff]))).toBeNull();
   });
 });
+
+const u32 = (value: number) => [value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
+const box = (type: string, ...parts: (number[] | Uint8Array)[]): number[] => {
+  const body = parts.flatMap((part) => [...part]);
+  return [...u32(8 + body.length), ...text(type), ...body];
+};
+const ispe = (width: number, height: number) => box('ispe', [0, 0, 0, 0], u32(width), u32(height));
+const meta = (...sizes: number[][]) => box('meta', [0, 0, 0, 0], box('iprp', box('ipco', ...sizes)));
+const tkhd = (width: number, height: number) =>
+  box('tkhd', new Array<number>(76).fill(0), u32(width * 65536), u32(height * 65536));
+const moov = (width: number, height: number) => box('moov', box('trak', tkhd(width, height)));
+const avif = (brand: string, ...rest: number[][]) => new Uint8Array([...box('ftyp', text(brand), u32(0)), ...rest.flat()]);
+
+describe('an AVIF picture’s size', () => {
+  it('is the largest its size boxes claim', () => {
+    expect(pixelSize(avif('avif', meta(ispe(512, 512), ispe(4000, 3000), ispe(320, 240))))).toEqual({ width: 4000, height: 3000 });
+    expect(pixelSize(avif('avis', meta(ispe(10, 10)), moov(30_000, 30_000)))).toEqual({ width: 30_000, height: 30_000 });
+    // A large data box may follow
+    expect(pixelSize(avif('avif', meta(ispe(8, 8)), [...u32(5_000_000), ...text('mdat')]))).toEqual({ width: 8, height: 8 });
+  });
+
+  it.each([
+    ['sizes none of which covers the others', avif('avif', meta(ispe(1, 60_000), ispe(60_000, 1)))],
+    ['an empty size', avif('avif', meta(ispe(0, 4), ispe(2, 2)))],
+    ['no `meta` box in what is read', avif('avif', box('free', ispe(1, 1)), [...u32(5_000_000), ...text('mdat')], meta(ispe(30_000, 30_000)))],
+    ['two `meta` boxes', avif('avif', meta(ispe(1, 1)), meta(ispe(30_000, 30_000)))],
+    ['a `meta` box cut short', avif('avif', meta(ispe(1, 1)).slice(0, -4))],
+    ['a sequence without its tracks', avif('avis', meta(ispe(1, 1)))],
+  ])('cannot be read with %s', (_name, head) => {
+    expect(pixelSize(head)).toBeNull();
+  });
+});
