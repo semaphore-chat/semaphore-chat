@@ -4,7 +4,7 @@
 //! AES-256-GCM.
 
 use crate::{
-    DeviceId, Header, List, Random, ReadError, Reason, SealKey, SendingKey, WriteError,
+    DeviceId, Header, HeaderOuter, List, Random, ReadError, Reason, SealKey, SendingKey, WriteError,
     check_seal_key, device_id, label, labeled,
 };
 use hpke::{
@@ -131,7 +131,7 @@ pub(crate) fn hpke_open(
     .map_err(|_| ReadError::new(step + 1, Reason::Open))
 }
 
-fn aad(header: &Header, device: DeviceId) -> Vec<u8> {
+fn aad(header: &HeaderOuter, device: DeviceId) -> Vec<u8> {
     [header.key_ref().0.as_slice(), &device.0].concat()
 }
 
@@ -140,6 +140,18 @@ fn aad(header: &Header, device: DeviceId) -> Vec<u8> {
 pub fn seal_key(
     random: &mut dyn Random,
     header: &Header,
+    key: &SendingKey,
+    list: &List,
+    device: DeviceId,
+) -> Result<[u8; SEALED_LEN], WriteError> {
+    seal_outer(random, header.outer(), key, list, device)
+}
+
+/// [`seal_key`] for a header read with [`Header::read_outer`]: to pass a key that was opened on to
+/// another device. It vouches for nothing about who wrote a message under that key.
+pub fn seal_outer(
+    random: &mut dyn Random,
+    header: &HeaderOuter,
     key: &SendingKey,
     list: &List,
     device: DeviceId,
@@ -172,6 +184,17 @@ pub fn seal_key(
 pub fn open_seal(
     sealed: &[u8],
     header: &Header,
+    device: DeviceId,
+    secret: &SealSecret,
+) -> Result<SendingKey, ReadError> {
+    open_outer(sealed, header.outer(), device, secret)
+}
+
+/// [`open_seal`] for a header read with [`Header::read_outer`]. The key it gives is the one the
+/// header names; nothing says who wrote the header or any message under the key.
+pub fn open_outer(
+    sealed: &[u8],
+    header: &HeaderOuter,
     device: DeviceId,
     secret: &SealSecret,
 ) -> Result<SendingKey, ReadError> {

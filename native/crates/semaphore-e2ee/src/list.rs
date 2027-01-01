@@ -775,6 +775,22 @@ impl List {
         self.active.iter().any(|active| active.sign == *sign)
     }
 
+    /// The consent to join this list in the entry that added this device, whether or not the
+    /// device is still active. `None` for a device no entry added: one the list never named, or
+    /// the first. The reader has checked it against the list's identity.
+    pub fn consent_of(&self, device: DeviceId) -> Option<[u8; 64]> {
+        (1..=self.number()).find_map(|number| {
+            let (kind, subject) = self.subject(number)?;
+            if kind != Kind::Add || device_id(&subject.sign) != device {
+                return None;
+            }
+            let raw = self.entry(number)?;
+            raw[ENTRY_FIELDS_LEN..ENTRY_FIELDS_LEN + ADD_CONSENT_LEN]
+                .try_into()
+                .ok()
+        })
+    }
+
     /// Kind and subject of each of the first `number` entries, from bytes that passed the reader.
     fn subjects(&self, number: u32) -> impl Iterator<Item = (Kind, Subject)> + '_ {
         (1..=number).map_while(|number| {
