@@ -609,6 +609,7 @@ internal fun Screens(
                 panel = panel,
                 contents = contents,
             )
+            E2eeQuestionHost(model, route, inCall = call != null, ringing = ring != null)
         },
     ) {
         val entry = codeSignIn

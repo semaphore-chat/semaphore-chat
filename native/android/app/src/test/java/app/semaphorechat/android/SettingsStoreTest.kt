@@ -38,6 +38,7 @@ import uniffi.semaphore.Appearance
 import uniffi.semaphore.AppearancePatch
 import uniffi.semaphore.AppearanceView
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.E2eeAnswer
 import uniffi.semaphore.ErrorView
 import uniffi.semaphore.ImageChange
 import uniffi.semaphore.LoadState
@@ -544,6 +545,78 @@ class SettingsStoreTest {
     }
 
     // ----- sessions -------------------------------------------------------------------------------
+
+    /** Sessions s2 and s3 have a listed device. */
+    private class FakeListed(var answer: E2eeAnswer = E2eeAnswer.Taken) : ListedDevices {
+        val calls = mutableListOf<String>()
+        override fun deviceOf(sessionId: String) = "d-$sessionId".takeIf { sessionId != "s9" }
+        override fun others() = listOf("d-s2", "d-s3")
+        override suspend fun take(device: String): E2eeAnswer {
+            calls += "take $device"
+            return answer
+        }
+
+        override fun refetchSessions() { calls += "refetch" }
+        override fun line(answer: E2eeAnswer) = "line"
+        override fun stillMoving(device: String) = "moving"
+        override fun signedOutStillListed(name: String) = "still listed $name"
+        override val someStillListed = "some listed"
+    }
+
+    private fun TestScope.signOut(keys: FakeListed, backend: FakeBackend): SessionsStore {
+        withSessions(backend)
+        return SessionsStore(backend, this, devices = keys).also {
+            it.open()
+            it.read()
+            it.askRevoke("s2")
+            it.confirm()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun aListedDeviceComesOffTheListWhichEndsItsSession() = runTest {
+        val backend = FakeBackend()
+        val keys = FakeListed()
+        val store = signOut(keys, backend)
+        assertEquals(listOf("take d-s2", "refetch"), keys.calls)
+        assertTrue(backend.revoked.isEmpty())
+        assertTrue(store.model.value.notice!!.positive)
+    }
+
+    @Test
+    fun aDeviceThatCannotComeOffIsSignedOutAndSaidToBeListed() = runTest {
+        val backend = FakeBackend()
+        val store = signOut(FakeListed(E2eeAnswer.Failed), backend)
+        assertEquals(listOf("s2"), backend.revoked)
+        assertEquals("still listed Firefox", store.model.value.notice!!.text)
+        assertFalse(store.model.value.notice!!.positive)
+    }
+
+    @Test
+    fun anEntryThatStillHoldsOlderMessagesKeepsItsSession() = runTest {
+        val backend = FakeBackend()
+        val store = signOut(FakeListed(E2eeAnswer.StillMoving), backend)
+        assertTrue(backend.revoked.isEmpty())
+        assertEquals("moving", store.model.value.notice!!.text)
+        assertNull(store.model.value.confirm)
+    }
+
+    @Test
+    fun signingOutTheOthersTakesEveryDeviceOffFirst() = runTest {
+        val backend = FakeBackend()
+        withSessions(backend)
+        val keys = FakeListed(E2eeAnswer.Failed)
+        val store = SessionsStore(backend, this, devices = keys).also { it.open(); it.read() }
+        store.askRevokeOthers()
+        store.confirm()
+        store.confirm()
+        runCurrent()
+        assertEquals(listOf("take d-s2", "take d-s3"), keys.calls)
+        assertEquals(1, backend.revokedOthers)
+        assertEquals("some listed", store.model.value.notice!!.text)
+    }
+
 
     private fun TestScope.sessions(backend: FakeBackend) =
         SessionsStore(backend, this, now = { 1_000_000L + 5 * 60_000 }).also { it.open() }

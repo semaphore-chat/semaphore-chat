@@ -1,0 +1,681 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import app.semaphorechat.android.screens.E2eeAsking
+import app.semaphorechat.android.screens.E2eeDeviceChoice
+import app.semaphorechat.android.screens.E2eeDeviceRow
+import app.semaphorechat.android.screens.E2eeDialog
+import app.semaphorechat.android.screens.E2eeNoticeItem
+import app.semaphorechat.android.screens.E2eeOlderLine
+import app.semaphorechat.android.screens.E2eeSaid
+import app.semaphorechat.android.screens.E2eeSection
+import app.semaphorechat.android.screens.E2eeSendOlder
+import app.semaphorechat.android.screens.E2eeStartStage
+import app.semaphorechat.android.screens.E2eeStateLine
+import app.semaphorechat.android.screens.E2eeText
+import app.semaphorechat.android.screens.E2eeWay
+import app.semaphorechat.android.screens.E2eeWayButton
+import app.semaphorechat.android.screens.distanceAgo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import uniffi.semaphore.E2eeAnswer
+import uniffi.semaphore.E2eeBusy
+import uniffi.semaphore.E2eeDevice
+import uniffi.semaphore.E2eeOlder
+import uniffi.semaphore.E2eePhase
+import uniffi.semaphore.E2eeRole
+import uniffi.semaphore.E2eeStep
+import uniffi.semaphore.E2eeStopped
+import uniffi.semaphore.E2eeView
+import uniffi.semaphore.E2eeWayOut
+import uniffi.semaphore.E2eeWords
+import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.ViewKey
+import uniffi.semaphore.e2eeAnswerFor
+import uniffi.semaphore.e2eeAnswerLine
+import uniffi.semaphore.e2eeIsTypo
+import uniffi.semaphore.e2eePressGuardMs
+import uniffi.semaphore.e2eeSendOlderTo
+import uniffi.semaphore.e2eeSendingOlderTo
+import uniffi.semaphore.e2eeSignedOutStillListed
+import uniffi.semaphore.e2eeWords
+
+/** Core's encrypted chats, as [E2eeStore] uses them; tests fake it. */
+interface E2eeBackend {
+    fun view(): E2eeView
+    fun words(): E2eeWords
+    fun answerLine(answer: E2eeAnswer): String?
+    fun isTypo(typed: String): Boolean
+    fun signedOutStillListed(name: String): String
+    fun answerFor(name: String): String
+    fun sendOlderTo(name: String): String
+    fun sendingOlderTo(name: String): String
+    fun pressGuardMs(): Long
+    fun retry()
+    fun refetchSessions()
+    suspend fun yes(device: String, revision: Long, older: Boolean): E2eeAnswer
+    suspend fun no(device: String): E2eeAnswer
+    suspend fun ask(device: String): E2eeAnswer
+    suspend fun closeQuestion(device: String, revision: Long): E2eeAnswer
+    suspend fun sendOlder(device: String): E2eeAnswer
+    suspend fun dismiss(key: String): E2eeAnswer
+    suspend fun recover(typed: String, remove: String?): E2eeAnswer
+    suspend fun olderSeen(): E2eeAnswer
+    suspend fun thatWasMe(): E2eeAnswer
+    suspend fun useServerDevices(doubt: String): E2eeAnswer
+    suspend fun setUpAgain(): E2eeAnswer
+    suspend fun startOver(password: String?): E2eeAnswer
+}
+
+class CoreE2ee(private val core: SemaphoreCoreInterface) : E2eeBackend {
+    override fun view() = core.e2ee()
+    override fun words() = e2eeWords()
+    override fun answerLine(answer: E2eeAnswer) = e2eeAnswerLine(answer)
+    override fun isTypo(typed: String) = e2eeIsTypo(typed)
+    override fun signedOutStillListed(name: String) = e2eeSignedOutStillListed(name)
+    override fun answerFor(name: String) = e2eeAnswerFor(name)
+    override fun sendOlderTo(name: String) = e2eeSendOlderTo(name)
+    override fun sendingOlderTo(name: String) = e2eeSendingOlderTo(name)
+    override fun pressGuardMs() = e2eePressGuardMs().toLong()
+    override fun retry() = core.e2eeRetry()
+    override fun refetchSessions() = core.e2eeRefetchSessions()
+    override suspend fun yes(device: String, revision: Long, older: Boolean) = core.e2eeYes(device, revision.toULong(), older)
+    override suspend fun no(device: String) = core.e2eeNo(device)
+    override suspend fun ask(device: String) = core.e2eeAsk(device)
+    override suspend fun closeQuestion(device: String, revision: Long) = core.e2eeCloseQuestion(device, revision.toULong())
+    override suspend fun sendOlder(device: String) = core.e2eeSendOlder(device)
+    override suspend fun dismiss(key: String) = core.e2eeDismiss(key)
+    override suspend fun recover(typed: String, remove: String?) = core.e2eeRecover(typed, remove)
+    override suspend fun olderSeen() = core.e2eeOlderSeen()
+    override suspend fun thatWasMe() = core.e2eeThatWasMe()
+    override suspend fun useServerDevices(doubt: String) = core.e2eeUseServerDevices(doubt)
+    override suspend fun setUpAgain() = core.e2eeSetUpAgain()
+    override suspend fun startOver(password: String?) = core.e2eeStartOver(password)
+}
+
+/** What signing a session out asks of encrypted chats: its device comes off the list first. */
+interface ListedDevices {
+    /** The listed device of a session, if it has one. */
+    fun deviceOf(sessionId: String): String?
+
+    /** Every listed device but this one. */
+    fun others(): List<String>
+    suspend fun take(device: String): E2eeAnswer
+    fun refetchSessions()
+    fun line(answer: E2eeAnswer): String?
+    fun stillMoving(device: String): String
+    fun signedOutStillListed(name: String): String
+    val someStillListed: String
+}
+
+/** What is drawn of the encrypted chats; all empty where the server has them off. */
+data class E2eeUi(
+    val section: E2eeSection? = null,
+    val asking: E2eeAsking? = null,
+    /** The person pressed "Answer" for [asking]: it opens whatever else is going on. */
+    val asked: Boolean = false,
+    val notices: List<E2eeNoticeItem> = emptyList(),
+    val said: E2eeSaid? = null,
+    val guardMs: Long = 0,
+)
+
+/**
+ * This server session's encrypted chats: core's view, the dialog the person opened and the taps
+ * under way. A typed recovery key is held only while the list is full and a device is being
+ * chosen; a password never.
+ */
+class E2eeStore(
+    private val backend: E2eeBackend,
+    private val scope: CoroutineScope,
+    private val now: () -> Long = System::currentTimeMillis,
+) : ListedDevices {
+    /** The dialog that is open: [id] tells a tap's answer whether it still is. */
+    private class Own(val id: Int, var dialog: E2eeDialog, var doubt: String? = null)
+
+    private val lock = Any()
+    private val state = MutableStateFlow(E2eeUi())
+    private var view: E2eeView? = null
+    private var own: Own? = null
+
+    /** The key, only while [E2eeDialog.Choose] is open. */
+    private var held: CharArray? = null
+    private var older = true
+    private var questionOf: String? = null
+    /** The question's button that was pressed, until its answer is here. */
+    private var pressed: E2eeBusy? = null
+    private val running = mutableSetOf<String>()
+    private val told = mutableSetOf<String>()
+    private val asked = mutableSetOf<String>()
+    private var said: E2eeSaid? = null
+    private var ids = 0
+
+    /** Goes up on [reset]: an answer to the ended session's tap says nothing. */
+    private var session = 0
+
+    val ui: StateFlow<E2eeUi> = state
+
+    private val words by lazy { backend.words() }
+    private val text by lazy {
+        words.let {
+            E2eeText(
+                rowAsk = it.rowAsk,
+                answer = it.answer,
+                canRead = it.canRead,
+                sendOlder = it.sendOlder,
+                sendingOlder = it.sendingOlder,
+                signedOutDevice = it.signedOutDevice,
+                remove = it.remove,
+                recoveryUse = it.recoveryUse,
+                recoveryType = it.recoveryType,
+                recoveryFull = it.recoveryFull,
+                startOverTitle = it.startOverTitle,
+                startOver = it.startOver,
+                startOverInBrowser = it.startOverInBrowser,
+                wasntMeDo = it.wasntMeDo,
+                setUpAgain = it.setUpAgain,
+                setUpAgainAsk = it.setUpAgainAsk,
+                setUpAgainDeletes = it.setUpAgainDeletes,
+                useServerDevices = it.useServerDevices,
+                useServerDevicesAsk = it.useServerDevicesAsk,
+                tryAgain = it.tryAgain,
+                cancel = it.cancel,
+                done = it.done,
+                password = it.password,
+                checking = it.checking,
+            )
+        }
+    }
+
+    // ----- reading -------------------------------------------------------------------------------
+
+    /** On the collector, for a signed-in session. */
+    fun refresh(views: Set<ViewKey>, requested: Boolean) {
+        if (!requested && ViewKey.E2ee !in views && view != null) return
+        val read = backend.view()
+        synchronized(lock) {
+            view = read
+            follow(read)
+            publish()
+        }
+    }
+
+    fun reset(): Unit = synchronized(lock) {
+        session++
+        view = null
+        drop()
+        older = true
+        questionOf = null
+        pressed = null
+        running.clear()
+        told.clear()
+        asked.clear()
+        said = null
+        state.value = E2eeUi()
+    }
+
+    /** Closes a dialog whose way out is gone, unless its tap is under way. */
+    private fun follow(view: E2eeView) {
+        val question = view.question?.device
+        if (question != questionOf) {
+            if (question != null) older = true
+            questionOf = question
+        }
+        asked.retainAll(view.waiting.map { it.id }.toSet() + listOfNotNull(question))
+        val open = own ?: return
+        val has = { way: E2eeWayOut -> way in view.waysOut }
+        val stays = when (val dialog = open.dialog) {
+            is E2eeDialog.Recover -> dialog.busy || has(E2eeWayOut.UseRecoveryKey)
+            is E2eeDialog.Choose -> has(E2eeWayOut.UseRecoveryKey)
+            is E2eeDialog.StartOver ->
+                (dialog.stage as? E2eeStartStage.Password)?.busy == true || has(E2eeWayOut.StartOver)
+            is E2eeDialog.SetUp -> dialog.busy || has(E2eeWayOut.SetUpAgain(dialog.deletesKeys))
+            is E2eeDialog.ServerDevices -> dialog.busy || has(E2eeWayOut.UseServerDevices)
+        }
+        if (view.phase == E2eePhase.Off || !stays) {
+            drop()
+            return
+        }
+        // The list changed under the dialog: it is drawn anew, and said to have.
+        val dialog = open.dialog
+        if (dialog is E2eeDialog.ServerDevices && !dialog.busy) {
+            val doubt = view.doubt
+            if (doubt != null && doubt != open.doubt) {
+                open.doubt = doubt
+                open.dialog = dialog.copy(devices = choices(view, withThis = true), line = words.changed)
+            }
+        }
+    }
+
+    // ----- taps ----------------------------------------------------------------------------------
+
+    /** Runs a tap; [then] is called under the lock, unless the session has ended. */
+    private fun tap(call: suspend E2eeBackend.() -> E2eeAnswer, then: (E2eeAnswer) -> Unit) {
+        val of = session
+        scope.launch {
+            val answer = backend.call()
+            synchronized(lock) {
+                if (of != session) return@launch
+                then(answer)
+                publish()
+            }
+        }
+    }
+
+    private fun say(line: String?, danger: Boolean = true) {
+        if (line != null) said = E2eeSaid(line, danger)
+    }
+
+    private fun sayAnswer(answer: E2eeAnswer) = say(backend.answerLine(answer))
+
+    private fun onRow(device: String, call: suspend E2eeBackend.() -> E2eeAnswer, then: (E2eeAnswer) -> Unit): Unit =
+        synchronized(lock) {
+            if (!running.add(device)) return
+            publish()
+            tap(call) {
+                running.remove(device)
+                then(it)
+            }
+        }
+
+    /** "Answer" on a waiting device's row. */
+    fun answer(device: String) {
+        synchronized(lock) { asked.add(device) }
+        onRow(device, { ask(device) }) { if (it != E2eeAnswer.Taken) sayAnswer(it) }
+    }
+
+    fun sendOlder(device: String) = onRow(device, { sendOlder(device) }) { if (it != E2eeAnswer.Taken) sayAnswer(it) }
+
+    /** Removes a listed device that has no session left. */
+    fun remove(device: String) = onRow(device, { no(device) }) { answer ->
+        when (answer) {
+            E2eeAnswer.Taken -> say(words.removedDevice, danger = false)
+            E2eeAnswer.StillMoving -> say(stillMoving(device))
+            E2eeAnswer.SessionOnly -> sayAnswer(E2eeAnswer.Failed)
+            else -> sayAnswer(answer)
+        }
+    }
+
+    fun retry() = backend.retry()
+
+    fun olderSeen() = tap({ olderSeen() }) { if (it != E2eeAnswer.Taken) sayAnswer(it) }
+
+    fun way(way: E2eeWay): Unit = synchronized(lock) {
+        val view = view ?: return
+        if (own != null) return
+        when (way) {
+            E2eeWay.UseRecoveryKey -> show(E2eeDialog.Recover())
+            E2eeWay.StartOver -> startOver(view)
+            E2eeWay.ThatWasMe -> onRow("", { thatWasMe() }) { if (it != E2eeAnswer.Taken) sayAnswer(it) }
+            E2eeWay.UseServerDevices -> view.doubt?.let {
+                show(E2eeDialog.ServerDevices(choices(view, withThis = true)), doubt = it)
+            }
+            E2eeWay.SetUpAgain -> view.waysOut.filterIsInstance<E2eeWayOut.SetUpAgain>().firstOrNull()?.let {
+                show(E2eeDialog.SetUp(it.deletesKeys))
+            }
+        }
+        publish()
+    }
+
+    private fun show(dialog: E2eeDialog, doubt: String? = null): Own = Own(++ids, dialog, doubt).also { own = it }
+
+    private fun drop() {
+        own = null
+        held?.fill('\u0000')
+        held = null
+    }
+
+    /** Cancel, Back or the scrim. A start over that was sent can't be taken back. */
+    fun close(): Unit = synchronized(lock) {
+        val dialog = own?.dialog
+        if (((dialog as? E2eeDialog.StartOver)?.stage as? E2eeStartStage.Password)?.busy == true) return
+        drop()
+        publish()
+    }
+
+    /** The page went off screen without being left: the key does not stay behind. */
+    fun hide(): Unit = synchronized(lock) {
+        if (own?.dialog !is E2eeDialog.Choose) return
+        drop()
+        publish()
+    }
+
+    private fun startOver(view: E2eeView) {
+        val notMe = view.phase == E2eePhase.Stopped(E2eeStopped.STARTED_OVER)
+        val opened = show(E2eeDialog.StartOver(E2eeStartStage.Checking, notMe))
+        tap({ startOver(null) }) { answer ->
+            // Closed meanwhile: whether a password is needed is no news.
+            if (own !== opened) return@tap
+            val stage = when (answer) {
+                is E2eeAnswer.NeedsProof -> E2eeStartStage.Password(lost(answer.warn))
+                E2eeAnswer.StartOverInBrowser -> E2eeStartStage.Browser
+                E2eeAnswer.Taken, E2eeAnswer.Stale -> null
+                else -> E2eeStartStage.Failed(failed(answer))
+            }
+            if (stage == null) {
+                drop()
+                if (answer == E2eeAnswer.Stale) sayAnswer(answer)
+            } else {
+                opened.dialog = E2eeDialog.StartOver(stage, notMe)
+            }
+        }
+    }
+
+    private fun lost(warn: Boolean): String? = when {
+        !warn -> null
+        view?.waysOut?.contains(E2eeWayOut.UseRecoveryKey) == true -> words.recoveryLostToo
+        else -> words.cantBeBroughtBack
+    }
+
+    private fun failed(answer: E2eeAnswer): String =
+        backend.answerLine(answer) ?: backend.answerLine(E2eeAnswer.Failed).orEmpty()
+
+    /** True: taken, and the field is emptied. */
+    fun submitPassword(password: String): Boolean = synchronized(lock) {
+        val open = own ?: return false
+        val dialog = open.dialog as? E2eeDialog.StartOver ?: return false
+        val stage = dialog.stage as? E2eeStartStage.Password ?: return false
+        if (stage.busy || password.isEmpty()) return false
+        open.dialog = dialog.copy(stage = stage.copy(busy = true, line = null))
+        publish()
+        tap({ startOver(password) }) { answer ->
+            if (own !== open) return@tap sayAnswer(answer)
+            when (answer) {
+                E2eeAnswer.Taken -> drop()
+                E2eeAnswer.Stale -> {
+                    drop()
+                    sayAnswer(answer)
+                }
+                else -> open.dialog = dialog.copy(stage = stage.copy(busy = false, line = failed(answer)))
+            }
+        }
+        return true
+    }
+
+    /** True: the key was handed on, and the field is emptied; false: it stays, to be mended. */
+    fun submitKey(typed: String): Boolean = synchronized(lock) {
+        val open = own ?: return false
+        val dialog = open.dialog as? E2eeDialog.Recover ?: return false
+        if (dialog.busy || typed.isBlank()) return false
+        if (backend.isTypo(typed)) {
+            open.dialog = E2eeDialog.Recover(line = words.recoveryTypo)
+            publish()
+            return false
+        }
+        recover(open, typed, null)
+        return true
+    }
+
+    private fun recover(open: Own, typed: String, remove: String?) {
+        open.dialog = E2eeDialog.Recover(busy = true)
+        publish()
+        tap({ recover(typed, remove) }) { answer ->
+            if (own !== open) {
+                if (answer != E2eeAnswer.Taken) sayAnswer(answer)
+                return@tap
+            }
+            when (answer) {
+                E2eeAnswer.Taken -> drop()
+                E2eeAnswer.Full -> {
+                    held = typed.toCharArray()
+                    open.dialog = E2eeDialog.Choose(view?.let { choices(it, withThis = false) }.orEmpty())
+                }
+                else -> open.dialog = E2eeDialog.Recover(line = backend.answerLine(answer))
+            }
+        }
+    }
+
+    fun choose(device: String): Unit = synchronized(lock) {
+        val open = own ?: return
+        val dialog = open.dialog as? E2eeDialog.Choose ?: return
+        open.dialog = dialog.copy(selected = device)
+        publish()
+    }
+
+    fun removeAndRecover(): Unit = synchronized(lock) {
+        val open = own ?: return
+        val device = (open.dialog as? E2eeDialog.Choose)?.selected ?: return
+        val key = held ?: return
+        val typed = String(key)
+        key.fill('\u0000')
+        held = null
+        recover(open, typed, device)
+    }
+
+    fun setUpAgain(): Unit = synchronized(lock) {
+        val open = own ?: return
+        val dialog = open.dialog as? E2eeDialog.SetUp ?: return
+        if (dialog.busy) return
+        open.dialog = dialog.copy(busy = true, line = null)
+        publish()
+        tap({ setUpAgain() }) { answer ->
+            if (own !== open) {
+                if (answer != E2eeAnswer.Taken) sayAnswer(answer)
+                return@tap
+            }
+            when (answer) {
+                E2eeAnswer.Taken -> drop()
+                E2eeAnswer.Stale -> {
+                    drop()
+                    sayAnswer(answer)
+                }
+                else -> open.dialog = dialog.copy(busy = false, line = backend.answerLine(answer))
+            }
+        }
+    }
+
+    fun useServerDevices(): Unit = synchronized(lock) {
+        val open = own ?: return
+        val dialog = open.dialog as? E2eeDialog.ServerDevices ?: return
+        val doubt = open.doubt ?: return
+        if (dialog.busy) return
+        open.dialog = dialog.copy(busy = true, line = null)
+        publish()
+        tap({ useServerDevices(doubt) }) { answer ->
+            if (own !== open) {
+                if (answer != E2eeAnswer.Taken) sayAnswer(answer)
+                return@tap
+            }
+            when (answer) {
+                E2eeAnswer.Taken -> drop()
+                else -> open.dialog = dialog.copy(busy = false, line = backend.answerLine(answer))
+            }
+            view?.let(::follow)
+        }
+    }
+
+    // ----- the question --------------------------------------------------------------------------
+
+    fun setOlder(on: Boolean): Unit = synchronized(lock) {
+        older = on
+        publish()
+    }
+
+    fun yes(device: String, revision: Long): Unit = synchronized(lock) {
+        val question = view?.question ?: return
+        if (pressed != null || question.busy != null) return
+        if (question.device != device || question.revision.toLong() != revision) return
+        val with = older && question.olderLabel != null
+        onQuestion(E2eeBusy.YES) { yes(device, revision, with) }
+    }
+
+    fun no(device: String): Unit = synchronized(lock) {
+        val question = view?.question ?: return
+        if (pressed != null || question.busy != null || question.device != device) return
+        onQuestion(E2eeBusy.NO) { no(device) }
+    }
+
+    private fun onQuestion(button: E2eeBusy, call: suspend E2eeBackend.() -> E2eeAnswer) {
+        pressed = button
+        publish()
+        tap(call) { answer ->
+            pressed = null
+            // The question says its own errors; one that is gone by now is said here.
+            if (view?.question == null && answer != E2eeAnswer.Stale) sayAnswer(answer)
+        }
+    }
+
+    fun closeQuestion(device: String, revision: Long) = tap({ closeQuestion(device, revision) }) {}
+
+    // ----- notices -------------------------------------------------------------------------------
+
+    /** A notice was closed, followed or has been read long enough. */
+    fun dismiss(key: String): Unit = synchronized(lock) {
+        if (!told.add(key)) return
+        publish()
+        tap({ dismiss(key) }) {}
+    }
+
+    fun closeSaid(): Unit = synchronized(lock) {
+        said = null
+        publish()
+    }
+
+    // ----- signing sessions out ------------------------------------------------------------------
+
+    private fun apps(view: E2eeView): List<E2eeDevice> =
+        view.devices.filter { it.role == E2eeRole.APP && !it.thisDevice }
+
+    override fun deviceOf(sessionId: String): String? =
+        synchronized(lock) { view?.let(::apps)?.firstOrNull { it.sessionId == sessionId }?.id }
+
+    override fun others(): List<String> = synchronized(lock) { view?.let(::apps)?.map { it.id }.orEmpty() }
+
+    override suspend fun take(device: String) = backend.no(device)
+
+    override fun refetchSessions() = backend.refetchSessions()
+
+    override fun line(answer: E2eeAnswer) = backend.answerLine(answer)
+
+    override fun stillMoving(device: String): String = synchronized(lock) {
+        view?.devices?.firstOrNull { it.id == device }?.note ?: words.olderMoving
+    }
+
+    override fun signedOutStillListed(name: String) = backend.signedOutStillListed(name)
+
+    override val someStillListed: String get() = words.signedOutSomeListed
+
+    // ----- publishing ----------------------------------------------------------------------------
+
+    private fun choices(view: E2eeView, withThis: Boolean): List<E2eeDeviceChoice> =
+        view.devices.filter { it.role == E2eeRole.APP && (withThis || !it.thisDevice) }.map {
+            E2eeDeviceChoice(
+                id = it.id,
+                name = it.name,
+                detail = it.lastUsedAtMs?.let { at -> "Active ${distanceAgo(now(), at.toLong())}" },
+                thisDevice = it.thisDevice,
+            )
+        }
+
+    private fun publish() {
+        val view = view
+        if (view == null || view.phase == E2eePhase.Off) {
+            state.value = E2eeUi(said = said)
+            return
+        }
+        val question = view.question
+        state.value = E2eeUi(
+            section = section(view),
+            asking = question?.let {
+                E2eeAsking(
+                    device = it.device,
+                    revision = it.revision.toLong(),
+                    title = it.title,
+                    name = it.name,
+                    signedIn = it.signedIn,
+                    phone = it.phone,
+                    warning = it.warning,
+                    olderLabel = it.olderLabel,
+                    olderHint = it.olderHint,
+                    older = older,
+                    yes = it.yes,
+                    no = it.no,
+                    done = it.done,
+                    note = it.note,
+                    noteWarning = it.step == E2eeStep.ASK,
+                    error = it.error,
+                    // Busy from the press on, before core's view says so.
+                    saying = (it.busy ?: pressed) == E2eeBusy.YES,
+                    refusing = (it.busy ?: pressed) == E2eeBusy.NO,
+                )
+            },
+            asked = question != null && question.device in asked,
+            notices = view.notices.filter { it.key !in told }.map { E2eeNoticeItem(it.key, it.text, it.action, it.danger) },
+            said = said,
+            guardMs = backend.pressGuardMs(),
+        )
+    }
+
+    private fun section(view: E2eeView): E2eeSection {
+        val listed = view.phase == E2eePhase.Listed
+        val rows = apps(view).map { device ->
+            E2eeDeviceRow(
+                id = device.id,
+                sessionId = device.sessionId,
+                listed = true,
+                note = device.note,
+                older = when {
+                    !listed -> null
+                    device.sendingOlder -> E2eeSendOlder(words.sendingOlder, device.name, sending = true)
+                    device.canSendOlder -> E2eeSendOlder(words.sendOlder, device.name, sending = false)
+                    else -> null
+                },
+                busy = device.removing || device.id in running,
+            )
+        }
+        val waiting = view.waiting.filter { entry -> rows.none { it.id == entry.id } }.map {
+            E2eeDeviceRow(it.id, it.sessionId, listed = false, waiting = true, busy = it.id in running)
+        }
+        val line = view.line
+        return E2eeSection(
+            text = text,
+            reads = listed,
+            state = when {
+                line != null -> E2eeStateLine(line, warning = view.phase != E2eePhase.Waiting)
+                listed && E2eeWayOut.UseServerDevices in view.waysOut -> E2eeStateLine(words.disagree, warning = true)
+                else -> null
+            },
+            older = view.older?.let(::olderLine),
+            retry = view.canRetry,
+            ways = view.waysOut.map { way(it, view) },
+            devices = rows + waiting,
+            dialog = own?.dialog,
+            answerFor = backend::answerFor,
+            sendOlderTo = backend::sendOlderTo,
+            sendingOlderTo = backend::sendingOlderTo,
+        )
+    }
+
+    private fun olderLine(older: E2eeOlder) = when (older) {
+        E2eeOlder.NeedsRecoveryKey -> E2eeOlderLine(words.olderTypeAgain, closable = false)
+        E2eeOlder.ComingBack -> E2eeOlderLine(words.olderComing, closable = false)
+        E2eeOlder.Moving -> E2eeOlderLine(words.olderMoving, closable = false)
+        is E2eeOlder.Back -> E2eeOlderLine(
+            if (older.someMissing) "${words.olderBack} ${words.olderSomeMissing}" else words.olderBack,
+            closable = true,
+        )
+    }
+
+    private fun way(way: E2eeWayOut, view: E2eeView): E2eeWayButton = when (way) {
+        E2eeWayOut.UseRecoveryKey -> E2eeWayButton(E2eeWay.UseRecoveryKey, words.recoveryUse)
+        E2eeWayOut.StartOver -> E2eeWayButton(
+            E2eeWay.StartOver,
+            when {
+                view.phase == E2eePhase.Stopped(E2eeStopped.STARTED_OVER) -> words.wasntMe
+                // The only way out of the wait, as the web words it.
+                view.phase == E2eePhase.Waiting && view.waysOut.size == 1 -> words.noDevices
+                else -> words.startOver
+            },
+        )
+        E2eeWayOut.ThatWasMe -> E2eeWayButton(E2eeWay.ThatWasMe, words.thatWasMe)
+        E2eeWayOut.UseServerDevices -> E2eeWayButton(E2eeWay.UseServerDevices, words.useServerDevices)
+        is E2eeWayOut.SetUpAgain -> E2eeWayButton(E2eeWay.SetUpAgain, words.setUpAgain)
+    }
+}

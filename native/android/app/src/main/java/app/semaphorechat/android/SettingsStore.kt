@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.semaphore.E2eeAnswer
 import uniffi.semaphore.Appearance
 import uniffi.semaphore.AppearancePatch
 import uniffi.semaphore.AppearanceView
@@ -393,6 +394,8 @@ class SessionsStore(
     private val now: () -> Long = System::currentTimeMillis,
     /** Runs work on [CoreStore]'s collector, after every event core has sent so far (inline without one). */
     private val onCollector: (() -> Unit) -> Unit = { it() },
+    /** Encrypted chats' device list; a signed-out session's device comes off it first. */
+    private val devices: ListedDevices? = null,
 ) {
     private val lock = Any()
     private val state = MutableStateFlow(SessionsModel())
@@ -496,14 +499,8 @@ class SessionsStore(
         scope.launch {
             val done: SettingsNotice? = try {
                 when (asked) {
-                    is SessionConfirm.One -> {
-                        backend.revokeSession(asked.id)
-                        SettingsNotice(SettingsText.signedOutOf(asked.device), positive = true)
-                    }
-                    is SessionConfirm.Others -> {
-                        val count = backend.revokeOtherSessions().toInt()
-                        SettingsNotice(SettingsText.othersDone(count), positive = true)
-                    }
+                    is SessionConfirm.One -> signOut(asked)
+                    is SessionConfirm.Others -> signOutOthers()
                 }
             } catch (_: CoreException) {
                 null
@@ -525,6 +522,47 @@ class SessionsStore(
                 publish()
             }
             onCollector { read() }
+        }
+    }
+
+    /**
+     * A session whose device is on the encrypted chats' list is taken off it first, which ends the
+     * session; where the list can't be changed, the session ends all the same and the person hears
+     * that the device is still on it.
+     */
+    private suspend fun signOut(asked: SessionConfirm.One): SettingsNotice {
+        val done = SettingsNotice(SettingsText.signedOutOf(asked.device), positive = true)
+        val keys = devices
+        val device = keys?.deviceOf(asked.id)
+        if (keys == null || device == null) {
+            backend.revokeSession(asked.id)
+            return done
+        }
+        return when (val answer = keys.take(device)) {
+            E2eeAnswer.Taken -> done.also { keys.refetchSessions() }
+            E2eeAnswer.SessionOnly -> {
+                keys.refetchSessions()
+                SettingsNotice(keys.signedOutStillListed(asked.device), positive = false)
+            }
+            // Nothing changed: the entry stays, and its session with it.
+            E2eeAnswer.StillMoving -> SettingsNotice(keys.stillMoving(device), positive = false)
+            E2eeAnswer.Underway -> SettingsNotice(keys.line(answer).orEmpty(), positive = false)
+            else -> {
+                backend.revokeSession(asked.id)
+                SettingsNotice(keys.signedOutStillListed(asked.device), positive = false)
+            }
+        }
+    }
+
+    private suspend fun signOutOthers(): SettingsNotice {
+        var listed = false
+        devices?.let { keys -> keys.others().forEach { if (keys.take(it) != E2eeAnswer.Taken) listed = true } }
+        val count = backend.revokeOtherSessions().toInt()
+        val keys = devices
+        return if (listed && keys != null) {
+            SettingsNotice(keys.someStillListed, positive = false)
+        } else {
+            SettingsNotice(SettingsText.othersDone(count), positive = true)
         }
     }
 
@@ -1165,9 +1203,10 @@ class SettingsStore(
     private val onOpened: () -> Unit = {},
     /** Runs work on [CoreStore]'s collector, after every event core has sent so far (inline without one). */
     onCollector: (() -> Unit) -> Unit = { it() },
+    private val e2ee: E2eeStore? = null,
 ) {
     val notifications = NotificationsStore(backend, scope, timezone, onCollector)
-    val sessions = SessionsStore(backend, scope, now, onCollector)
+    val sessions = SessionsStore(backend, scope, now, onCollector, e2ee)
     val profile = ProfileEditStore(backend, scope, meId, onCollector)
     val appearance = AppearanceSettings(backend, scope)
     val replayVoice = ReplayVoiceStore(backend, scope)
@@ -1189,7 +1228,10 @@ class SettingsStore(
     fun hide(section: SettingsSection) {
         when (section) {
             SettingsSection.Notifications -> notifications.hide()
-            SettingsSection.Sessions -> sessions.hide()
+            SettingsSection.Sessions -> {
+                sessions.hide()
+                e2ee?.hide()
+            }
             SettingsSection.Profile -> profile.hide()
             SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates, SettingsSection.About -> Unit
         }
@@ -1199,7 +1241,10 @@ class SettingsStore(
     fun close(section: SettingsSection) {
         when (section) {
             SettingsSection.Notifications -> notifications.close()
-            SettingsSection.Sessions -> sessions.close()
+            SettingsSection.Sessions -> {
+                sessions.close()
+                e2ee?.close()
+            }
             SettingsSection.Profile -> profile.close()
             SettingsSection.Privacy -> replayVoice.close()
             SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Updates, SettingsSection.About -> Unit
