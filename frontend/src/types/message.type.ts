@@ -66,7 +66,8 @@ export interface OpenedReactions {
   readonly revision: number;
   /** Empty unless `open`. */
   readonly emoji: readonly string[];
-  readonly state: SealedState['state'];
+  /** `key_damaged`: the bytes may well be fine, but the key they name can't be used here. */
+  readonly state: SealedState['state'] | 'key_damaged';
 }
 
 export interface PendingReaction {

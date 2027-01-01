@@ -6,7 +6,7 @@
 import { e2ee } from '@semaphore-chat/shared';
 import { e2EeKeysControllerGetKeys } from '../../api-client/sdk.gen';
 import type { EeKeyDto } from '../../api-client/types.gen';
-import type { Message, OpenedReactions, Span, SpanType } from '../../types/message.type';
+import type { Message, OpenedReactions, SealedState, Span, SpanType } from '../../types/message.type';
 import { logger } from '../../utils/logger';
 import { getAccessTokenUserId } from '../../utils/tokenService';
 import { loadDeviceKeys, openMessage, openSeal, type DeviceKeys } from '../crypto';
@@ -17,8 +17,8 @@ import { chat as chatOf, opening, type Seals, type State } from '../rules';
 import { clearDmOrder } from './eventQueue';
 import { clearFiles, forgetFiles, rememberFiles } from './files';
 import { clearKeys, fetchKey, keepKey, openKeyOf, type OpenKey } from './keyCache';
-import { clearOpenedStore, dropOpened, keepOpened, keepSet, openedOf, setOf, type Opened } from './openedStore';
-import { mergeSets, needsSets } from './reactions';
+import { clearOpenedStore, dropOpened, keepOpened, dropSet, keepSet, openedOf, setOf, type Opened } from './openedStore';
+import { mergeSets, needsSets, withoutSet } from './reactions';
 import { needsOpening, nothingUnsealed, sealedQuote, unopened } from './rows';
 
 /** How long a page or a live event waits to be opened before it goes on as not open. */
@@ -387,13 +387,15 @@ async function openSet(
   if ('outcome' in outer) return done(outer.outcome === 'tooNew' ? 'too_new' : 'damaged');
   const ref = b64(outer.keyRef);
   const found = await keyFor(ref, page.dm, other, mine);
+  // A key that is damaged says nothing against the set's own bytes, which must not be written over
+  const keyIs = (state: SealedState['state']) => done(state === 'damaged' ? 'key_damaged' : state);
   if (!isKey(found)) {
     const is = opening(mine.state, ref, found);
-    return done(is === 'open' ? 'waiting' : is);
+    return keyIs(is === 'open' ? 'waiting' : is);
   }
-  if (!e2ee.equal(found.header.chat, chat)) return done('damaged');
+  if (!e2ee.equal(found.header.chat, chat)) return keyIs('damaged');
   const is = opening(mine.state, ref, { author_known: true, sealed: true, too_new: false, damaged: false });
-  if (is !== 'open') return done(is);
+  if (is !== 'open') return keyIs(is);
   const read = await openMessage(bytes, expected, found.header, found.key);
   if ('outcome' in read) {
     return done(read.outcome === 'tooNew' ? 'too_new' : read.outcome === 'waiting' ? 'waiting' : 'damaged');
@@ -409,6 +411,36 @@ async function openSets(page: Page, row: Message): Promise<Message> {
   if (!mine || !other || asked !== generation) return row;
   const opened = await Promise.all(row.sealedReactions!.map((one) => openSet(page, row.id, one, mine, other)));
   return mergeSets(row, { openedReactions: opened.filter((one) => one !== null) });
+}
+
+/**
+ * Of a DM's page read again after a reconnect: where it has a person's set at a lower revision than `before` (the
+ * rows held as the read began), what the server holds is taken, as after it went back to a backup. Null where there
+ * is none. Else `rows` that had one, read anew, and what takes the higher set off a held row.
+ */
+export function takeServerSets(
+  dm: string,
+  rows: readonly Message[],
+  before: readonly Message[],
+): Promise<{ readonly read: ReadonlyMap<string, Message>; readonly forget: (row: Message) => Message }> | null {
+  const held = new Map(before.map((row) => [row.id, row.sealedReactions]));
+  const gone = new Map<string, { userId: string; revision: number }[]>();
+  const again = rows.filter((row) => {
+    const lower = (row.sealedReactions ?? []).flatMap(({ userId, revision }) => {
+      const old = held.get(row.id)?.find((one) => one.userId === userId);
+      return old && old.revision > revision ? [{ userId, revision: old.revision }] : [];
+    });
+    if (lower.length > 0) gone.set(row.id, lower);
+    return lower.length > 0;
+  });
+  if (again.length === 0) return null;
+  for (const [message, sets] of gone) for (const set of sets) dropSet(message, set.userId, set.revision);
+  const forget = (row: Message) =>
+    (gone.get(row.id) ?? []).reduce((next, set) => withoutSet(next, set.userId, set.revision), row);
+  return openMessages(dm, again.map((row) => ({ ...row, openedReactions: undefined }))).then((read) => ({
+    read: new Map(read.map((row) => [row.id, row])),
+    forget,
+  }));
 }
 
 /** Whether a row of a DM has to go through `openMessages`: something to open, or something opened before. */

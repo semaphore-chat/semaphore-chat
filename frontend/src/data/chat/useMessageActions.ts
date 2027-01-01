@@ -446,12 +446,13 @@ export function useMessageActions(
   /** Readable as ever, or sealed where the DM has to be (data/chat/dmSend.ts). */
   const changeReaction = useCallback(async (emoji: string, add: boolean): Promise<string | null> => {
     const remove = () => removeReactionApi({ body: { messageId: message.id, emoji } });
-    const sealed = () =>
+    const sealed = (refused?: 'encrypted' | 'unknown') =>
       reactDm({
         message,
         emoji,
         add,
-        apply: (change) => void applyToMessage(queryClient, message, change),
+        refused,
+        apply: (change) => applyToMessage(queryClient, message, change),
         readable: {
           add: async () => (await addReaction(emoji)).reactions,
           remove: async () => (await remove()).reactions,
@@ -463,8 +464,12 @@ export function useMessageActions(
       return null;
     } catch (error) {
       const refused =
-        error instanceof ChatEncryptedError || (error as { errorCode?: unknown } | null)?.errorCode === 'CHAT_ENCRYPTED';
-      if (add && message.directMessageGroupId && refused) return sealed();
+        (error as { errorCode?: unknown } | null)?.errorCode === 'CHAT_ENCRYPTED'
+          ? 'encrypted'
+          : error instanceof ChatEncryptedError
+            ? 'unknown'
+            : null;
+      if (add && message.directMessageGroupId && refused) return sealed(refused);
       throw error;
     }
   }, [message, queryClient, addReaction, removeReactionApi]);

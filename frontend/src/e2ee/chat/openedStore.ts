@@ -53,6 +53,12 @@ export function keepSet(message: string, set: OpenedSet): void {
   if (sets.size > MAX_OPENED) sets.delete(sets.keys().next().value!);
 }
 
+/** Forget a person's set at `revision` or below: the server no longer holds it. */
+export function dropSet(message: string, user: string, revision: number): void {
+  const people = sets.get(message);
+  if ((people?.get(user)?.revision ?? Infinity) <= revision) people!.delete(user);
+}
+
 /** A removed message keeps no text and no reactions. */
 export const dropOpened = (message: string): void => {
   held.delete(message);

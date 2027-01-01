@@ -57,11 +57,15 @@ function union<T extends { readonly userId: string }>(
   return result;
 }
 
-/** A lower revision changes nothing; a set that only waits does not hide one that was opened. */
+/**
+ * A lower revision changes nothing; a set that only waits does not hide one that was opened. At the same revision
+ * whatever came of reading takes the place of waiting, so that it is not read again at every save.
+ */
 const newerOpened = (next: OpenedReactions, old: OpenedReactions) =>
   next.revision > old.revision
     ? next.state !== 'waiting' || old.state !== 'open'
-    : next.revision === old.revision && next.state === 'open' && old.state !== 'open';
+    : next.revision === old.revision &&
+      ((old.state === 'waiting' && next.state !== 'waiting') || (next.state === 'open' && old.state !== 'open'));
 
 /** `row`, with whatever `from` has of sealed sets that is newer. Safe to apply twice. */
 export function mergeSets(row: Message, from: Pick<Message, 'sealedReactions' | 'openedReactions'>): Message {
@@ -72,6 +76,18 @@ export function mergeSets(row: Message, from: Pick<Message, 'sealedReactions' | 
     ...row,
     ...(sealedReactions ? { sealedReactions } : {}),
     ...(openedReactions ? { openedReactions } : {}),
+  };
+}
+
+/** `row` without a person's set at `revision` or below: one the server no longer holds. */
+export function withoutSet(row: Message, userId: string, revision: number): Message {
+  const stays = (one: { userId: string; revision: number }) => one.userId !== userId || one.revision > revision;
+  const { sealedReactions, openedReactions } = row;
+  if ((sealedReactions?.every(stays) ?? true) && (openedReactions?.every(stays) ?? true)) return row;
+  return {
+    ...row,
+    sealedReactions: sealedReactions?.filter(stays),
+    openedReactions: openedReactions?.filter(stays),
   };
 }
 
