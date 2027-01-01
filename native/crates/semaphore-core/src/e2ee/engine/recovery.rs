@@ -112,7 +112,8 @@ impl Drafts {
 enum Stands {
     /// Its key is on it. The draft is dropped.
     On,
-    /// Dropped, or canceled: the recovery key on the list is not the one it would replace.
+    /// Dropped or canceled, or the recovery key on the list is not the one it would replace,
+    /// or its own key was on the list and was taken off again.
     Gone,
     Open,
 }
@@ -425,6 +426,11 @@ impl Run<'_> {
 
     fn settle_recovery(&self, number: u64) -> Stands {
         let on_list = self.recovery_on_list();
+        // The key being sent, if my list names it: it arrived there.
+        let arrived = self
+            .core
+            .read(|state| state.e2ee.recovery().get(number).map(|d| d.id.clone()))
+            .is_some_and(|id| self.named(&id));
         self.core.read(|state| {
             let mut drafts = state.e2ee.recovery();
             if let Some((on, id)) = &drafts.on
@@ -441,7 +447,7 @@ impl Run<'_> {
             };
             let stands = if on_list.as_ref() == Some(&draft.id) {
                 Stands::On
-            } else if on_list != draft.replaces {
+            } else if arrived || on_list != draft.replaces {
                 Stands::Gone
             } else {
                 return Stands::Open;

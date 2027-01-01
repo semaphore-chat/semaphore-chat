@@ -790,6 +790,63 @@ async fn my_other_device_is_told_of_a_recovery_key() {
     assert_eq!(view.recovery, on_with(&key, E2eeRecoveryOlder::Unknown));
     assert_eq!(view.devices.len(), 2);
     assert!(a.rig.core.e2ee().notices.is_empty());
+    let removed = a.rig.core.e2ee_recovery_remove(entry_of(&key)).await;
+    assert_eq!(removed, E2eeAnswer::Taken);
+    hours().await;
+    b.nudge();
+    hours().await;
+    assert!(on_server(&server).is_empty());
+    let view = b.rig.core.e2ee();
+    assert!(view.notices.is_empty(), "{:?}", view.notices);
+}
+
+/// Another device takes the key's entry off the server's list.
+fn taken_off(server: &Server, key: &str) {
+    let typed = RecoveryKey::read(key).unwrap();
+    let user = user_bytes(USER);
+    let signer = typed.signing_key(user);
+    let mut list = server.list(USER).unwrap();
+    let subject = Subject {
+        sign: signer.public(),
+        seal: typed.seal_secret(user).public(),
+        role: Role::Recovery,
+    };
+    list.append_remove(&signer, subject, &[]).unwrap();
+    server.put_list(USER, &list);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_taken_off_before_it_is_seen_on_the_list_is_not_sent_again() {
+    for replaces in [false, true] {
+        let server = server();
+        let a = alone(&server).await;
+        if replaces {
+            made(&a).await;
+            hours().await;
+        }
+        let (draft, key, _) = make(&a).await;
+        let sent = posts(&server);
+        server.lose("add_entries", 1);
+        // The read that follows the post is held until the key is off again.
+        server.hold_after("me", 1);
+        let typed = ending(&key);
+        let answer = tokio::join!(confirm(&a, draft, &typed), async {
+            until("posted", || posts(&server) == sent + 1).await;
+            taken_off(&server, &key);
+            server.release("me");
+        })
+        .0;
+        assert_eq!(answer, E2eeAnswer::Stale, "{replaces}");
+        hours().await;
+        a.nudge();
+        hours().await;
+        assert_eq!(posts(&server), sent + 1, "{replaces}");
+        assert!(on_server(&server).is_empty(), "{replaces}");
+        assert!(matches!(recovery(&a), E2eeRecovery::None { .. }));
+        assert_eq!(confirm(&a, draft, &typed).await, E2eeAnswer::Stale);
+        assert_eq!(a.rig.core.e2ee_recovery_cancel(draft), E2eeAnswer::Stale);
+        make(&a).await;
+    }
 }
 
 /// The first 16 bytes of a written key: five bits a character.

@@ -1607,6 +1607,10 @@ impl Run<'_> {
             };
             let key = format!("{own}:{}", task.id);
             if self.is_recovery_key(device) {
+                // One that is off the list again opens nothing: nothing to say.
+                if self.recovery_on_list().as_deref() != Some(device.as_str()) {
+                    return None;
+                }
                 return Some(E2eeNotice {
                     key,
                     text: words::RECOVERY_ADDED.to_owned(),

@@ -406,7 +406,7 @@ impl Run<'_> {
     }
 
     /// Whether my newest list has an entry for the device.
-    fn named(&self, device: &str) -> bool {
+    pub(super) fn named(&self, device: &str) -> bool {
         self.device
             .as_ref()
             .and_then(|held| newest_own(&held.state))

@@ -916,3 +916,38 @@ async fn a_mark_for_another_key_is_not_shown_also_before_the_list_is_read() {
     hours().await;
     assert!(!resealing(&b.store));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_device_added_and_taken_off_before_it_read_so_does_not_add_itself_again() {
+    let server = server();
+    let (key, _) = lost(&server, 3).await;
+    let b = fresh(&server).await;
+    let first = b.rig.core.e2ee().device_id.unwrap();
+    let sent = adds(&server);
+    server.lose("add_entries", 1);
+    // The read that follows the post is held until this device is off the list again.
+    server.hold_after("me", 1);
+    tokio::join!(recover(&b, &key, None), async {
+        until("posted", || adds(&server) == sent + 1).await;
+        let typed = RecoveryKey::read(&key).unwrap();
+        let signer = typed.signing_key(user_bytes(USER));
+        let mut list = server.list(USER).unwrap();
+        let subject = *list
+            .active()
+            .iter()
+            .find(|s| {
+                let id = semaphore_e2ee::device_id(&s.sign);
+                uuid::Uuid::from_bytes(*id.as_bytes()).to_string() == first
+            })
+            .expect("added");
+        list.append_remove(&signer, subject, &[]).unwrap();
+        server.put_list(USER, &list);
+        server.release("me");
+    });
+    hours().await;
+    b.nudge();
+    hours().await;
+    assert_eq!(adds(&server), sent + 1);
+    assert_eq!(b.rig.core.e2ee().phase, E2eePhase::Waiting);
+    assert_ne!(b.rig.core.e2ee().device_id.unwrap(), first);
+}
