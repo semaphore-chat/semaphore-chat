@@ -361,6 +361,16 @@ class SemaphorePushCore(private val core: SemaphoreCore) : PushCore {
 /** The distributor a start may save on its own: only when the device has exactly one. */
 internal fun distributorToSave(installed: List<String>): String? = installed.singleOrNull()
 
+/** Whether the chosen distributor is still the one to register with after it refused for [reason]. */
+private fun keepsDistributor(reason: FailedReason): Boolean = when (reason) {
+    // Temporary: the same app can succeed on a later try.
+    FailedReason.NETWORK, FailedReason.INTERNAL_ERROR -> true
+    // The person has something to do in that app (sign in, say); a later try then works.
+    FailedReason.ACTION_REQUIRED -> true
+    // We always send the server's key, so this app can't take our request: choose again.
+    FailedReason.VAPID_REQUIRED -> false
+}
+
 /**
  * Registers a distributor and tells the server about the endpoint it hands back. Pure Kotlin over
  * [PushStore], [PushDistributor] and [PushCore], so the JVM test runs it over the fake server.
@@ -565,17 +575,20 @@ class PushRegistrar(
         runCatching { AppLog.d(TAG, "push endpoint unregistered distributor=${runCatching { distributors.saved() }.getOrNull() ?: "none"}") }
     }
 
-    /** The distributor refused: keep nothing that would claim push still works. */
-    suspend fun registrationFailed(reason: String) = lock.withLock {
+    /**
+     * The distributor refused: keep nothing that would claim push still works. The choice of
+     * distributor stays unless [keepsDistributor] says this [reason] ends it.
+     */
+    suspend fun registrationFailed(reason: FailedReason) = lock.withLock {
         store.clear()
         try {
             // The distributor is every server's: one's refusal leaves it for the others.
-            if (store.lastSignedIn) distributors.removeSaved()
+            if (!keepsDistributor(reason) && store.lastSignedIn) distributors.removeSaved()
         } catch (failed: RuntimeException) {
             log("removing the distributor failed: ${failed.javaClass.simpleName}")
         }
-        log("registration failed: $reason")
-        runCatching { AppLog.d(TAG, "push endpoint unregistered reason=${reason.lowercase()}") }
+        log("registration failed: ${reason.name}")
+        runCatching { AppLog.d(TAG, "push endpoint unregistered reason=${reason.name.lowercase()}") }
     }
 
     /**
@@ -686,9 +699,12 @@ object PushController {
      * Runs the decision now, for every server: the socket service starts at once when push is not
      * already accepted, then the VAPID key and the distributors are read and the mode is applied.
      */
-    fun refresh(context: Context) = SemaphoreHost.servers().forEach { refresh(context, it) }
+    fun refresh(context: Context) = refresh(context, mayRegister = true)
 
-    private fun refresh(context: Context, session: ServerSession) {
+    private fun refresh(context: Context, mayRegister: Boolean) =
+        SemaphoreHost.servers().forEach { refresh(context, it, mayRegister) }
+
+    private fun refresh(context: Context, session: ServerSession, mayRegister: Boolean) {
         val core = session.host.core()
         val state = core.session()
         val instance = session.pushInstance ?: return
@@ -706,7 +722,7 @@ object PushController {
             ConnectionDemand.need(context, instance, server)
         }
         session.scope.launch {
-            lock.withLock { evaluate(context, session, server, instance) }
+            lock.withLock { evaluate(context, session, server, instance, mayRegister = mayRegister) }
         }
     }
 
@@ -766,20 +782,27 @@ object PushController {
     /**
      * The distributor refuses this app: the socket is the fallback. In the foreground the mode is
      * applied again now, which starts [ConnectionService]; from the background it waits for the
-     * next foreground, since a foreground service cannot be started there.
+     * next foreground, since a foreground service cannot be started there. Nothing is registered
+     * from here: the answer to that would come straight back, in a loop. The next try is the
+     * connection coming up, or the app being opened.
      */
-    fun registrationFailed(context: Context, reason: String, instance: String = INSTANCE_DEFAULT) =
-        refused(context, instance) { registrationFailed(reason) }
+    fun registrationFailed(context: Context, reason: FailedReason, instance: String = INSTANCE_DEFAULT) =
+        refused(context, instance, mayRegister = false) { registrationFailed(reason) }
 
     /** The distributor unregistered this app (or was uninstalled): the same fallback as a refusal. */
     fun unregistered(context: Context, instance: String = INSTANCE_DEFAULT) =
         refused(context, instance) { unregistered() }
 
-    private fun refused(context: Context, instance: String, forget: suspend PushRegistrar.() -> Unit) {
+    private fun refused(
+        context: Context,
+        instance: String,
+        mayRegister: Boolean = true,
+        forget: suspend PushRegistrar.() -> Unit,
+    ) {
         val session = sessionOf(context, instance)
         val work: suspend () -> Unit = {
             registrar(context, instance).forget()
-            refreshAfterRefusal(SemaphoreHost.inForeground) { refresh(context) }
+            refreshAfterRefusal(SemaphoreHost.inForeground) { refresh(context, mayRegister) }
         }
         if (session != null) session.scope.launch { work() } else runBlocking { work() }
     }
@@ -843,7 +866,14 @@ object PushController {
         if (first != null) first.scope.launch { work() } else runBlocking { work() }
     }
 
-    private suspend fun evaluate(context: Context, session: ServerSession, server: String, instance: String, mayStart: Boolean = true) {
+    private suspend fun evaluate(
+        context: Context,
+        session: ServerSession,
+        server: String,
+        instance: String,
+        mayStart: Boolean = true,
+        mayRegister: Boolean = true,
+    ) {
         val core = session.host.core()
         if (core.session() !is SessionState.SignedIn || !notificationsAllowed(context)) {
             ConnectionDemand.release(context, instance)
@@ -860,6 +890,7 @@ object PushController {
             mute = { registrar(context, instance).mute(push, server) },
             // In the background nothing would bring a connection back that was stopped too soon.
             confirmFirst = !mayStart,
+            mayRegister = mayRegister,
         )
     }
 
@@ -890,6 +921,8 @@ internal suspend fun applyDelivery(
     mute: suspend () -> Unit = {},
     /** Keep the background connection until the server has taken the accepted endpoint again. */
     confirmFirst: Boolean = false,
+    /** False right after a refused registration: only the background connection is applied. */
+    mayRegister: Boolean = true,
 ) {
     val facts = gather()
     // Reading them waits on the network: a sign-out meanwhile has stopped the connection already.
@@ -899,16 +932,16 @@ internal suspend fun applyDelivery(
     }
     when (facts.mode) {
         PushMode.Push -> if (confirmFirst) {
-            if (register()) stop()
+            if (mayRegister && register()) stop()
         } else {
             // Accepted already: there is no gap to bridge.
             stop()
-            register()
+            if (mayRegister) register()
         }
         PushMode.Socket -> {
             start()
             // Register while the socket keeps delivery going; acceptance stops the service.
-            if (facts.pushEnabled == true && facts.installed.isNotEmpty()) register()
+            if (mayRegister && facts.pushEnabled == true && facts.installed.isNotEmpty()) register()
         }
         PushMode.Off -> {
             stop()
@@ -1094,7 +1127,7 @@ class SemaphorePushService : PushService() {
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {
-        PushController.registrationFailed(this, reason.name, instance)
+        PushController.registrationFailed(this, reason, instance)
     }
 
     override fun onUnregistered(instance: String) {

@@ -72,6 +72,23 @@ class ApplyDeliveryTest {
     }
 
     @Test
+    fun rightAfterARefusalTheConnectionStandsInAndNothingIsRegistered() = runBlocking {
+        val ntfy = DistributorOption("io.heckel.ntfy", "ntfy")
+        for (mayRegister in listOf(false, true)) {
+            val log = mutableListOf<String>()
+            applyDelivery(
+                gather = { facts(signedIn = true).copy(installed = listOf(ntfy), saved = ntfy.packageName, pushEnabled = true) },
+                signedIn = { true },
+                start = { log += "start" },
+                stop = { log += "stop" },
+                register = { log += "register"; true },
+                mayRegister = mayRegister,
+            )
+            assertEquals(if (mayRegister) listOf("start", "register") else listOf("start"), log)
+        }
+    }
+
+    @Test
     fun pushIsTriedAgainEachTimeTheConnectionComesUp() = runBlocking {
         var tries = 0
         onEachConnect(

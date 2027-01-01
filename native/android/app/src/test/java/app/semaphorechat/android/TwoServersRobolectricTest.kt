@@ -8,6 +8,8 @@
 package app.semaphorechat.android
 
 import android.app.Application
+import org.unifiedpush.android.connector.FailedReason
+import kotlinx.coroutines.runBlocking
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
@@ -292,6 +294,22 @@ class TwoServersRobolectricTest {
         assertEquals("https://ntfy.example/a", PrefsPushStore(app).endpoint)
         assertNull(PrefsPushStore(app, b).endpoint)
         assertEquals(true, PrefsPushStore(app).lastSignedIn)
+    }
+
+    @Test
+    fun oneServersTemporaryFailureLeavesThePushAppAndTheOthersRecord() {
+        twoServers()
+        PrefsPushStore(app).endpoint = "https://ntfy.example/a"
+        PrefsPushStore(app, b).endpoint = "https://ntfy.example/b"
+        val distributor = PushRegistrarJvmTest.FakeDistributor(listOf("org.example.a", "org.example.b"))
+            .apply { saved = "org.example.b" }
+        runBlocking {
+            PushRegistrar(PrefsPushStore(app, b), distributor, "test").registrationFailed(FailedReason.NETWORK)
+        }
+        assertEquals("org.example.b", distributor.saved)
+        assertNull(PrefsPushStore(app, b).endpoint)
+        assertEquals("https://ntfy.example/a", PrefsPushStore(app).endpoint)
+        assertEquals(PushOwner(urlA, "me"), PrefsPushStore(app).owner)
     }
 
     @Test
