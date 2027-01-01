@@ -20,8 +20,8 @@ const SITES: [string, RegExp, string[]][] = [
   ['an edit', /messagesControllerUpdate(Mutation)?\b/, ['data/chat/useMessageActions.ts', 'e2ee/chat/post.ts']],
   ['a channel message', /ClientEvents\.SEND_MESSAGE\b|messagesControllerCreate\b/, ['hooks/useSendMessage.ts']],
   ['a thread reply', /ClientEvents\.SEND_THREAD_REPLY\b/, ['hooks/useSendThreadReply.ts']],
-  // Each of these asks guardDm first
-  ['a file', /uploadFileWithProgress\(|fileUploadControllerUploadFile\b/, ['utils/attachmentSend.ts', 'utils/uploadFileWithProgress.ts']],
+  // Each of these asks guardDm first, but for the encrypted upload, which takes no file it has not encrypted
+  ['a file', /uploadFileWithProgress\(|fileUploadControllerUploadFile\b/, ['e2ee/chat/fileUpload.ts', 'utils/attachmentSend.ts', 'utils/uploadFileWithProgress.ts']],
   ['an attachment slot', /messagesControllerAddAttachment\b/, ['utils/attachmentSend.ts']],
   ['a reaction', /messagesControllerAddReaction/, ['data/chat/useMessageActions.ts']],
   ['a shared clip', /livekitControllerShareClip/, ['data/clips.ts']],

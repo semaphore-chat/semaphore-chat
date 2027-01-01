@@ -14,7 +14,7 @@ import { fetchWithSession } from '../../utils/authenticatedFetch';
 import { stripBidi } from '../../utils/bidi';
 import { logger } from '../../utils/logger';
 import { dropSharedFile } from '../../utils/saveFile';
-import { createFileDecryptor, fileLen, type FileDecryptor } from '../crypto/file';
+import { CHUNK_LEN, createFileDecryptor, fileLen, type FileDecryptor } from '../crypto/file';
 import {
   claimedKind,
   MAX_SHOWN_PIXELS,
@@ -231,6 +231,28 @@ export function rememberFiles(messageId: string, files: readonly e2ee.MessageFil
       hasThumbnail: !!file.thumb,
     };
   });
+}
+
+/**
+ * A file this tab just sent, from its own copy: it is not downloaded again. `plain` is the picked file or the
+ * thumbnail made of it. Nothing is kept once the message is forgotten or everything cleared.
+ */
+export async function keepSent(id: string, part: FilePart, plain: Blob): Promise<void> {
+  const ref = refs.get(id);
+  if (!ref) return;
+  let type = plain.type;
+  if (part === 'file') {
+    const head = new Uint8Array(await plain.slice(0, CHUNK_LEN).arrayBuffer());
+    const { kind, blobType } = shownKind(ref.mime, head);
+    type = kind === 'image' && !drawable(head) ? OCTET_STREAM : blobType;
+  }
+  const key = keyOf(id, part);
+  if (refs.get(id) !== ref || cache.has(key) || jobs.has(key)) return;
+  const blob = plain.slice(0, plain.size, type);
+  states.delete(key);
+  cache.set(key, { blob, state: { status: 'ready', url: URL.createObjectURL(blob), type } });
+  evict(key);
+  notify();
 }
 
 /** A removed message keeps no file. */

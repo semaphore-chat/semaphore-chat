@@ -25,6 +25,7 @@ import {
   discardAttachmentSend,
   hasAttachmentSend,
   pendingAttachmentCount,
+  retryEncryptedSend,
   startAttachmentUploads,
   whileSending,
 } from "../utils/attachmentSend";
@@ -185,6 +186,12 @@ export async function retryOptimisticMessage(
   // Guard: a retry already in flight for this clientId (e.g. double-clicked
   // Retry) no-ops rather than firing a second concurrent send.
   if (inFlightClientIds.has(clientId)) return;
+  // Files of an encrypted chat go up first, then the message (utils/attachmentSend.ts)
+  const encrypted = retryEncryptedSend(clientId, rawSendMessage);
+  if (encrypted) {
+    await encrypted;
+    return;
+  }
 
   const sentAt = new Date().toISOString();
   const retryPayload = buildRetryPayload(message, sentAt, pendingAttachmentCount(clientId));

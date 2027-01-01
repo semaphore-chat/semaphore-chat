@@ -35,7 +35,7 @@ export interface ChatEncryption {
   /** The header says "Encrypted". */
   readonly marked: boolean;
   /** What can be done in this chat; read in one place per control. */
-  readonly can: { readonly files: boolean; readonly gif: boolean; readonly react: boolean };
+  readonly can: { readonly gif: boolean; readonly react: boolean };
   /** A tap is under way. */
   readonly busy: boolean;
   turn(on: boolean): Promise<void>;
@@ -128,7 +128,7 @@ export function useChatEncryption({
     box,
     details,
     marked: need === 'engine' && !!view && view.mode !== 'readable',
-    can: { files: !encrypted, gif: !encrypted, react: !encrypted },
+    can: { gif: !encrypted, react: !encrypted },
     busy,
     turn: (on) => (other === null ? Promise.resolve() : tap(() => source.turn(chat, other, on))),
     cancelTurn: () => (other === null ? Promise.resolve() : tap(() => source.cancelTurn(chat, other))),

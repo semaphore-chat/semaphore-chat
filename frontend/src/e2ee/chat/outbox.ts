@@ -53,6 +53,8 @@ export interface SendRequest {
   readonly spans: readonly Span[];
   readonly replyToId: string | null;
   readonly pendingAttachments: number;
+  /** A new message's files, already uploaded encrypted. They only go into a sealed message. */
+  readonly files?: readonly e2ee.MessageFileRef[];
   /** What the screen was drawn with. */
   readonly seen: Seen;
   /** The same message was tried before. */
@@ -125,12 +127,13 @@ function contentSpan(span: Span): e2ee.MessageSpan {
 }
 
 function contentOf(request: SendRequest): e2ee.MessageContent {
+  const files = request.edit ? request.edit.files : request.files;
   return {
     kind: 'message',
     body: {
       spans: request.spans.map(contentSpan),
       ...(request.replyToId ? { replyTo: request.replyToId } : {}),
-      ...(request.edit?.files?.length ? { files: [...request.edit.files] } : {}),
+      ...(files?.length ? { files: [...files] } : {}),
     },
   };
 }
@@ -274,8 +277,12 @@ export class Outbox {
           ? await this.editBytes(request, key, content, revision)
           : await this.seal(request, key, content, 0);
         if (bytes === null) return refuse('too_long');
-        body = { kind: 'sealed', bytes };
+        const attachments = request.edit
+          ? []
+          : (request.files ?? []).flatMap((file) => (file.thumb ? [file.id, file.thumb.id] : [file.id]));
+        body = { kind: 'sealed', bytes, ...(attachments.length > 0 ? { attachments } : {}) };
       } else {
+        if (request.files?.length) return refuse('files');
         body = { kind: 'readable', spans: request.spans, pendingAttachments: request.pendingAttachments };
       }
 

@@ -341,7 +341,6 @@ const unsent = (...blocked: object[]) => ({
   view: encrypted,
   rows: { more: blocked.map((why, i) => failed(`message ${i + 1}`, why)) },
 });
-export const UnsentFiles = story(unsent({ why: 'files' }));
 export const UnsentWaiting = story({ ...unsent({ why: 'waiting' }, { why: 'stopped' }), snapshot: { phase: 'waiting' } });
 export const UnsentStartedOver = story(unsent({ why: 'started_over', user: THEM }, { why: 'started_over', user: THEM }));
 export const UnsentChecking = story(unsent({ why: 'checking', user: THEM }, { why: 'server_lost', user: THEM }));

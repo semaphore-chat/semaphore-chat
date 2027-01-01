@@ -89,6 +89,7 @@ import { attachmentAction, useAttachmentBusy, viewableImages, type AttachmentOpe
 import { useIsEditing, type EditingStore } from '../../../../data/chat/editingStore';
 import { usePendingUpload } from '../../../../hooks/usePendingUpload';
 import { removeAttachment, retryAttachment, startAttachmentUploads } from '../../../../utils/attachmentSend';
+import { sealedFileId } from '../../../../e2ee/chat/files';
 import { formatFileSize } from '../../../../utils/format';
 import { isOptimisticMessageId } from '../../../../utils/messageCacheUpdaters';
 import type { PendingFile } from '../../../../utils/pendingUploadStore';
@@ -619,12 +620,27 @@ function uploadDetail(file: PendingFile, sendFailed: boolean): string {
   switch (file.status) {
     case 'waiting':
       return sendFailed ? "Not uploaded: the message wasn't sent" : 'Waiting to upload…';
+    case 'encrypting':
+      return words.ENCRYPTING;
+    case 'ready':
+      return sendFailed ? 'Not sent' : words.WAITING_TO_SEND;
     case 'attaching':
       return 'Finishing…';
     default:
       if (file.progress >= 1) return 'Finishing…';
       return `${formatFileSize(file.size * file.progress)} of ${formatFileSize(file.size)}`;
   }
+}
+
+/** No bar for a file that is not going up: failed, or being encrypted. */
+function uploadProgress(file: PendingFile): number | undefined {
+  if (file.status === 'failed' || file.status === 'encrypting') return undefined;
+  return file.status === 'attaching' ? 100 : Math.round(file.progress * 100);
+}
+
+function uploadError(file: PendingFile): string {
+  if (file.errorKind && file.error) return file.error;
+  return file.error ? `Upload failed: ${file.error}` : 'Upload failed';
 }
 
 /** The files the reader's own message is still uploading: progress, and Retry or Remove when one failed. */
@@ -637,7 +653,8 @@ export function Uploads({ message }: { message: Message }): JSX.Element | null {
   }, [entry, isServerMessage, message.id]);
   if (!entry) return null;
   const attached = new Set((message.attachments ?? []).map((a) => a.id));
-  const files = entry.files.filter((f) => f.status !== 'done' && !(f.fileId && attached.has(f.fileId)));
+  const shown = (fileId: string) => attached.has(fileId) || attached.has(sealedFileId(message.id, fileId));
+  const files = entry.files.filter((f) => f.status !== 'done' && !(f.fileId && shown(f.fileId)));
   if (files.length === 0) return null;
   const sendFailed = message.sendStatus === 'failed';
   return (
@@ -649,12 +666,18 @@ export function Uploads({ message }: { message: Message }): JSX.Element | null {
           name={file.name}
           detail={uploadDetail(file, sendFailed)}
           src={file.previewUrl && file.mimeType.startsWith('image/') ? file.previewUrl : undefined}
-          progress={file.status === 'failed' ? undefined : file.status === 'attaching' ? 100 : Math.round(file.progress * 100)}
-          error={file.status === 'failed' ? (file.error ? `Upload failed: ${file.error}` : 'Upload failed') : undefined}
-          onRetry={file.status === 'failed' ? () => void retryAttachment(entry.clientId, file.localId) : undefined}
+          progress={uploadProgress(file)}
+          error={file.status === 'failed' ? uploadError(file) : undefined}
+          onRetry={
+            file.status === 'failed' && file.errorKind !== 'gone'
+              ? () => void retryAttachment(entry.clientId, file.localId)
+              : undefined
+          }
           // Only where `removeAttachment` acts.
           onRemove={
-            file.status === 'failed' || file.status === 'uploading'
+            file.status === 'failed' ||
+            file.status === 'uploading' ||
+            (entry.sealed && file.status !== 'attaching')
               ? () => void removeAttachment(entry.clientId, file.localId)
               : undefined
           }

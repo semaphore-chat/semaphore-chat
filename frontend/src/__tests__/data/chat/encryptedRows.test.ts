@@ -49,7 +49,6 @@ describe('why a message is unsent', () => {
     [{ why: 'no_list', user: 'them' }, words.noListUnsent('Anna'), ['retry']],
     [{ why: 'no_list', user: 'me' }, words.noListUnsent(null), ['retry']],
     [{ why: 'waiting' }, words.COULD_NOT_SEND, ['retry']],
-    [{ why: 'files' }, words.NO_FILES, []],
   ] as const)('%o', (blocked, text, actions) => {
     const said = unsentFor(blocked as never, at);
     expect(said!.actions).toEqual(actions);
