@@ -136,7 +136,8 @@ impl Core {
         self.e2ee_tap(tap, E2eeAnswer::Failed).await
     }
 
-    /// "Send older messages to this device", on a listed device's row. [`E2eeAnswer::Taken`]
+    /// "Send older messages to this device", on a listed device's row, and with my recovery
+    /// key's id "Add older messages from this device". [`E2eeAnswer::Taken`]
     /// once it is stored as to be done; [`E2eeAnswer::Stale`] if it may not be done anymore.
     pub async fn e2ee_send_older(&self, device: String) -> E2eeAnswer {
         self.e2ee_tap(Tap::SendOlder { device }, E2eeAnswer::Failed)
