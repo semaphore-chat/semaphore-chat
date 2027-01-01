@@ -341,7 +341,6 @@ export class Outbox {
         const leave = release(host.state()!, plan, Math.floor(Date.now() / 1000));
         if (!leave.ok || leave.release.key() !== (key?.ref ?? null)) return 'again';
         if (request.reaction) {
-          if (modeOf(host.state()!, chat).type === 'asked') return 'again';
           const target = { user: host.userId, message: request.reaction.message };
           return { reply: putReaction(leave.release, target, body) };
         }

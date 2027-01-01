@@ -12,7 +12,14 @@ import { mergeRow } from '../../../e2ee/chat/rows';
 import { messageQueryKeyForContext } from '../../../utils/messageQueryKeys';
 import type { Message } from '../../../types/message.type';
 import { createMessage } from '../../test-utils';
+import { messagesControllerFindAllForGroup } from '../../../api-client/sdk.gen';
+import { fetchMessagesPage } from '../../../utils/messagePages';
 import { CHAT, CHAT_2, makeWorld, OTHER_USER, useWorld, USER, type Key, type World } from './sealedFixture';
+
+vi.mock('../../../api-client/sdk.gen', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  messagesControllerFindAllForGroup: vi.fn(),
+}));
 
 const MESSAGE = '99999999-9999-4999-8999-999999999999';
 const ELSE = '88888888-8888-4888-8888-888888888888';
@@ -118,6 +125,19 @@ describe('a row’s sealed sets', () => {
     const opened = await open(row([await set(theirs, ['👍'])]));
     const removed = mergeRow(opened, row(undefined, { deletedAt: '2026-12-31T00:00:00Z' }));
     expect(removed.openedReactions).toBeUndefined();
+  });
+});
+
+describe('after a reconnect', () => {
+  it('a page read again brings the sets opened, and keeps the higher of what is held', async () => {
+    const opened = await open(row([await set(theirs, ['🎉'], 1), await set(mine, ['👍'])]));
+    vi.mocked(messagesControllerFindAllForGroup).mockResolvedValue({
+      data: { messages: [row([await set(theirs, ['👍'], 0), await set(mine, ['❤️'], 1)])] },
+    } as never);
+    const page = await fetchMessagesPage({ type: 'dm', id: CHAT, pageParam: '', signal: new AbortController().signal });
+    // Theirs is older than the one held, mine is newer
+    expect(shown(page.messages[0])).toEqual([`🎉:${OTHER_USER}`, `❤️:${USER}`]);
+    expect(shown(mergeRow(opened, page.messages[0]))).toEqual([`🎉:${OTHER_USER}`, `❤️:${USER}`]);
   });
 });
 

@@ -5,8 +5,8 @@ import { e2ee } from '@semaphore-chat/shared';
 import type { DeviceEngine } from '../../../e2ee/device/engine';
 import type { E2eeSnapshot } from '../../../e2ee/device/snapshot';
 import { setE2eeNeed } from '../../../e2ee/device/need';
-import { clearOpened, configureOpener } from '../../../e2ee/chat/opener';
-import { shownReactions } from '../../../e2ee/chat/reactions';
+import { clearOpened, configureOpener, openMessages } from '../../../e2ee/chat/opener';
+import { mergeSets, shownReactions } from '../../../e2ee/chat/reactions';
 import { clearDmSends, configureDmSend, reactDm, reactsSealed } from '../../../data/chat/dmSend';
 import { ChatEncryptedError } from '../../../e2ee/chat/post';
 import * as words from '../../../data/chat/encryptionWords';
@@ -26,6 +26,8 @@ const h = vi.hoisted(() => ({
   over: null as null | ((snapshot: unknown) => unknown),
   put: vi.fn(),
   reacted: vi.fn(),
+  /** Run while a new sending key is being posted. */
+  onKey: null as null | (() => Promise<void>),
 }));
 const engine = () => h.engine as DeviceEngine;
 vi.mock('../../../e2ee/device', async (importOriginal) => ({
@@ -88,6 +90,7 @@ beforeEach(() => {
     if (level in logger) vi.spyOn(logger, level as 'warn').mockImplementation((...args) => void (logged += JSON.stringify(args)));
   }
   h.over = null;
+  h.onKey = null;
   h.put.mockReset().mockImplementation(putRoute);
   h.reacted.mockReset();
   clearOpened();
@@ -121,6 +124,7 @@ function tab(browser: Browser, session: string, user = USER): DeviceEngine {
           header,
           seals: new Map(seals.map((seal) => [seal.device, seal.sealed])),
         });
+        await h.onKey?.();
         return { ok: true, value: {} as never };
       },
     },
@@ -204,13 +208,16 @@ function screen(over: Partial<Message> = {}) {
       },
       readable: { add: () => readable.add(emoji), remove: () => readable.remove(emoji) },
     });
-  return { press, shown, seen, readable, row: () => row };
+  const apply = (change: (row: Message) => Message) => {
+    row = change(row);
+    seen.push(shown());
+  };
+  return { press, shown, seen, readable, apply, row: () => row };
 }
 
 /** What the server's set of mine says, read as another tab would. */
 async function storedSet() {
   const held = stored.get(USER)!;
-  const { openMessages } = await import('../../../e2ee/chat/opener');
   clearOpened();
   const row = createMessage({
     id: MESSAGE,
@@ -298,6 +305,20 @@ describe('adding and taking back', () => {
     expect(await storedSet()).toEqual({ revision: 0, emoji: [THUMB] });
   });
 
+  it('counts me once where the event arrives before the answer', async () => {
+    await chat();
+    const s = screen();
+    h.put.mockImplementationOnce(async (input) => {
+      const answer = await putRoute(input);
+      const [opened] = await openMessages(CHAT, [{ ...s.row(), sealedReactions: [{ userId: USER, ...stored.get(USER)! }] }]);
+      s.apply((row) => mergeSets(row, opened));
+      return answer;
+    });
+    expect(await s.press(THUMB)).toBeNull();
+    expect(new Set(s.seen)).toEqual(new Set([`${THUMB}:1`]));
+    expect(s.row().openedReactions).toHaveLength(1);
+  });
+
   it('goes back where the post got no answer', async () => {
     await chat();
     const s = screen();
@@ -373,14 +394,20 @@ describe('the gate', () => {
     expect(s.shown()).toBe('');
   };
 
-  it('refuses where the other side turned it off, and answers nothing for me', async () => {
-    const { a, b } = await chat();
+  /** The other person turns it off, and my device hears of it. */
+  async function turnOffElsewhere(a: DeviceEngine, b: DeviceEngine) {
     b.openChat(CHAT, USER);
     await until(b, encrypted);
     await b.setEncryption(CHAT, USER, false);
     await vi.waitFor(() => expect(server.records.get(CHAT)).toHaveLength(2));
     a.recordsChanged(CHAT);
     await until(a, (s) => s.chats[CHAT]?.mode === 'asked');
+  }
+
+  it('refuses where the other side turned it off, and answers nothing for me', async () => {
+    const { a, b } = await chat();
+    await turnOffElsewhere(a, b);
+    const keys = server.keys.length;
     const s = screen();
     expect(await s.press(THUMB)).toBe(words.CANT_REACT);
     nothingLeft(s);
@@ -388,6 +415,32 @@ describe('the gate', () => {
     // The leading tab says so too, asked by a tab that has not heard yet
     expect(await react(a, [THUMB])).toMatchObject({ type: 'blocked' });
     expect(h.put).not.toHaveBeenCalled();
+    expect(server.keys).toHaveLength(keys);
+  });
+
+  it('posts nothing where it was turned off while the key was on its way', async () => {
+    const { a, b } = await chat();
+    h.onKey = async () => {
+      h.onKey = null;
+      await turnOffElsewhere(a, b);
+    };
+    const s = screen();
+    expect(await s.press(THUMB)).toBe(words.CANT_REACT);
+    nothingLeft(s);
+  });
+
+  it('takes nothing sealed back while encryption is being turned on again', async () => {
+    const { a } = await chat();
+    await react(a, [PARTY]);
+    h.put.mockClear();
+    h.over = (snapshot) => {
+      const s = snapshot as E2eeSnapshot;
+      return { ...s, chats: { [CHAT]: { ...a.getSnapshot().chats[CHAT], mode: 'readable', turning: 'on' } } };
+    };
+    const s = screen({ sealedReactions: [{ userId: USER, ...stored.get(USER)! }] });
+    expect(await s.press(PARTY, false)).toBe(words.CANT_REACT);
+    expect(h.put).not.toHaveBeenCalled();
+    expect(h.reacted).not.toHaveBeenCalled();
   });
 
   it('refuses while encryption is being turned on', async () => {

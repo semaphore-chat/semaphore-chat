@@ -6,7 +6,7 @@ import { KitProvider } from '../../kit';
 import { FileCacheProvider } from '../../contexts/AvatarCacheContext';
 import { ChatRow, ChatRowContext, type ChatRowProps, type ChatRowShared } from '../../shell/lounge/screens/chat/ChatRow';
 import { createEditingStore } from '../../data/chat/editingStore';
-import { acceptRestarts, editDm } from '../../data/chat/dmSend';
+import { acceptRestarts, editDm, reactDm } from '../../data/chat/dmSend';
 import * as words from '../../data/chat/encryptionWords';
 import { e2eeChatView } from '../../stories/fixtures/e2ee';
 import type { Message } from '../../types/message.type';
@@ -15,6 +15,8 @@ vi.mock('../../data/chat/dmSend', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   acceptRestarts: vi.fn(),
   editDm: vi.fn(),
+  reactDm: vi.fn(async () => "Can't change your reactions here yet."),
+  reactsSealed: vi.fn(() => true),
 }));
 
 const noop = () => undefined;
@@ -144,6 +146,15 @@ describe('a row of an encrypted chat', () => {
     );
     expect(screen.getByRole('button', { name: '👍 reaction, 2' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: '🎉 reaction, 1' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('takes a press to the sealed way, adding or taking back by what is shown, and says why it was refused', async () => {
+    const { user } = show(
+      message({ openedReactions: [{ userId: 'me', revision: 0, emoji: ['🎉'], state: 'open' }] }),
+    );
+    await user.click(screen.getByRole('button', { name: '🎉 reaction, 1' }));
+    expect(reactDm).toHaveBeenCalledWith(expect.objectContaining({ emoji: '🎉', add: false }));
+    expect(await screen.findByText(words.CANT_REACT)).toBeInTheDocument();
   });
 
   it.each(['waiting', 'too_new', 'damaged'] as const)('offers no reaction on a message that is %s', (state) => {
