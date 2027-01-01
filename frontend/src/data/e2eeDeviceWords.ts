@@ -42,6 +42,14 @@ export const CANT_BE_BROUGHT_BACK = "Your encrypted messages can't be brought ba
 export const START_OVER = 'Start over';
 export const CLOCK_WRONG = "This device's clock is wrong.";
 export const RECOVERY_IN_APPS = 'Make a recovery key in the desktop or Android app.';
+export const RECOVERY_KEY = 'Recovery key';
+export const HAVE_RECOVERY_KEY = 'You have a recovery key.';
+export const REMOVE_RECOVERY_KEY = 'Remove recovery key';
+export const RECOVERY_REMOVE_ASK =
+  "Remove your recovery key? If you lose all your devices, your encrypted messages can't be brought back.";
+export const RECOVERY_ADDED =
+  'A recovery key was added to your account. Not you? Remove it in Settings, Sessions, and change your password.';
+export const USE_RECOVERY_KEY_IN_APPS = 'Have a recovery key? Use it in the desktop or Android app.';
 export const SEND_OLDER = 'Send older messages to this device';
 export const SENDING_OLDER = 'Sending older messages';
 export const sendOlderTo = (device: string) => `${SEND_OLDER}: ${device}`;

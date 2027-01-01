@@ -23,6 +23,11 @@ export function e2eeDevice(id: string, sessionId: string | null, thisDevice = fa
   };
 }
 
+/** A recovery key on the list. */
+export function e2eeRecovery(id: string) {
+  return { ...e2eeDevice(id, null), role: 'recovery' as const };
+}
+
 /** A chat as the device tells of it: readable unless said otherwise. */
 export function e2eeChatView(more: Partial<ChatView> = {}): ChatView {
   return {

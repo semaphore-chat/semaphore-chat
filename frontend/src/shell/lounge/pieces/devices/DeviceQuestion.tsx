@@ -361,8 +361,11 @@ function Questions(): JSX.Element {
       if (memory.shown.has(key)) continue;
       const device = view.devices.find((item) => item.id === tell.device);
       if (device) {
-        const name = sessionOf(device.sessionId)?.deviceName ?? words.NEW_DEVICE;
-        toasts.show({ id: `e2ee-added-${tell.id}`, message: words.canReadNow(name) });
+        const message =
+          device.role === 'recovery'
+            ? words.RECOVERY_ADDED
+            : words.canReadNow(sessionOf(device.sessionId)?.deviceName ?? words.NEW_DEVICE);
+        toasts.show({ id: `e2ee-added-${tell.id}`, message });
       }
       memory.shown.add(key);
       void source.dismiss(tell.id);
