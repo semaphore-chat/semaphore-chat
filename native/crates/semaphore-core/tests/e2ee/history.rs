@@ -38,10 +38,7 @@ fn add_keys(server: &Server, to: &str, count: usize, head: Option<Head>) -> Vec<
             out.fill(step);
             out[..4].copy_from_slice(&seed.to_be_bytes());
         };
-        let member = |user: UserId| Member {
-            user,
-            head: head.clone(),
-        };
+        let member = |user: UserId| Member { user, head };
         let (key, header) = Header::create(
             &mut random,
             &Writer::from_seed(&[9; 32]),
@@ -124,9 +121,18 @@ async fn let_in(a: &Phone, b: &Phone, older: bool) {
 
 /// Everything is sent, and nothing more is asked.
 async fn all_sent(server: &Server, a: &Phone, b: &Phone, count: usize) {
-    until("every key", || opened_by(server, b) == count).await;
+    let own = id(b);
+    let sealed = || {
+        let rows = server.rows.lock().unwrap();
+        rows.keys
+            .iter()
+            .filter(|key| key.seals.contains_key(&own))
+            .count()
+    };
+    until("every key", || sealed() >= count).await;
     until("the task is done", || !todo(&a.store)).await;
     hours().await;
+    assert_eq!(opened_by(server, b), count);
     assert!(a.store.file().unwrap().get("history").is_none());
     let calls = server.calls();
     hours().await;
@@ -327,19 +333,25 @@ async fn seals_made_on_a_list_that_moved_are_not_sent() {
 async fn a_page_is_sealed_again_when_the_list_moves_under_it() {
     let server = server();
     let (a, b, _) = older(&server, 5).await;
-    server.hold("seals");
+    server.hold("keys");
     let_in(&a, &b, true).await;
-    until("posting", || server.count("seals") == 1).await;
+    until("a page is under way", || server.count("keys") == 1).await;
+    let held = Instant::now();
+    // The other device lets a third one in: my list has a new head, and B stays on it.
     let c = Phone::start(&server, &Store::new(&server), SID3).await;
     c.phase(E2eePhase::Waiting).await;
-    let asked = waiting(&a).await;
-    // The tap gives the post up; the list has a new head by the time it would be made again.
-    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+    let asked = waiting(&b).await;
+    assert_eq!(yes(&b, &asked, false).await, E2eeAnswer::Taken);
     c.nudge();
     c.phase(E2eePhase::Listed).await;
-    server.release("seals");
+    a.nudge();
+    // Within the time a call has.
+    assert!(held.elapsed() < Duration::from_secs(45));
+    server.release("keys");
     all_sent(&server, &a, &b, 5).await;
-    assert_eq!(server.count("keys"), 2, "read and sealed again");
+    // Listed, read and sealed again; the seals of the earlier head were never sent.
+    assert_eq!(server.count("missing"), 2);
+    assert_eq!(posted(&server).len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
