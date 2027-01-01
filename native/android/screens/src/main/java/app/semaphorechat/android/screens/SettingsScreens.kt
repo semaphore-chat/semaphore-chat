@@ -1163,7 +1163,14 @@ private const val HEX_LENGTH = 7
 
 /** Settings > Sessions: every device signed in, a sign-out per other device, and one for all of them. */
 @Composable
-fun SessionsScreen(model: SessionsModel, actions: SessionsActions, onBack: () -> Unit) {
+fun SessionsScreen(
+    model: SessionsModel,
+    actions: SessionsActions,
+    onBack: () -> Unit,
+    /** Encrypted chats' part; null where the server has them off, and the page is as without it. */
+    e2ee: E2eeSection? = null,
+    e2eeActions: E2eeActions = E2eeActions(),
+) {
     SettingsFrame(SettingsSection.Sessions.title, onBack) {
         model.notice?.let { notice ->
             Alert(
@@ -1181,10 +1188,13 @@ fun SessionsScreen(model: SessionsModel, actions: SessionsActions, onBack: () ->
                 SettingsText.SESSIONS_FAILED,
                 action = AlertAction(SettingsText.TRY_AGAIN, actions.onRetry),
             )
-            is Load.Ready -> SessionLists(sessions.value, actions)
+            is Load.Ready -> SessionLists(sessions.value, actions, e2ee, e2eeActions)
         }
+        // The state and its ways out don't wait for the list of sessions.
+        if (e2ee != null && model.sessions !is Load.Ready) E2eeThisDevice(e2ee, e2eeActions)
     }
     SessionConfirmDialog(model.confirm, actions)
+    e2ee?.let { E2eeDialogs(it, e2eeActions) }
 }
 
 /** How this account can sign in; changing it is the web page's job. */
@@ -1217,7 +1227,12 @@ private fun SignInMethods(model: SignInMethodsModel, actions: SessionsActions) {
 }
 
 @Composable
-private fun SessionLists(sessions: List<SessionItem>, actions: SessionsActions) {
+private fun SessionLists(
+    sessions: List<SessionItem>,
+    actions: SessionsActions,
+    e2ee: E2eeSection?,
+    e2eeActions: E2eeActions,
+) {
     val current = sessions.filter { it.current }
     val rest = sessions.filter { !it.current }
     SettingsGroup(SettingsText.THIS_DEVICE) {
@@ -1228,27 +1243,36 @@ private fun SessionLists(sessions: List<SessionItem>, actions: SessionsActions) 
                 leading = { Icon(Icons.Phone, size = IconSize.Md) },
             )
         }
+        if (e2ee != null) {
+            if (e2ee.reads) Text(e2ee.text.canRead, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = UNDER_ROW)
+            E2eeThisDevice(e2ee, e2eeActions)
+        }
     }
     SettingsGroup(SettingsText.OTHER_DEVICES) {
-        if (rest.isEmpty()) {
+        val signedOut = signedOutDevices(e2ee, sessions)
+        if (rest.isEmpty() && signedOut.isEmpty()) {
             Text(SettingsText.ALONE, tone = TextTone.Secondary)
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                 rest.forEach { session ->
-                    ListRow(
-                        session.name,
-                        secondary = session.detail,
-                        leading = { Icon(Icons.Phone, size = IconSize.Md) },
-                        trailing = {
-                            IconButton(
-                                Icons.LogOut,
-                                label = SettingsText.signOutOf(session.name),
-                                onClick = { actions.onAskRevoke(session.id) },
-                            )
-                        },
-                        modifier = Modifier.testTag("session-${session.id}"),
-                    )
+                    val row: @Composable () -> Unit = {
+                        ListRow(
+                            session.name,
+                            secondary = session.detail,
+                            leading = { Icon(Icons.Phone, size = IconSize.Md) },
+                            trailing = {
+                                IconButton(
+                                    Icons.LogOut,
+                                    label = SettingsText.signOutOf(session.name),
+                                    onClick = { actions.onAskRevoke(session.id) },
+                                )
+                            },
+                            modifier = Modifier.testTag("session-${session.id}"),
+                        )
+                    }
+                    if (e2ee == null) row() else E2eeSessionRow(e2ee, session, e2eeActions, row)
                 }
+                if (e2ee != null) E2eeSignedOutRows(e2ee, sessions, e2eeActions)
             }
         }
     }

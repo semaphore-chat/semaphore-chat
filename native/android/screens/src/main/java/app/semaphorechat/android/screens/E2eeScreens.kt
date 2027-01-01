@@ -1,0 +1,494 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens
+
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import app.semaphorechat.android.design.Icons
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Alert
+import app.semaphorechat.android.kit.AlertAction
+import app.semaphorechat.android.kit.AlertSeverity
+import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonSize
+import app.semaphorechat.android.kit.ButtonVariant
+import app.semaphorechat.android.kit.Dialog
+import app.semaphorechat.android.kit.Icon
+import app.semaphorechat.android.kit.IconButton
+import app.semaphorechat.android.kit.IconSize
+import app.semaphorechat.android.kit.ListRow
+import app.semaphorechat.android.kit.PasswordField
+import app.semaphorechat.android.kit.Pill
+import app.semaphorechat.android.kit.PillTone
+import app.semaphorechat.android.kit.RadioGroup
+import app.semaphorechat.android.kit.RadioOption
+import app.semaphorechat.android.kit.Skeleton
+import app.semaphorechat.android.kit.SkeletonShape
+import app.semaphorechat.android.kit.Switch
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.TextField
+import app.semaphorechat.android.kit.TextFieldType
+import app.semaphorechat.android.kit.TextTone
+import app.semaphorechat.android.kit.TextVariant
+import kotlinx.coroutines.delay
+
+object E2eeTags {
+    const val THIS_DEVICE = "e2ee-this-device"
+    const val KEY_FIELD = "e2ee-key"
+    const val PASSWORD_FIELD = "e2ee-password"
+    fun way(way: E2eeWay) = "e2ee-way-${way.name}"
+    fun row(device: String) = "e2ee-row-$device"
+    const val LISTED = "e2ee-listed"
+}
+
+/** Under a row's text, in line with it. */
+internal val UNDER_ROW = Modifier.padding(start = Tokens.Avatar.Sm + Tokens.Space.Md, end = Tokens.Space.Md)
+
+private fun phoneName(name: String) =
+    listOf("android", "iphone", "ipad", "phone", "mobile", "pixel").any { name.contains(it, ignoreCase = true) }
+
+/** Why encrypted chats are not working here or what is still missing, and the ways out. */
+@Composable
+internal fun E2eeThisDevice(section: E2eeSection, actions: E2eeActions) {
+    if (section.state == null && section.older == null && !section.retry && section.ways.isEmpty()) return
+    Column(
+        modifier = Modifier.testTag(E2eeTags.THIS_DEVICE),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+    ) {
+        section.state?.let {
+            Alert(if (it.warning) AlertSeverity.Warning else AlertSeverity.Info, it.text, announce = false)
+        }
+        section.older?.let {
+            Alert(AlertSeverity.Info, it.text, onClose = actions.onOlderSeen.takeIf { _ -> it.closable }, announce = false)
+        }
+        if (section.retry) Button(section.text.tryAgain, actions.onRetry, fullWidth = true, wrap = true)
+        section.ways.forEach { way ->
+            Button(
+                way.label,
+                { actions.onWay(way.way) },
+                fullWidth = true,
+                wrap = true,
+                modifier = Modifier.testTag(E2eeTags.way(way.way)),
+            )
+        }
+    }
+}
+
+/** What a row says under its name and date, and its "Send older messages". */
+@Composable
+private fun RowExtras(section: E2eeSection, row: E2eeDeviceRow, name: String, actions: E2eeActions) {
+    val words = section.text
+    if (row.waiting) Text(words.rowAsk, variant = TextVariant.Meta, modifier = UNDER_ROW)
+    if (row.listed) Text(words.canRead, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = UNDER_ROW)
+    row.note?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = UNDER_ROW) }
+    if (row.waiting) {
+        val spoken = section.answerFor(name)
+        Button(
+            words.answer,
+            { actions.onAnswer(row.id) },
+            variant = ButtonVariant.Primary,
+            size = ButtonSize.Sm,
+            loading = row.busy,
+            modifier = UNDER_ROW.semantics { contentDescription = spoken },
+        )
+    }
+    row.older?.let { older ->
+        val spoken = if (older.sending) section.sendingOlderTo(name) else section.sendOlderTo(name)
+        Button(
+            older.label,
+            { actions.onSendOlder(row.id) },
+            size = ButtonSize.Sm,
+            wrap = true,
+            enabled = !older.sending && !row.busy,
+            modifier = UNDER_ROW.semantics { contentDescription = spoken },
+        )
+    }
+}
+
+/** A signed-in session's row with what encrypted chats say about its device. */
+@Composable
+internal fun E2eeSessionRow(
+    section: E2eeSection,
+    session: SessionItem,
+    actions: E2eeActions,
+    row: @Composable () -> Unit,
+) {
+    val device = section.devices.firstOrNull { it.sessionId == session.id }
+    if (device == null) {
+        row()
+        return
+    }
+    Column(modifier = Modifier.testTag(E2eeTags.row(device.id)), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+        row()
+        RowExtras(section, device, session.name, actions)
+    }
+}
+
+/** On the list, and no session of it is left to sign out. */
+@Composable
+internal fun E2eeSignedOutRows(section: E2eeSection, sessions: List<SessionItem>, actions: E2eeActions) {
+    signedOutDevices(section, sessions).forEach { device ->
+        key(device.id) {
+            Column(modifier = Modifier.testTag(E2eeTags.row(device.id)), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                ListRow(
+                    section.text.signedOutDevice,
+                    leading = { Icon(Icons.Phone, size = IconSize.Md) },
+                    trailing = {
+                        IconButton(
+                            Icons.Trash2,
+                            label = "${section.text.remove} ${section.text.signedOutDevice}",
+                            onClick = { actions.onRemove(device.id) },
+                            loading = device.busy,
+                        )
+                    },
+                )
+                RowExtras(section, device, section.text.signedOutDevice, actions)
+            }
+        }
+    }
+}
+
+internal fun signedOutDevices(section: E2eeSection?, sessions: List<SessionItem>): List<E2eeDeviceRow> =
+    section?.devices.orEmpty().filter { device -> device.listed && sessions.none { it.id == device.sessionId } }
+
+/** A device in a dialog: its whole name, on as many lines as it takes, as it is told apart by it. */
+@Composable
+private fun DeviceBlock(name: String, under: String?, phone: Boolean, thisDevice: Boolean = false) {
+    Row(
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(if (phone) Icons.Smartphone else Icons.Laptop, size = IconSize.Md)
+        Column(Modifier.weight(1f)) {
+            Text(name)
+            under?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary) }
+            if (thisDevice) Pill(SettingsText.THIS_DEVICE, tone = PillTone.Accent, small = true)
+        }
+    }
+}
+
+/** The dialog the person opened, over Settings > Sessions. */
+@Composable
+internal fun E2eeDialogs(section: E2eeSection, actions: E2eeActions) {
+    val words = section.text
+    when (val dialog = section.dialog) {
+        null -> Unit
+        is E2eeDialog.Recover -> RecoverDialog(words, dialog, actions)
+        is E2eeDialog.Choose -> Dialog(
+            open = true,
+            onClose = actions.onClose,
+            title = words.recoveryUse,
+            scroll = true,
+            content = {
+                Alert(AlertSeverity.Warning, words.recoveryFull)
+                RadioGroup(
+                    words.recoveryFull,
+                    value = dialog.selected.orEmpty(),
+                    onValueChange = actions.onChoose,
+                    options = dialog.devices.map { RadioOption(it.id, it.name, it.detail) },
+                    labelHidden = true,
+                )
+            },
+        ) {
+            Button(words.cancel, actions.onClose, variant = ButtonVariant.Ghost, fullWidth = true)
+            Button(
+                words.remove,
+                actions.onRemoveAndRecover,
+                variant = ButtonVariant.Danger,
+                fullWidth = true,
+                enabled = dialog.selected != null,
+            )
+        }
+        is E2eeDialog.StartOver -> StartOverDialog(words, dialog, actions)
+        is E2eeDialog.SetUp -> Dialog(
+            open = true,
+            // A tap under way stays under way: closing only hides its dialog.
+            onClose = actions.onClose,
+            title = words.setUpAgain,
+            scroll = true,
+            content = {
+                if (dialog.deletesKeys) Alert(AlertSeverity.Warning, words.setUpAgainDeletes, announce = false)
+                Text(words.setUpAgainAsk)
+                dialog.line?.let { Alert(AlertSeverity.Danger, it) }
+            },
+        ) {
+            Button(words.cancel, actions.onClose, variant = ButtonVariant.Ghost, fullWidth = true)
+            Button(
+                words.setUpAgain,
+                actions.onSetUp,
+                variant = if (dialog.deletesKeys) ButtonVariant.Danger else ButtonVariant.Primary,
+                fullWidth = true,
+                wrap = true,
+                loading = dialog.busy,
+            )
+        }
+        is E2eeDialog.ServerDevices -> Dialog(
+            open = true,
+            onClose = actions.onClose,
+            title = words.useServerDevices,
+            scroll = true,
+            content = {
+                Alert(AlertSeverity.Warning, words.useServerDevicesAsk, announce = false)
+                Column(Modifier.testTag(E2eeTags.LISTED), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                    dialog.devices.forEach { DeviceBlock(it.name, it.detail, phoneName(it.name), it.thisDevice) }
+                }
+                dialog.line?.let { Alert(AlertSeverity.Danger, it) }
+            },
+        ) {
+            Button(words.cancel, actions.onClose, variant = ButtonVariant.Ghost, fullWidth = true)
+            Button(
+                words.useServerDevices,
+                actions.onUseServerDevices,
+                variant = ButtonVariant.Primary,
+                fullWidth = true,
+                wrap = true,
+                loading = dialog.busy,
+            )
+        }
+    }
+}
+
+/**
+ * The key is typed here and kept nowhere else: not in saved state, so a recreated screen shows an
+ * empty field, and it goes with the dialog or once core has it.
+ */
+@Composable
+private fun RecoverDialog(words: E2eeText, dialog: E2eeDialog.Recover, actions: E2eeActions) {
+    var typed by remember { mutableStateOf("") }
+    val submit = {
+        if (!dialog.busy && typed.isNotBlank() && actions.onRecover(typed)) typed = ""
+    }
+    Dialog(
+        open = true,
+        onClose = actions.onClose,
+        title = words.recoveryUse,
+        scroll = true,
+        content = {
+            TextField(
+                typed,
+                { typed = it.replace("\n", "") },
+                label = words.recoveryType,
+                type = TextFieldType.Secret,
+                lines = 2,
+                enabled = !dialog.busy,
+                imeAction = ImeAction.Done,
+                onImeAction = submit,
+                modifier = Modifier.testTag(E2eeTags.KEY_FIELD),
+            )
+            dialog.line?.let { Alert(AlertSeverity.Danger, it) }
+        },
+    ) {
+        Button(words.cancel, actions.onClose, variant = ButtonVariant.Ghost, fullWidth = true)
+        Button(
+            words.recoveryUse,
+            { submit() },
+            variant = ButtonVariant.Primary,
+            fullWidth = true,
+            wrap = true,
+            loading = dialog.busy,
+            enabled = typed.isNotBlank() || dialog.busy,
+        )
+    }
+}
+
+@Composable
+private fun StartOverDialog(words: E2eeText, dialog: E2eeDialog.StartOver, actions: E2eeActions) {
+    var password by remember { mutableStateOf("") }
+    val stage = dialog.stage
+    val busy = (stage as? E2eeStartStage.Password)?.busy == true
+    val submit = {
+        if (!busy && password.isNotEmpty() && actions.onStartOver(password)) password = ""
+    }
+    // Once the password is sent it can't be taken back.
+    val close = { if (!busy) actions.onClose() }
+    Dialog(
+        open = true,
+        onClose = close,
+        title = words.startOverTitle,
+        scroll = true,
+        content = {
+            if (dialog.notMe) Text(words.wasntMeDo)
+            when (stage) {
+                E2eeStartStage.Checking -> Column(Modifier.semantics { contentDescription = words.checking }) {
+                    Skeleton(SkeletonShape.TextLines(2))
+                }
+                E2eeStartStage.Browser -> Text(words.startOverInBrowser)
+                is E2eeStartStage.Failed -> Alert(AlertSeverity.Danger, stage.line)
+                is E2eeStartStage.Password -> {
+                    stage.lost?.let { Alert(AlertSeverity.Warning, it, announce = false) }
+                    stage.line?.let { Alert(AlertSeverity.Danger, it) }
+                    PasswordField(
+                        password,
+                        { password = it },
+                        label = words.password,
+                        enabled = !busy,
+                        imeAction = ImeAction.Done,
+                        onImeAction = submit,
+                        modifier = Modifier.testTag(E2eeTags.PASSWORD_FIELD),
+                    )
+                }
+            }
+        },
+    ) {
+        if (stage == E2eeStartStage.Browser) {
+            Button(words.done, close, variant = ButtonVariant.Primary, fullWidth = true)
+        } else {
+            Button(words.cancel, close, variant = ButtonVariant.Ghost, fullWidth = true, enabled = !busy)
+        }
+        if (stage is E2eeStartStage.Password) {
+            Button(
+                words.startOver,
+                { submit() },
+                variant = ButtonVariant.Danger,
+                fullWidth = true,
+                loading = busy,
+                enabled = password.isNotEmpty() || busy,
+            )
+        }
+    }
+}
+
+/**
+ * "New sign-in. Is this you?". A press counts only if it began [guardMs] or more after this
+ * revision was first drawn, and no button is focused.
+ */
+@Composable
+fun E2eeQuestionDialog(asking: E2eeAsking, guardMs: Long, actions: E2eeActions) {
+    var ready by remember(asking.device, asking.revision) { mutableStateOf(false) }
+    LaunchedEffect(asking.device, asking.revision) {
+        delay(guardMs)
+        ready = true
+    }
+    val close = { actions.onCloseQuestion(asking.device, asking.revision) }
+    val busy = asking.saying || asking.refusing
+    Dialog(
+        open = true,
+        onClose = close,
+        title = asking.title,
+        scroll = true,
+        content = {
+            DeviceBlock(asking.name, asking.signedIn, asking.phone)
+            asking.olderLabel?.let { label ->
+                Switch(
+                    checked = asking.older,
+                    onCheckedChange = { if (ready) actions.onOlder(it) },
+                    label = label,
+                    description = asking.olderHint,
+                    enabled = !busy,
+                )
+            }
+            asking.warning?.let { Alert(AlertSeverity.Warning, it, announce = false) }
+            asking.note?.let { Alert(if (asking.noteWarning) AlertSeverity.Warning else AlertSeverity.Info, it) }
+            asking.error?.let { Alert(AlertSeverity.Danger, it) }
+        },
+    ) {
+        asking.done?.let {
+            GuardedButton(it, ready, asking.revision, close, ButtonVariant.Primary)
+        }
+        asking.no?.let {
+            GuardedButton(
+                it,
+                ready,
+                asking.revision,
+                { actions.onNo(asking.device) },
+                ButtonVariant.Soft,
+                loading = asking.refusing,
+                enabled = !asking.saying,
+            )
+        }
+        asking.yes?.let {
+            GuardedButton(
+                it,
+                ready,
+                asking.revision,
+                { actions.onYes(asking.device, asking.revision) },
+                ButtonVariant.Primary,
+                loading = asking.saying,
+                enabled = !asking.refusing,
+            )
+        }
+    }
+}
+
+/** A button that takes no press that began before [ready]. */
+@Composable
+private fun GuardedButton(
+    label: String,
+    ready: Boolean,
+    revision: Long,
+    onClick: () -> Unit,
+    variant: ButtonVariant,
+    loading: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val press = remember { MutableInteractionSource() }
+    val isReady by rememberUpdatedState(ready)
+    // The revision a press began on; 0: it began too early. Null: no press (a screen reader).
+    var began by remember { mutableStateOf<Long?>(null) }
+    val current by rememberUpdatedState(revision)
+    LaunchedEffect(press) {
+        press.interactions.collect { if (it is PressInteraction.Press) began = if (isReady) current else 0L }
+    }
+    Button(
+        label,
+        {
+            val on = began
+            began = null
+            if (ready && (on == null || on == revision)) onClick()
+        },
+        variant = variant,
+        fullWidth = true,
+        wrap = true,
+        loading = loading,
+        enabled = enabled,
+        interactionSource = press,
+    )
+}
+
+/**
+ * Core's notices and how a tap went, among the app-wide rows at the top. A [E2eeNoticeItem.danger]
+ * one stays until it is closed; [onShown] is the app's to close the others after a while.
+ */
+@Composable
+fun E2eeNotices(
+    notices: List<E2eeNoticeItem>,
+    said: E2eeSaid?,
+    onSee: (String) -> Unit,
+    onDismiss: (String) -> Unit,
+    onSaidClose: () -> Unit,
+) {
+    if (notices.isEmpty() && said == null) return
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+        notices.forEach { notice ->
+            key(notice.key) {
+                Alert(
+                    if (notice.danger) AlertSeverity.Danger else AlertSeverity.Info,
+                    notice.text,
+                    action = notice.action?.let { AlertAction(it) { onSee(notice.key) } },
+                    onClose = { onDismiss(notice.key) },
+                )
+            }
+        }
+        said?.let { Alert(if (it.danger) AlertSeverity.Danger else AlertSeverity.Success, it.text, onClose = onSaidClose) }
+    }
+}
