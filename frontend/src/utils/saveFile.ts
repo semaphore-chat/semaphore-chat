@@ -15,6 +15,11 @@ export function usesShareSheet(): boolean {
 /** A file fetched for a share the browser refused, kept so that the next tap can share it at once. */
 let waiting: { key: string; file: File } | null = null;
 
+/** Drops the file kept for a second tap: the one under `key`, or any. */
+export function dropSharedFile(key?: string): void {
+  if (key === undefined || waiting?.key === key) waiting = null;
+}
+
 /** How long a download link's address stays good after the press. */
 const RELEASE_AFTER_MS = 60_000;
 

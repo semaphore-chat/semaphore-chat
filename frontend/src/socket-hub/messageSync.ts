@@ -36,6 +36,7 @@ import { getHttpStatus } from '../utils/httpError';
 import { logger } from '../utils/logger';
 import { byOperation } from '../utils/operationKey';
 import { mergeRow } from '../e2ee/chat/rows';
+import { forgetFiles } from '../e2ee/chat/files';
 import { dropOpened } from '../e2ee/chat/openedStore';
 
 // Writes go to differently shaped caches (lists and thread replies).
@@ -427,9 +428,13 @@ async function resync(queryClient: QueryClient, query: Query, kind: ListKind, sy
     if (usable) {
       queryClient.setQueryData(queryKey, replay(merged, run.journal));
       if (messageListFromKey(queryKey)) {
-        // Removed during the gap: no opened text stays
+        // Removed during the gap: no opened text or file stays
         const kept = serverIdsOf(merged as MessagesInfiniteData);
-        for (const id of serverIdsOf(cached as MessagesInfiniteData)) if (!kept.has(id)) dropOpened(id);
+        for (const id of serverIdsOf(cached as MessagesInfiniteData)) {
+          if (kept.has(id)) continue;
+          dropOpened(id);
+          forgetFiles(id);
+        }
       }
     }
     return;

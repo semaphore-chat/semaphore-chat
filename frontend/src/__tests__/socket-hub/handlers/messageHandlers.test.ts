@@ -10,6 +10,7 @@ import {
   handleThreadReplyCountUpdated,
   handleReadReceiptUpdated,
 } from '../../../socket-hub/handlers/messageHandlers';
+import { refOf, rememberFiles } from '../../../e2ee/chat/files';
 import { channelMessagesQueryKey } from '../../../utils/messageQueryKeys';
 import {
   readReceiptsControllerGetUnreadCountsQueryKey,
@@ -460,6 +461,15 @@ describe('messageHandlers', () => {
   });
 
   describe('handleDeleteMessage', () => {
+    it('forgets the files of the message', async () => {
+      const ref = { id: 'f', key: 'k', hash: 'h', name: 'a', mime: 'image/png', size: 1 };
+      const [file] = rememberFiles('msg-files', [ref]);
+
+      await handleDeleteMessage({ messageId: 'msg-files', channelId: 'ch-1', directMessageGroupId: null }, new QueryClient());
+
+      expect(refOf(file.id)).toBeUndefined();
+    });
+
     it('removes a message from the cache', async () => {
       const queryClient = new QueryClient();
       const msg = makeMessage({ id: 'msg-1' });

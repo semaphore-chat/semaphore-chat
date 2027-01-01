@@ -19,7 +19,7 @@ import { cancelListsRefetch } from "../socket-hub/handlers/listsRefetch";
  * Pending attachment uploads are aborted and dropped too.
  */
 export function clearSessionCaches(queryClient: QueryClient): void {
-  // Opened text and sending keys, and whatever is still being opened.
+  // Opened text, files and sending keys, and whatever is still being opened.
   clearOpened();
   clearDmSends();
   queryClient.clear();

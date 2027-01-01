@@ -5,6 +5,7 @@
  * first asked for by one byte, with that same cookie.
  */
 import { getApiUrl } from '../config/env';
+import { isSealedFileId } from '../e2ee/chat/files';
 import { downloadBlob } from './format';
 import { refreshSessionWithRetry } from './tokenService';
 
@@ -39,6 +40,7 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
  * rate limit or a busy server is waited out. Throws when the file cannot be read.
  */
 export async function ensureFileReachable(fileId: string): Promise<void> {
+  if (isSealedFileId(fileId)) throw new Error('A file of an encrypted message has no address');
   let refreshed = false;
   let waits = 0;
   let busyWaits = 0;

@@ -8,7 +8,6 @@
  *
  * Headless: no UI imports. Never logs content.
  */
-import { e2ee } from '@semaphore-chat/shared';
 import type { Socket } from 'socket.io-client';
 import { e2eeDrop, e2eeOpenChat, e2eeSend, getE2eeSnapshot, subscribeE2ee, type E2eeSnapshot } from '../../e2ee/device';
 import { getE2eeNeed } from '../../e2ee/device/need';
@@ -19,6 +18,7 @@ import { assertReadableDm, ChatEncryptedError, editDm as putDm, emitDm, postGrou
 import { leaveForGroup, leaveWhileOff, leaveWithoutEngine, type NoEngine, type ReadableLeave } from '../../e2ee/chat/withoutEngine';
 import type { Seen } from '../../e2ee/rules';
 import type { Message, Span } from '../../types/message.type';
+import { RELOAD_TO_SAVE } from './encryptionWords';
 import { randomUuid } from '../../utils/deviceId';
 import { logger } from '../../utils/logger';
 import {
@@ -434,6 +434,12 @@ export async function editDm(input: {
     return answer && 'leave' in answer && still() ? readable(answer.leave) : no();
   }
   if (sealed && message.sealedState?.state !== 'open') return no();
+  // The row carries its files; the opened store holds them only while it still has the message
+  const held = openedOf(message.id);
+  const files = message.sealedFiles ?? (held ? (held.files ?? []) : undefined);
+  // Without knowing them the edit would be sealed without its files
+  // As a body, so that the editor shows these words
+  if (sealed && !files) return no({ message: RELOAD_TO_SAVE });
   if (!sealed && encryptedNow(chat)) return no(new DmNotSentError({ why: 'no_edit' }));
   const known = viewOf().chats[chat];
   const result = await ask({
@@ -450,7 +456,7 @@ export async function editDm(input: {
       revision: message.revision ?? 0,
       sealed,
       attachments,
-      files: openedOf(message.id)?.files as e2ee.MessageFileRef[] | undefined,
+      files,
     },
   });
   /** The row with what the server holds, opened. */

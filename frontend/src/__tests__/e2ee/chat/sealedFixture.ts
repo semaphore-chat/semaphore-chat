@@ -36,7 +36,11 @@ export interface World {
   deps: { [K in 'keys' | 'headers' | 'badSeal' | 'load']: ReturnType<typeof vi.fn<OpenerDeps[K]>> };
   makeKey(author?: string): Promise<Key>;
   /** A sealed row as the server gives it out. */
-  row(key: Key, text: string, over?: Partial<Message> & { replyInside?: string }): Promise<Message>;
+  row(
+    key: Key,
+    text: string,
+    over?: Partial<Message> & { replyInside?: string; files?: e2ee.MessageFileRef[] },
+  ): Promise<Message>;
   close(): Promise<void>;
 }
 
@@ -108,12 +112,16 @@ export async function makeWorld(): Promise<World> {
       });
       return { ref, key: made.value.key, header, writer, author };
     },
-    async row(key, text, { replyInside, ...over } = {}) {
+    async row(key, text, { replyInside, files, ...over } = {}) {
       const id = over.id ?? crypto.randomUUID();
       const revision = over.revision ?? 0;
       const sealed = await sealMessage(key.writer, key.header, key.key, uuid(id) as e2ee.MessageId, revision, {
         kind: 'message',
-        body: { spans: [{ type: 'PLAINTEXT', text }], ...(replyInside ? { replyTo: replyInside } : {}) },
+        body: {
+          spans: [{ type: 'PLAINTEXT', text }],
+          ...(replyInside ? { replyTo: replyInside } : {}),
+          ...(files ? { files } : {}),
+        },
       });
       if (!sealed.ok) throw new Error(sealed.error);
       return createMessage({

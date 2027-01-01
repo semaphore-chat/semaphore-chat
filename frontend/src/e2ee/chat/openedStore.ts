@@ -1,4 +1,5 @@
 /** The opened text this tab holds, only in memory: by message, the newest revision that was opened. */
+import type { e2ee } from '@semaphore-chat/shared';
 import type { SealedState, Span } from '../../types/message.type';
 
 export const MAX_OPENED = 1000;
@@ -11,7 +12,7 @@ export interface Opened {
   readonly sealed: string;
   readonly spans: Span[];
   /** The files its content names, kept so that an edit seals them again. */
-  readonly files?: readonly unknown[];
+  readonly files?: readonly e2ee.MessageFileRef[];
   /** The message it quotes, as its sealed content says. */
   readonly replyTo: string | null;
   readonly editedAt: string | null;

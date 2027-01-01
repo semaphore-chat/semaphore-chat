@@ -1,3 +1,4 @@
+import type { e2ee } from '@semaphore-chat/shared';
 import type { SendBlocked } from '../e2ee/chat/outbox';
 export { SpanType, type Reaction, type FileMetadata, type LinkPreview } from '@semaphore-chat/shared';
 import type { CreateMessageSpanDto, Message as WireMessage, ReplyToPreviewDto } from '@semaphore-chat/shared';
@@ -47,6 +48,11 @@ export interface Message extends Omit<WireMessage, 'spans' | 'replyTo'> {
    * and empty otherwise, never what the server put in its place. Cache-local.
    */
   sealedState?: SealedState;
+  /**
+   * Of an opened encrypted message: the files its content names (their keys, so only in memory). `attachments`
+   * shows them. An edit seals these again. Cache-local.
+   */
+  sealedFiles?: readonly e2ee.MessageFileRef[];
   /** A newer revision of an opened row that could not be opened yet: the row keeps its text until it can. */
   pendingSealed?: { sealed: string; revision: number; editedAt: string | null };
 }

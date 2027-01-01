@@ -5,6 +5,9 @@
  * file's address (`utils/fileDownload`), so its size does not matter; a small picture is fetched with the reader's
  * token (the shared file cache) and the tab gets a copy of the bytes labelled with exactly that type.
  *
+ * A file of an encrypted message (`sealed:…`) has no address: it is never shown in a tab, only in the chat or saved
+ * from its decrypted copy.
+ *
  * The opener is one stable object for the whole list (it goes into the rows' shared context): which files are on
  * their way is read per file through `useAttachmentBusy`, so one download re-renders only its own tile.
  */
@@ -12,8 +15,12 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useFileCache } from '../../contexts/AvatarCacheContext';
 import { getApiUrl } from '../../config/env';
 import { MAX_ORIGINAL_PREVIEW_BYTES } from '../../constants/messages';
+import { showNotice } from '../../contexts/noticeChannel';
+import { isSealedFileId, openFile, refOf } from '../../e2ee/chat/files';
 import { ensureFileReachable, saveFile } from '../../utils/fileDownload';
 import { logger } from '../../utils/logger';
+import { dropSharedFile, saveFile as saveBytes } from '../../utils/saveFile';
+import { TAP_SAVE_AGAIN } from './encryptionWords';
 import { viewerImages } from './messageRowModel';
 
 /** The picture types a tab may show (raster only, as the old chat draws BMP too). Anything else (SVG, HTML, PDF, unknown) is downloaded. */
@@ -114,9 +121,29 @@ export function useAttachmentOpener(onError?: (message: string) => void): Attach
         }
       })();
     };
+    // Saves waiting for their file: given up when the screen goes away
+    const saves = new Set<AbortController>();
+    const saveSealed = async (id: string, name: string) => {
+      const abort = new AbortController();
+      saves.add(abort);
+      let outcome;
+      try {
+        outcome = await saveBytes(id, name, () => openFile(id, 'file', { signal: abort.signal, press: true }));
+      } catch (error) {
+        if (abort.signal.aborted) return;
+        throw error;
+      } finally {
+        saves.delete(abort);
+      }
+      if (outcome !== 'tap-again') return;
+      // Forgotten while the share sheet was asked for: nothing is kept for a next tap
+      if (refOf(id)) showNotice(TAP_SAVE_AGAIN, 'info');
+      else dropSharedFile(id);
+    };
     const download = ({ id, name }: AttachmentFile) => {
       // A second press while the first is on its way would download it twice.
-      if (!busy.has(id)) run(id, `Couldn't download ${name}`, null, () => saveFile(id, name));
+      if (busy.has(id)) return;
+      run(id, `Couldn't download ${name}`, null, () => (isSealedFileId(id) ? saveSealed(id, name) : saveFile(id, name)));
     };
     const opener: AttachmentOpener = {
       isBusy: (id) => busy.has(id),
@@ -127,7 +154,7 @@ export function useAttachmentOpener(onError?: (message: string) => void): Attach
       download,
       open: (file) => {
         const { id, name, mimeType, size } = file;
-        if (attachmentAction(mimeType) === 'download') return download(file);
+        if (isSealedFileId(id) || attachmentAction(mimeType) === 'download') return download(file);
         // A tab opened after an await is a blocked pop-up: open it inside the press, point it at the file later.
         const tab = window.open('', '_blank');
         // Cut the tab's way back to the app at once, before any wait: whatever the tab shows never gets an opener.
@@ -154,7 +181,10 @@ export function useAttachmentOpener(onError?: (message: string) => void): Attach
         });
       },
     };
-    const dispose = () => [...typedUrls.keys()].forEach(revoke);
+    const dispose = () => {
+      [...typedUrls.keys()].forEach(revoke);
+      saves.forEach((save) => save.abort());
+    };
     return { opener, dispose };
   });
   useEffect(() => dispose, [dispose]);

@@ -10,6 +10,7 @@ import {
   subscribeOpenedLate,
   subscribeRemovedDevices,
 } from '../../../e2ee/chat/opener';
+import { refOf, sealedFileId } from '../../../e2ee/chat/files';
 import { openKeyOf } from '../../../e2ee/chat/keyCache';
 import { load as loadState } from '../../../e2ee/rules';
 import { openedOf } from '../../../e2ee/chat/openedStore';
@@ -57,6 +58,30 @@ describe('opening', () => {
     expect(second.map(textOf)).toEqual(['m0', 'm1', 'm2']);
     expect(world.deps.keys).toHaveBeenCalledTimes(1);
     expect(world.deps.keys.mock.calls[0][0]).toHaveLength(3);
+  });
+
+  it('shows the files its content names, keeps their refs on the row, and forgets them once removed', async () => {
+    const named = {
+      id: '55555555-5555-4555-8555-555555555555',
+      key: e2ee.bytesToBase64Url(new Uint8Array(32)),
+      hash: e2ee.bytesToBase64Url(new Uint8Array(32)),
+      name: 'notes.pdf',
+      mime: 'application/pdf',
+      size: 12,
+    };
+    const sealed = await world.row(key, 'see this', { files: [named] });
+    const [row] = await open(sealed);
+    const id = sealedFileId(row.id, named.id);
+    expect(row.attachments).toEqual([expect.objectContaining({ id, filename: 'notes.pdf', size: 12 })]);
+    expect(row.sealedFiles).toEqual([named]);
+    expect(refOf(id)).toEqual(named);
+    await open({ ...sealed, sealed: undefined, deletedAt: new Date().toISOString() });
+    expect(refOf(id)).toBeUndefined();
+    await open(sealed);
+    expect(refOf(id)).toEqual(named);
+    // Sign-out
+    clearOpened();
+    expect(refOf(id)).toBeUndefined();
   });
 
   it('gives back readable rows as they are, without reading anything', async () => {

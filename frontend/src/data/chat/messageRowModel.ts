@@ -3,6 +3,7 @@
  * header and state (`MessageRow`), its reactions (`ReactionChip`), its reply quote (`MessageQuote`) and its files
  * (`AttachmentTile`). No React, no data fetching: a native shell can mirror them.
  */
+import { isSealedFileId, sealedFileId } from '../../e2ee/chat/files';
 import { spansToText } from '../../utils/mentionParser';
 import { stripBidiOverrides } from '../../utils/bidi';
 import type { LinkPreview, Message } from '../../types/message.type';
@@ -11,7 +12,7 @@ import { formatClockTime, formatFullTimestamp, formatMessageTime } from '../../u
 import { formatFileSize } from '../../utils/format';
 import { isOptimisticMessageId } from '../../utils/messageCacheUpdaters';
 import { isUserMentioned } from './messageUtils';
-import { ENCRYPTED_MESSAGE } from './encryptionWords';
+import { ATTACHMENT, ENCRYPTED_MESSAGE } from './encryptionWords';
 
 /** The author as the row names them. */
 export interface RowAuthor {
@@ -157,7 +158,7 @@ export function toQuoteView(replyTo: Message['replyTo'], original?: Message): Qu
       authorId: original?.authorId ?? null,
       webhookName: null,
       app: false,
-      line: stripBidiOverrides(words ?? '') || 'Message',
+      line: stripBidiOverrides(words ?? '') || (open && original.attachments.length > 0 ? ATTACHMENT : 'Message'),
       deleted: !!original?.deletedAt,
     };
   }
@@ -205,6 +206,15 @@ function attachmentKind(a: Message['attachments'][number]): AttachmentView['kind
   if (a.fileType === 'IMAGE') return 'image';
   const media = attachmentMediaType(a.mimeType);
   return media === 'video' || media === 'audio' ? media : 'file';
+}
+
+/**
+ * The files of a row. A file of an encrypted message (`sealed:…`) counts only on the open row of that very message;
+ * anywhere else such an id is no file.
+ */
+export function shownAttachments(message: Message): Message['attachments'] {
+  const own = message.sealedState?.state === 'open' ? sealedFileId(message.id, '') : null;
+  return message.attachments.filter((file) => !isSealedFileId(file.id) || (own !== null && file.id.startsWith(own)));
 }
 
 export function toAttachmentViews(attachments: Message['attachments']): AttachmentView[] {

@@ -57,6 +57,13 @@ export interface AttachmentTileProps {
    * downloads the file. Without it the tile is not pressable (a queued file).
    */
   onOpen?: () => void;
+  /**
+   * Words in place of what the tile would show (it loads, it failed, it has to be asked for), in the same box: a
+   * picture or video keeps its size, a row its two lines. Pressing is `onOpen`; without it nothing can be pressed.
+   */
+  note?: string;
+  /** With `note`: what pressing does ("Try again"). */
+  action?: string;
   /** The open, the download or the address to play is on its way: busy, presses ignored. */
   busy?: boolean;
   /** Shows a Remove button beside the tile ("Remove notes.txt"): a queued file, or an upload to cancel. */
@@ -219,7 +226,7 @@ const AudioBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Sur
 
 const AudioHead = styled('div')({ display: 'flex', alignItems: 'center', gap: `${tokens.space.md}px`, minWidth: 0 });
 
-const FileButton = styled('button', { shouldForwardProp: transientProps })<{ $on: Surface }>(({ theme, $on }) => {
+const FileButton = styled('button', { shouldForwardProp: transientProps })<{ $on: Surface; $note?: boolean }>(({ theme, $on, $note = false }) => {
   const { palette } = kitTheme(theme);
   return {
     ...pressable(palette),
@@ -236,6 +243,12 @@ const FileButton = styled('button', { shouldForwardProp: transientProps })<{ $on
     textAlign: 'start',
     fontFamily: theme.typography.fontFamily,
     '@media (hover: hover)': { '&:hover': { background: mix(palette.text, tintBase(palette, $on), tokens.state.hover) } },
+    // A note may take two lines: it takes the room of the row's padding for the second, so the row is as tall as
+    // without a note
+    ...($note && {
+      height: `${tokens.space.sm * 2 + tokens.text.body.line + tokens.text.small.line}px`,
+      paddingBlock: 0,
+    }),
   };
 });
 
@@ -289,6 +302,26 @@ const FileDetail = styled('span')(({ theme }) => ({
   color: kitTheme(theme).palette.textSecondary,
 }));
 
+/** A box's note: centred lines, cut where the box is too small for them (the button's name says all of it). */
+const BoxNote = styled(Centred)({ flexDirection: 'column', overflow: 'hidden' });
+
+const Action = styled('span')(({ theme }) => ({
+  flex: 'none',
+  color: kitTheme(theme).palette.accentText,
+  fontSize: `${tokens.text.small.size}px`,
+  lineHeight: `${tokens.text.small.line}px`,
+}));
+
+/** A row's first line with its action at the end. */
+const NameLine = styled('span')({ display: 'flex', alignItems: 'center', gap: `${tokens.space.sm}px`, minWidth: 0 });
+
+const NoteLine = styled(FileDetail)({
+  display: '-webkit-box',
+  WebkitBoxOrient: 'vertical',
+  WebkitLineClamp: 2,
+  overflow: 'hidden',
+});
+
 /**
  * A file sent with a message (`MessageRow`'s `attachments`), or one on its way: queued in the composer's tray
  * (`onRemove`, no `onOpen`) or uploading under a pending message (`progress`, `error` with `onRetry`). An image is drawn in a box sized from its known
@@ -338,6 +371,8 @@ function Tile({
   fill = false,
   onOpen,
   busy = false,
+  note,
+  action,
 }: Omit<AttachmentTileProps, 'onRemove' | 'progress' | 'error' | 'onRetry'>): JSX.Element {
   const name = stripBidi(shownName);
   const on = useSurface();
@@ -375,6 +410,43 @@ function Tile({
     if (!busy) onOpen?.();
   };
   const pressable = onOpen !== undefined;
+  if (note !== undefined) {
+    const label = [name, note === name ? undefined : note, action].filter(Boolean).join(', ');
+    // The same elements as the tile without a note, so focus stays on it
+    const role = pressable
+      ? { type: 'button' as const, tabIndex, 'aria-busy': busy || undefined, 'aria-disabled': busy || undefined, onClick: press }
+      : { as: 'div' as const, role: 'group' };
+    if (kind === 'image' || kind === 'video') {
+      const box = imageBox(width, height);
+      const compact = box.width < WORDS_MIN.width || box.height < WORDS_MIN.height;
+      return (
+        <ImageButton {...role} aria-label={label} $on={on} $w={box.width} $h={box.height} $fill={fill && kind === 'video'}>
+          <BoxNote aria-hidden="true">
+            {compact ? (
+              <Icon name={kind === 'image' ? 'Image' : 'Play'} size="sm" />
+            ) : (
+              <>
+                <span dir="auto">{note}</span>
+                {action !== undefined && <Action>{action}</Action>}
+              </>
+            )}
+          </BoxNote>
+        </ImageButton>
+      );
+    }
+    return (
+      <FileButton {...role} aria-label={label} $on={on} $note>
+        <Icon name={kind === 'audio' ? 'Music' : 'Paperclip'} size="md" tone="secondary" />
+        <FileText aria-hidden="true">
+          <NameLine>
+            <FileName dir="auto">{name}</FileName>
+            {action !== undefined && <Action>{action}</Action>}
+          </NameLine>
+          <NoteLine>{note}</NoteLine>
+        </FileText>
+      </FileButton>
+    );
+  }
   if (!pressable) {
     // A queued file: a row with its thumbnail (a picture) or the paperclip, its name and size; nothing to press.
     return (

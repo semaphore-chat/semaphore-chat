@@ -36,7 +36,7 @@ import { handleNotificationRead } from '../socket-hub/handlers/notificationHandl
 import { invalidateDmGroupQueries } from '../utils/queryInvalidation';
 import { getDmHeaderName, getDmOtherUser } from '../utils/dmHelpers';
 import { spansToText } from '../utils/mentionParser';
-import { ENCRYPTED_MESSAGE, SEALED_NOTIFICATION_TEXT } from './chat/encryptionWords';
+import { ENCRYPTED_MESSAGE, SEALED_NOTIFICATION_TEXT, SENT_AN_ATTACHMENT } from './chat/encryptionWords';
 import { useEncryptedPreviews, type EncryptedPreview } from './chat/useEncryptedPreviews';
 import { useBulkPresence } from './members';
 import { bulkPresenceOf, type UserPresence } from './presence';
@@ -146,7 +146,8 @@ export function toDmConversation(group: DmGroupResponseDto, context: DmConversat
     // Of an encrypted message the server's spans are only its stand-in
     const sealed = last.revision !== undefined;
     const words = sealed
-      ? plainText(context.encryption?.(group).spans ?? []) || ENCRYPTED_MESSAGE
+      ? plainText(context.encryption?.(group).spans ?? []) ||
+        (context.encryption?.(group).files ? SENT_AN_ATTACHMENT : ENCRYPTED_MESSAGE)
       : plainText(last.spans) || 'Message';
     const author = group.isGroup && last.authorId ? group.members.find((member) => member.user.id === last.authorId)?.user : undefined;
     const prefix = author === undefined ? '' : author.id === me ? 'You: ' : `${personName(author)}: `;

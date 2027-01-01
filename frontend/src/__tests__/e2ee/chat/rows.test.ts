@@ -79,6 +79,29 @@ describe('one row over another', () => {
   });
 });
 
+describe('the files of an opened row', () => {
+  const files = [{ id: 'f', key: 'k', hash: 'h', name: 'a', mime: 'b', size: 1 }];
+  const attachments = [{ id: 'sealed:m:f' }] as unknown as Message['attachments'];
+  const withFiles = (revision = 0) => ({ ...row('open', revision), sealedFiles: files, attachments });
+
+  it('stay when the server answers without them', () => {
+    for (const next of [row('waiting'), { ...row('open'), sealed: undefined, sealedState: undefined }]) {
+      expect(mergeRow(withFiles(), next)).toMatchObject({ sealedFiles: files, attachments });
+    }
+  });
+
+  it('follow a newer revision, and arrive with a late opening', () => {
+    const newer = { ...row('open', 1), sealedFiles: [], attachments: [] };
+    expect(mergeRow(withFiles(), newer)).toMatchObject({ sealedFiles: [], attachments: [] });
+    expect(applyOpened(row('waiting'), withFiles())).toMatchObject({ sealedFiles: files, attachments });
+  });
+
+  it('are gone from a removed message', () => {
+    const removed = mergeRow(withFiles(), { ...row('waiting'), deletedAt: new Date().toISOString() });
+    expect(removed).toMatchObject({ attachments: [], sealedFiles: undefined });
+  });
+});
+
 describe('an opened row and the server', () => {
   it('has a source for every field of MessageDto', () => {
     const dto = types.split('export type MessageDto = {')[1].split('\n};')[0];

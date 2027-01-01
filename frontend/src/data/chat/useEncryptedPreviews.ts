@@ -16,13 +16,17 @@ export interface EncryptedPreview {
   readonly encrypted: boolean;
   /** The last message's opened text; null while it isn't open here (or isn't encrypted). */
   readonly spans: readonly Span[] | null;
+  /** The opened last message names a file. */
+  readonly files?: boolean;
 }
 
-const openedWords = (group: DmGroupResponseDto): readonly Span[] | null => {
+const openedLast = (group: DmGroupResponseDto) => {
   const last = group.lastMessage;
   const opened = last?.sealed ? openedOf(last.id) : undefined;
-  return opened && opened.sealed === last!.sealed ? opened.spans : null;
+  return opened && opened.sealed === last!.sealed ? opened : undefined;
 };
+
+const openedWords = (group: DmGroupResponseDto): readonly Span[] | null => openedLast(group)?.spans ?? null;
 
 export function useEncryptedPreviews(
   groups: readonly DmGroupResponseDto[] | undefined,
@@ -62,6 +66,7 @@ export function useEncryptedPreviews(
       return {
         encrypted: view ? encryptedChat(view) : group.lastMessage?.revision !== undefined,
         spans: openedWords(group),
+        ...(openedLast(group)?.files?.length ? { files: true } : {}),
       };
     },
     // `opened` counts texts that arrived

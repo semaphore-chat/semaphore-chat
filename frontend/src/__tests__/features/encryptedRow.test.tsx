@@ -206,3 +206,22 @@ describe('editing a sealed message', () => {
     expect(field).toHaveFocus();
   });
 });
+
+describe('a `sealed:` id on a row', () => {
+  const file = (id: string) => ({ id, filename: 'notes.pdf', mimeType: 'application/pdf', fileType: 'OTHER', size: 1 });
+  const row = (more: Partial<Message>) => message({ spans: [{ type: 'PLAINTEXT', text: 'hi' }] as never, ...more });
+  const open = { state: 'open' } as Message['sealedState'];
+
+  it('is a file of the open row of that message', () => {
+    show(row({ sealedState: open, attachments: [file('sealed:m1:f')] as never }));
+    expect(screen.getByRole('button', { name: /notes\.pdf/ })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a readable row', { attachments: [file('sealed:m1:f')] }],
+    ['the open row of another message', { sealedState: open, attachments: [file('sealed:other:f')] }],
+  ])('is no file on %s', (_name, more) => {
+    show(row(more as Partial<Message>));
+    expect(screen.queryByRole('button', { name: /notes\.pdf/ })).not.toBeInTheDocument();
+  });
+});

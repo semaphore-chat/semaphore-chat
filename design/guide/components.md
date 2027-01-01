@@ -2579,6 +2579,21 @@ uploading tiles are `on_remove`, `progress`, `error` and `on_retry`. Moving
 focus from Play to the player is web kit only so far. Native also has
 `kit-attachment-tile-press-to-play`.
 
+With `note` the tile says that in place of what it would show, for a file the
+screen has to fetch itself: it has to be asked for, it is loading, or it failed.
+`action` names what pressing does ("Tap to load", "Try again", "Save"). A picture
+or video keeps its box and a row keeps its height (the note takes at most two
+lines), so the list never moves. A box too small for words shows an icon only. Without `onOpen` nothing can be pressed (a file
+that is gone).
+
+|Prop|Values|Default|What it does|
+|---|---|---|---|
+|`note`|text|none|Said in place of the picture, player or size.|
+|`action`|text|none|With `note`: what a press does.|
+
+- **Native:** not built yet (web only); the native tile has no `note` or `action`.
+
+
 ### LinkCard
 
 A link's preview under a message (MessageRow's `attachments`): the site with

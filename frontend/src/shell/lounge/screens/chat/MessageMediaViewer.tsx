@@ -2,13 +2,16 @@
  * A message's pictures, full size (the old chat's lightbox, on the kit's MediaViewer): the message's raster pictures
  * in order (`viewableImages`: the old lightbox's list, narrowed to the types the opener shows), the one showing fetched whole through the file cache (the old
  * lightbox's `useAuthenticatedFile`), and Download for it. Escape, Close and a press beside the picture close it;
- * focus returns to the picture that opened it.
+ * focus returns to the picture that opened it. A picture of an encrypted message is opened here, never by an address.
  */
 import { useEffect, useState, type JSX } from 'react';
+import { shownAttachments } from '../../../../data/chat/messageRowModel';
 import { MediaViewer } from '../../../../kit';
 import { isLargeFile, useAttachmentBusy, viewableImages, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
 import { useAuthenticatedFile } from '../../../../hooks/useAuthenticatedFile';
 import { useVideoUrl } from '../../../../hooks/useVideoUrl';
+import { useSealedFile } from '../../../../data/chat/useSealedFile';
+import { isSealedFileId, keepFiles } from '../../../../e2ee/chat/files';
 import { ensureFileReachable } from '../../../../utils/fileDownload';
 import { downloadBlob } from '../../../../utils/format';
 import { saveFile, usesShareSheet } from '../../../../utils/saveFile';
@@ -51,7 +54,12 @@ async function share(fileId: string, filename: string): Promise<void> {
 }
 
 function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerRequest }): JSX.Element {
-  const images = viewableImages(request.message.attachments);
+  const images = viewableImages(shownAttachments(request.message));
+  // Before the load below, which needs the ref
+  const { id: messageId, sealedFiles } = request.message;
+  useEffect(() => {
+    if (sealedFiles) keepFiles(messageId, sealedFiles);
+  }, [messageId, sealedFiles]);
   const [index, setIndex] = useState(() => Math.max(0, images.findIndex((f) => f.id === request.fileId)));
   const [open, setOpen] = useState(true);
   const current = images[index];
@@ -61,7 +69,8 @@ function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerR
   }, [open, onDone]);
   // A large picture is drawn from its own address, not copied into memory first: asked for by one byte before that,
   // as the element could neither renew an expired session nor wait.
-  const large = !!current && isLargeFile(current.size);
+  const sealed = !!current && isSealedFileId(current.id);
+  const large = !sealed && !!current && isLargeFile(current.size);
   const largeId = large ? current.id : null;
   const [asked, setAsked] = useState<{ id: string; there: boolean } | null>(null);
   useEffect(() => {
@@ -82,10 +91,18 @@ function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerR
   const answer = largeId !== null && asked?.id === largeId ? asked : null;
   const address = useVideoUrl(answer?.there ? largeId : null);
   const busy = useAttachmentBusy(opener, current?.id ?? '');
-  const { blobUrl, error } = useAuthenticatedFile(large ? null : (current?.id ?? null), { fetchBlob: true, fetchMetadata: false });
+  const { blobUrl, error } = useAuthenticatedFile(large || sealed ? null : (current?.id ?? null), { fetchBlob: true, fetchMetadata: false });
+  const opened = useSealedFile(sealed ? current.id : null, 'file', true, { press: true });
+  // Only bytes that are a picture are drawn
+  const sealedSrc = opened.status === 'ready' && opened.type.startsWith('image/') ? opened.url : undefined;
+  const sealedFailed = opened.status === 'failed' || (opened.status === 'ready' && sealedSrc === undefined);
   const items = images.map((file, i) => ({
     name: file.filename,
-    ...(i === index ? { src: address ?? blobUrl ?? undefined, failed: !!error || answer?.there === false } : {}),
+    ...(i === index
+      ? sealed
+        ? { src: sealedSrc, failed: sealedFailed }
+        : { src: address ?? blobUrl ?? undefined, failed: !!error || answer?.there === false }
+      : {}),
   }));
   return (
     <MediaViewer
@@ -97,11 +114,12 @@ function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerR
       // Download is there from the start (no reflow), busy until the picture is in.
       onDownload={() => {
         if (!current) return;
-        if (blobUrl && usesShareSheet()) void share(current.id, current.filename);
+        if (sealed) opener.download({ id: current.id, name: current.filename, mimeType: current.mimeType ?? '' });
+        else if (blobUrl && usesShareSheet()) void share(current.id, current.filename);
         else if (blobUrl) downloadBlob(blobUrl, current.filename);
         else if (large || error) opener.download({ id: current.id, name: current.filename, mimeType: current.mimeType ?? '' });
       }}
-      downloading={busy || (!large && !blobUrl && !error)}
+      downloading={busy || (sealed ? sealedSrc === undefined && !sealedFailed : !large && !blobUrl && !error)}
     />
   );
 }

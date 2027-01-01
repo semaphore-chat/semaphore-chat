@@ -5,6 +5,9 @@ import type { E2eeSnapshot } from '../../../e2ee/device';
 import { setE2eeNeed } from '../../../e2ee/device/need';
 import { findLastEditableMessage } from '../../../data/chat/lastEditable';
 import { getMessageActionModel, type MessageActionConfig } from '../../../data/chat/messageActionModel';
+import { clearOpenedStore, openedOf } from '../../../e2ee/chat/openedStore';
+import { RELOAD_TO_SAVE } from '../../../data/chat/encryptionWords';
+import { serverErrorMessage } from '../../../utils/serverErrorMessage';
 import { createMessage } from '../../test-utils';
 import { expectNoWords, WORD } from './noWords';
 
@@ -167,6 +170,41 @@ describe('through the engine', () => {
     const message = createMessage({ id: 'm1', channelId: null, directMessageGroupId: CHAT });
     expect((await editDm({ message, spans: [], attachments: [] })).type).toBe('failed');
     expect(engine.e2eeSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('an edit of a sealed message with files', () => {
+  const files = [{ id: 'f1', key: 'k', hash: 'h', name: 'a.png', mime: 'image/png', size: 1 }];
+  const message = (more: object = {}) =>
+    createMessage({
+      id: 'm1',
+      channelId: null,
+      directMessageGroupId: CHAT,
+      sealed: 'x',
+      revision: 0,
+      sealedState: { state: 'open', keyRef: 'k', revision: 0, device: 'd' },
+      ...more,
+    });
+
+  beforeEach(() => {
+    setE2eeNeed('engine');
+    engine.snapshot = snapshot({ chats: { [CHAT]: chatView('encrypted') } });
+    engine.e2eeSend.mockResolvedValue({ type: 'post_failed', status: 500, code: null, encrypted: true });
+    clearOpenedStore();
+  });
+
+  it('keeps the files after the opened store dropped the message', async () => {
+    expect(openedOf('m1')).toBeUndefined();
+    await editDm({ message: message({ sealedFiles: files }), spans: payload().spans, attachments: [] });
+    expect(engine.e2eeSend.mock.calls[0][0].edit.files).toEqual(files);
+  });
+
+  it('is refused where the files are not known, with words for the editor', async () => {
+    const result = await editDm({ message: message(), spans: payload().spans, attachments: [] });
+    expect(result.type).toBe('failed');
+    expect(serverErrorMessage(result.type === 'failed' ? result.error : null, '')).toBe(RELOAD_TO_SAVE);
+    expect(engine.e2eeSend).not.toHaveBeenCalled();
+    expect(engine.update).not.toHaveBeenCalled();
   });
 });
 
