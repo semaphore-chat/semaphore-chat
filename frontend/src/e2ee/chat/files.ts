@@ -9,7 +9,6 @@
  */
 import { e2ee } from '@semaphore-chat/shared';
 import { getApiUrl } from '../../config/env';
-import { media } from '../../kit/layout/breakpoints';
 import type { FileMetadata } from '../../types/message.type';
 import { fetchWithSession } from '../../utils/authenticatedFetch';
 import { stripBidi } from '../../utils/bidi';
@@ -50,9 +49,9 @@ export const MAX_THUMB_BYTES = 1024 * 1024;
 /** How long a load may go without a new byte. */
 export const STALL_MS = 30_000;
 
-/** Whole files loading at the same time: one on a phone-size or touch device. */
+/** Whole files loading at the same time: one on a touch device. */
 const atOnce = (): number =>
-  typeof window !== 'undefined' && window.matchMedia?.(`(pointer: coarse), ${media.phone}`).matches ? 1 : 3;
+  typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 1 : 3;
 
 const PREFIX = 'sealed:';
 export const sealedFileId = (messageId: string, fileId: string): string => `${PREFIX}${messageId}:${fileId}`;
