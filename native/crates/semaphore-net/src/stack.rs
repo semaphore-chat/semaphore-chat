@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
@@ -21,8 +22,10 @@ use semaphore_core::{Core, Services};
 use tokio::runtime::Handle;
 
 use crate::backend::{Secrets, server_address};
+use crate::e2ee_store::DeviceStore;
 use crate::socket::SocketConfig;
 use crate::{ClientInfo, HttpBackend, SocketRealtime, Timeouts};
+use semaphore_core::e2ee::store::E2eeStore;
 
 /// The cores the retry timer looks at, by their stack's number.
 type Retrying = Mutex<Vec<(u64, Core)>>;
@@ -48,6 +51,7 @@ pub struct Shared {
     retrying: Arc<Retrying>,
     listed: Arc<Claims>,
     opened: AtomicU64,
+    data_dir: Option<PathBuf>,
 }
 
 impl Shared {
@@ -74,7 +78,21 @@ impl Shared {
             retrying,
             listed: Arc::default(),
             opened: AtomicU64::new(0),
+            data_dir: None,
         }
+    }
+
+    /// Where the app keeps its files: encryption keys need it for their state.
+    pub fn with_data_dir(mut self, data_dir: PathBuf) -> Self {
+        self.data_dir = Some(data_dir);
+        self
+    }
+
+    /// Where encryption keys and state are kept; `None` without a data folder, and then there is
+    /// no encryption.
+    pub fn e2ee_store(&self) -> Option<Arc<dyn E2eeStore>> {
+        let data_dir = self.data_dir.as_deref()?;
+        Some(Arc::new(DeviceStore::new(data_dir, self.secrets.clone())))
     }
 
     /// Deletes what the secret store holds for a removed server. Its stack is closed first.
@@ -270,6 +288,12 @@ pub fn open_server(
     core.set_app_version(shared.app_version.clone());
     let driver = core.clone();
     shared.runtime.spawn(async move { driver.drive().await });
+    if let Some(store) = shared.e2ee_store() {
+        let engine = core.clone();
+        shared
+            .runtime
+            .spawn(async move { engine.drive_e2ee(store).await });
+    }
     lock(&shared.retrying).push((number, core.clone()));
     Ok(ServerStack {
         core,

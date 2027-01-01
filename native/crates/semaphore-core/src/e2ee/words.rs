@@ -1,0 +1,188 @@
+//! What people read about their devices and encrypted chats: the web's words
+//! (`frontend/src/data/e2eeDeviceWords.ts`), with the lines only a browser needs replaced by the
+//! apps' own. Nothing about older messages is here until they can be sent.
+
+use crate::model::{E2eePhase, E2eeStopped, E2eeUnavailable};
+
+pub const QUESTION_TITLE: &str = "New sign-in. Is this you?";
+pub const NEW_DEVICE: &str = "A new device";
+pub const SIGNED_IN_NOW: &str = "Signed in just now";
+pub const YES_WARNING: &str =
+    "Say yes only if you're signing in right now. It will be able to read your encrypted messages.";
+pub const NO_BUTTON: &str = "No, sign it out";
+pub const YES_BUTTON: &str = "Yes, that's me";
+pub const DOUBT: &str = "Your devices don't agree. Check your devices in Settings, Sessions.";
+pub const FULL: &str = "You already have 10 devices. Sign one out first, in Settings, Sessions.";
+pub const FAILED: &str = "Couldn't do that. Try again.";
+pub const SIGNED_OUT_LATER: &str = "That device will be signed out as soon as you're online again.";
+pub const SIGNING_OUT: &str = "Signing it out…";
+pub const STILL_TRYING: &str = "Still trying. You can close this.";
+pub const DENIED_TITLE: &str = "Signed out";
+pub const DENIED_BODY: &str =
+    "That device is signed out and got nothing. If it wasn't you, change your password.";
+pub const DENIED_PLAIN: &str = "That device is signed out. If it wasn't you, change your password.";
+/// The web says "this browser".
+pub const DENIED_LISTED: &str = "That device is signed out. It's still on your device list and will be removed as soon as this device can. If it wasn't you, change your password.";
+pub const DONE: &str = "Done";
+
+// Settings > Sessions
+pub const ROW_ASK: &str = "Is this you?";
+pub const ANSWER: &str = "Answer";
+pub const CAN_READ: &str = "Can read your encrypted chats";
+pub const THIS_WAITS: &str = "Waiting for your yes on another device";
+pub const SIGNED_OUT_DEVICE: &str = "Signed-out device";
+pub const REMOVE: &str = "Remove";
+pub const REMOVED_DEVICE: &str = "Removed that device";
+pub const STILL_REMOVING: &str = "Still being removed";
+
+// Why encrypted chats are not working here
+pub const STARTED_OVER: &str =
+    "Your encrypted chats were started over on another device. Not you? Change your password.";
+pub const DISAGREE: &str = "Your devices don't agree.";
+pub const REMOVED: &str = "This device was removed from your encrypted chats.";
+pub const UPDATE_APP: &str = "Update Semaphore Chat to use encrypted chats here.";
+pub const STORE_LOCKED: &str = "Semaphore Chat can't open your system's password storage, so encrypted chats are off here. Unlock it and try again.";
+pub const KEYS_UNREADABLE: &str = "This device can't read its encryption keys right now.";
+pub const KEYS_GONE: &str =
+    "The encryption keys of this device are missing or damaged. Nothing was replaced.";
+pub const OTHER_RUN: &str = "Semaphore Chat is already open. Encrypted chats work in that window.";
+pub const CANNOT_SAVE: &str =
+    "This device can't save its encryption keys. Check that there is free space.";
+
+// Signing out and starting over
+pub const MAY_HOLD_ONLY_KEYS: &str =
+    "This device may have the only keys to your older encrypted messages.";
+pub const KEYS_NOT_DELETED: &str = "Couldn't delete this device's keys.";
+pub const LAST_DEVICE_WARNING: &str = "This is your last device. If you sign out, your encrypted messages can't be opened again without your recovery key.";
+pub const SIGN_OUT_KEEP: &str = "Sign out and keep this device's keys";
+pub const SIGN_OUT_DELETE: &str = "Sign out and delete them";
+pub const NO_DEVICES: &str = "I don't have my other devices";
+pub const START_OVER_TITLE: &str = "Start over?";
+pub const CANT_BE_BROUGHT_BACK: &str = "Your encrypted messages can't be brought back.";
+pub const START_OVER: &str = "Start over";
+pub const CLOCK_WRONG: &str = "This device's clock is wrong.";
+
+pub fn signed_in_ago(ago: &str) -> String {
+    format!("Signed in {ago}")
+}
+
+pub fn is_ready(device: &str) -> String {
+    format!("{device} is ready")
+}
+
+pub fn can_read_now(device: &str) -> String {
+    format!("{device} can read your encrypted chats now")
+}
+
+pub fn signed_out_still_listed(device: &str) -> String {
+    format!("Signed out of {device}. It's still on your device list.")
+}
+
+pub fn answer_for(device: &str) -> String {
+    format!("Answer for {device}")
+}
+
+/// The sentence for a phase. `locked`: the password storage is locked or not there.
+pub(crate) fn line(phase: E2eePhase, locked: bool) -> Option<&'static str> {
+    use E2eeUnavailable as U;
+    Some(match phase {
+        E2eePhase::Off | E2eePhase::Starting | E2eePhase::Listed => return None,
+        E2eePhase::Waiting => THIS_WAITS,
+        E2eePhase::Stopped(E2eeStopped::StartedOver) => STARTED_OVER,
+        E2eePhase::Stopped(E2eeStopped::Forked) => DISAGREE,
+        E2eePhase::Stopped(E2eeStopped::Removed) => REMOVED,
+        E2eePhase::Unavailable(U::KeysUnreadable) if locked => STORE_LOCKED,
+        E2eePhase::Unavailable(U::KeysUnreadable) => KEYS_UNREADABLE,
+        E2eePhase::Unavailable(U::KeysMissing | U::StateMissing | U::StateDamaged) => KEYS_GONE,
+        E2eePhase::Unavailable(U::TooNew) => UPDATE_APP,
+        E2eePhase::Unavailable(U::OtherRun) => OTHER_RUN,
+        E2eePhase::Unavailable(U::CannotSave) => CANNOT_SAVE,
+    })
+}
+
+/// Whether "Try again" can change the phase.
+pub(crate) fn can_retry(phase: E2eePhase) -> bool {
+    use E2eeUnavailable as U;
+    matches!(
+        phase,
+        E2eePhase::Unavailable(U::KeysUnreadable | U::CannotSave | U::OtherRun)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_again_is_offered_only_where_it_can_help() {
+        use E2eeUnavailable as U;
+        for why in [U::KeysUnreadable, U::CannotSave, U::OtherRun] {
+            assert!(can_retry(E2eePhase::Unavailable(why)), "{why:?}");
+        }
+        for why in [U::KeysMissing, U::StateMissing, U::StateDamaged, U::TooNew] {
+            assert!(!can_retry(E2eePhase::Unavailable(why)), "{why:?}");
+        }
+        assert!(!can_retry(E2eePhase::Listed));
+        let locked = E2eePhase::Unavailable(U::KeysUnreadable);
+        assert_eq!(line(locked, true), Some(STORE_LOCKED));
+        assert_eq!(line(locked, false), Some(KEYS_UNREADABLE));
+    }
+
+    /// Each sentence the web has too reads the same there.
+    #[test]
+    fn the_shared_sentences_are_the_webs() {
+        let web = include_str!("../../../../../frontend/src/data/e2eeDeviceWords.ts");
+        let web = web.replace("\\'", "'");
+        for words in [
+            QUESTION_TITLE,
+            NEW_DEVICE,
+            SIGNED_IN_NOW,
+            YES_WARNING,
+            NO_BUTTON,
+            YES_BUTTON,
+            DOUBT,
+            FULL,
+            FAILED,
+            SIGNED_OUT_LATER,
+            DENIED_TITLE,
+            DENIED_BODY,
+            DENIED_PLAIN,
+            DONE,
+            ROW_ASK,
+            ANSWER,
+            CAN_READ,
+            THIS_WAITS,
+            SIGNED_OUT_DEVICE,
+            REMOVE,
+            REMOVED_DEVICE,
+            STARTED_OVER,
+            DISAGREE,
+            REMOVED,
+            UPDATE_APP,
+            MAY_HOLD_ONLY_KEYS,
+            KEYS_NOT_DELETED,
+            LAST_DEVICE_WARNING,
+            SIGN_OUT_KEEP,
+            SIGN_OUT_DELETE,
+            NO_DEVICES,
+            START_OVER_TITLE,
+            CANT_BE_BROUGHT_BACK,
+            START_OVER,
+            CLOCK_WRONG,
+        ] {
+            let quoted = [format!("'{words}'"), format!("\"{words}\"")];
+            assert!(quoted.iter().any(|words| web.contains(words)), "{words}");
+        }
+        let listed = DENIED_LISTED.replace("this device can", "this browser can");
+        assert!(web.contains(&format!("\"{listed}\"")), "{listed}");
+        for made in [
+            signed_in_ago("${ago}"),
+            is_ready("${device}"),
+            can_read_now("${device}"),
+            answer_for("${device}"),
+            signed_out_still_listed("${device}"),
+        ] {
+            assert!(web.contains(&format!("`{made}`")), "{made}");
+        }
+    }
+}

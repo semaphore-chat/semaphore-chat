@@ -1564,19 +1564,23 @@ fn an_entrance_sound_is_saved_and_previewed_on_the_communitys_server(cx: &mut Te
             root.server_id(cx) == *id && root.shell.is_some()
         });
         let (community, _) = voice_channel(cx, &rig, core);
-        let before = (saves(other), downloads(other));
         let (dialog, sound, file) = open_entrance(cx, &rig, core, &community);
-        let (saved, fetched) = (saves(own), downloads(own));
+        // Only this sound's: a server's pictures arrive when they like.
+        let fetches = |server| {
+            let paths = downloads(server);
+            paths.iter().filter(|path| path.contains(&file)).count()
+        };
+        let before = (saves(other), fetches(other));
+        let (saved, fetched) = (saves(own), fetches(own));
         pick(cx, &rig, &dialog, &sound);
         let previews = rig.root.read_with(cx, |root, _| root.sound_preview().1);
         cx.update(|cx| dialog.update(cx, |_, cx| cx.emit(EntranceDialogEvent::Play(file.clone()))));
         until(cx, &rig, "the save and the preview", |root, _| {
             saves(own) == saved + 1 && root.sound_preview().1 > previews
         });
-        assert!(downloads(own).len() > fetched.len());
-        assert!(downloads(own).iter().any(|path| path.contains(&file)));
+        assert!(fetches(own) > fetched);
         settle(cx, &rig);
-        assert_eq!((saves(other), downloads(other)), before, "the other server");
+        assert_eq!((saves(other), fetches(other)), before, "the other server");
     }
 }
 

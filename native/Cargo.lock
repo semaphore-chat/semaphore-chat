@@ -8491,6 +8491,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rustls",
  "semaphore-core",
+ "semaphore-e2ee",
  "semaphore-fake-server",
  "semaphore-logfiles",
  "semaphore-media-livekit",
@@ -8522,6 +8523,7 @@ dependencies = [
  "proptest",
  "qrcodegen",
  "semaphore-design",
+ "semaphore-e2ee",
  "semaphore-wire",
  "serde",
  "serde_json",
@@ -8531,6 +8533,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -8570,6 +8573,7 @@ dependencies = [
  "rustls",
  "semaphore-core",
  "semaphore-design",
+ "semaphore-e2ee",
  "semaphore-wire",
  "serde",
  "serde_json",

@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -77,6 +77,8 @@ struct Shared {
     held: Mutex<HashMap<String, watch::Sender<bool>>>,
     /// Routes whose next request waits, once, until released.
     held_once: Mutex<HashMap<String, (watch::Sender<bool>, bool)>>,
+    /// Routes whose next request is dropped without an answer.
+    dropped_once: Mutex<HashSet<String>>,
 }
 
 pub struct Stub {
@@ -103,6 +105,18 @@ impl Stub {
                         return;
                     };
                     shared.requests.lock().unwrap().push(request.clone());
+                    let drop_it = {
+                        let mut dropped = shared.dropped_once.lock().unwrap();
+                        let route = dropped.iter().find(|route| request.is(route)).cloned();
+                        if let Some(route) = &route {
+                            dropped.remove(route);
+                        }
+                        route.is_some()
+                    };
+                    if drop_it {
+                        // No answer at all: closing the connection fails the call.
+                        return;
+                    }
                     let once = {
                         let mut once = shared.held_once.lock().unwrap();
                         once.iter_mut()
@@ -159,6 +173,15 @@ impl Stub {
             .lock()
             .unwrap()
             .insert(route.to_owned(), (gate, false));
+    }
+
+    /// Drops only the next request to `route` without an answer.
+    pub fn drop_next(&self, route: &str) {
+        self.shared
+            .dropped_once
+            .lock()
+            .unwrap()
+            .insert(route.to_owned());
     }
 
     pub fn release(&self, route: &str) {

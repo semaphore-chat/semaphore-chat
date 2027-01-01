@@ -21,6 +21,9 @@ use crate::client::{Core, Effect, Services, State};
 use crate::commands::account::web_url;
 use crate::commands::session::probe_failure;
 use crate::compat::{server_too_old_text, too_old_name};
+use crate::e2ee::account::Pair;
+use crate::e2ee::scan::{self, Expected, Made};
+use crate::e2ee::store::Account;
 use crate::link_code::{self, LinkCode, LinkCodeError};
 use crate::model::{
     CodeSignInFailure, CodeSignInStep, CodeSignInView, CodeToShow, Private, ProbeOutcome,
@@ -30,6 +33,7 @@ use crate::pkce::{self, Secret};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use crate::wording::{self, DeviceKind};
+use semaphore_e2ee::DeviceNote;
 use semaphore_wire::enums::{ClientType, DeviceLinkPollStatus, DeviceLinkStatus};
 use semaphore_wire::types as wire;
 
@@ -59,6 +63,11 @@ pub(crate) struct ShowState {
     approval_sent: bool,
     /// What the device that read the code is.
     kind: DeviceKind,
+    /// The keys the device that read the code said it has, from the answer that put up the
+    /// question.
+    note: Option<DeviceNote>,
+    /// Whether "Show older messages too" can be offered with the question.
+    older_offered: bool,
     /// Waiting to hear that.
     closing: bool,
     shown: bool,
@@ -74,6 +83,8 @@ impl Default for ShowState {
             id: None,
             approval_sent: false,
             kind: DeviceKind::default(),
+            note: None,
+            older_offered: false,
             closing: false,
             shown: true,
             expires_at_ms: 0,
@@ -92,6 +103,9 @@ pub(crate) struct JoinState {
     /// The server in use before the attempt moved to the code's, to go back to.
     before: Option<Before>,
     shown: bool,
+    /// The server, as probed, that passes on the note about a new device's keys and has
+    /// encrypted chats.
+    pub(crate) notes_at: Option<String>,
     wake: Arc<Notify>,
     cancel: Arc<Notify>,
 }
@@ -110,6 +124,7 @@ impl Default for JoinState {
             server: None,
             before: None,
             shown: true,
+            notes_at: None,
             wake: Arc::default(),
             cancel: Arc::default(),
         }
@@ -298,6 +313,8 @@ impl State {
         show.id = None;
         show.approval_sent = false;
         show.kind = DeviceKind::default();
+        show.note = None;
+        show.older_offered = false;
         show.closing = false;
         show.shown = true;
         show.wake.notify_one();
@@ -614,10 +631,22 @@ impl Core {
         }
     }
 
-    /// "Sign in this phone".
-    pub async fn approve_show_code(&self) -> Result<(), CoreError> {
+    /// Whether the question about the scanned device can offer "Show older messages too": it
+    /// said which keys it has, and this device is on its list.
+    pub fn show_code_offers_older(&self) -> bool {
+        self.read(|state| state.device_link.show.older_offered)
+    }
+
+    /// "Sign in this phone". The approval also lets that device into encrypted chats, where
+    /// this one is on the list and the device said which keys it has. `older` is "Show older
+    /// messages too", false unless [`Self::show_code_offers_older`].
+    pub async fn approve_show_code(&self, older: bool) -> Result<(), CoreError> {
         let (services, epoch) = self.begin("signing in with a code")?;
-        let Some((number, id, sent_before)) = self.write(|state, _| {
+        let account = services
+            .backend
+            .e2ee_session()
+            .map(|session| Account::new(&session.address, &session.user));
+        let Some((number, id, sent_before)) = self.write(|state, now| {
             let ShowCodeStep::Scanned {
                 device_name,
                 digits,
@@ -626,6 +655,10 @@ impl Core {
             else {
                 return None;
             };
+            // "Don't sign in" is on its way.
+            if state.device_link.show.closing {
+                return None;
+            }
             let id = state.device_link.show.id.clone()?;
             let sent_before = std::mem::replace(&mut state.device_link.show.approval_sent, true);
             let view = ShowCodeView {
@@ -638,6 +671,11 @@ impl Core {
                 ..state.device_link.show.view.clone()
             };
             state.set_show(view);
+            let show = &state.device_link.show;
+            if let (Some(who), Some(note), true) = (account, show.note, state.e2ee.listed()) {
+                let older = older && show.older_offered;
+                state.e2ee.expect(Expected::new(who, note, older, now));
+            }
             Some((state.device_link.show.number, id, sent_before))
         }) else {
             return Ok(());
@@ -652,7 +690,15 @@ impl Core {
                 // The watch hears when the device is in.
                 return;
             };
-            match error.code.as_str().as_ref() {
+            let code = error.code.as_str();
+            // Nothing was approved: refused outright, or the code is off or gone.
+            if matches!(error.status, 400 | 403 | 429)
+                || code.as_ref() == "DEVICE_LINK_OFF"
+                || (code.as_ref() == "DEVICE_LINK_EXPIRED" && !sent_before)
+            {
+                state.e2ee.take_expected();
+            }
+            match code.as_ref() {
                 "DEVICE_LINK_OFF" => state.finish_show(switched_off()),
                 // An earlier approval may have arrived, and been used.
                 "DEVICE_LINK_EXPIRED" if sent_before => {
@@ -713,6 +759,8 @@ impl Core {
         let Some(id) = id else {
             return Ok(());
         };
+        // Taken back with the approval, at once.
+        self.read(|state| state.e2ee.take_expected());
         let closed = services.backend.device_link_controller_refuse(id).await;
         self.write(|state, now| {
             let show = &mut state.device_link.show;
@@ -722,6 +770,7 @@ impl Core {
             let (kind, over) = (show.kind, now >= show.expires_at_ms);
             match closed {
                 // Too late: it has signed in.
+                // The approval stays taken back, so the device is asked about.
                 Err(error) if error.status == 409 => {
                     let name = match &show.view.step {
                         ShowCodeStep::Scanned { device_name, .. }
@@ -1111,7 +1160,7 @@ impl Core {
             return;
         };
         let server = server_name(&pending.server_url);
-        let Some((code, verifier, deadline_ms)) = self
+        let Some((code, verifier, deadline_ms, keys)) = self
             .claim_code(&services, number, &pending, &cancel, deadline_ms)
             .await
         else {
@@ -1132,7 +1181,7 @@ impl Core {
         {
             return;
         }
-        self.redeem_code(number, code, verifier, server).await;
+        self.redeem_code(number, code, verifier, server, keys).await;
     }
 
     async fn claim_code(
@@ -1142,7 +1191,7 @@ impl Core {
         pending: &Pending,
         cancel: &Notify,
         deadline_ms: u64,
-    ) -> Option<(Secret, Secret, u64)> {
+    ) -> Option<(Secret, Secret, u64, Option<Pair>)> {
         let server = server_name(&pending.server_url);
         let Ok(verifier) = pkce::random_token() else {
             self.fail_code_sign_in(
@@ -1155,9 +1204,13 @@ impl Core {
         let mut failures = 0;
         // Nothing is presented before the server says it offers this.
         let mut offered = false;
+        // Encrypted chats' keys, made before there is a session, where the server passes on
+        // the note about them. Dropped with the attempt.
+        let mut keys = None;
         loop {
             let error = if offered {
-                let body = claim_body(&pending.presented, pkce::challenge(&verifier));
+                let note = keys.as_ref().map(scan::note_of);
+                let body = claim_body(&pending.presented, pkce::challenge(&verifier), note);
                 let Some(body) = body else {
                     self.fail_code_sign_in(
                         number,
@@ -1185,7 +1238,7 @@ impl Core {
                             });
                             let deadline_ms =
                                 now + seconds_ms(claim.expires_in_seconds) + APPROVED_GRACE_MS;
-                            Some((Secret::from(claim.code), verifier, deadline_ms))
+                            Some((Secret::from(claim.code), verifier, deadline_ms, keys.take()))
                         });
                     }
                     Err(error) => error,
@@ -1196,6 +1249,9 @@ impl Core {
                 match self.unless_cancelled(cancel, probe).await? {
                     Ok(Ok(info)) if info.device_link_sign_in => {
                         offered = true;
+                        if self.read(|state| state.device_link.join.notes_at == Some(info.url)) {
+                            keys = Pair::random().ok();
+                        }
                         continue;
                     }
                     Ok(Ok(_)) => {
@@ -1380,7 +1436,14 @@ impl Core {
     }
 
     /// The last step, as sign in with browser's: the code and verifier for a session.
-    async fn redeem_code(&self, number: u64, code: Secret, verifier: Secret, server: String) {
+    async fn redeem_code(
+        &self,
+        number: u64,
+        code: Secret,
+        verifier: Secret,
+        server: String,
+        keys: Option<Pair>,
+    ) {
         let Some(services) = self.services().cloned() else {
             return;
         };
@@ -1441,6 +1504,11 @@ impl Core {
                 let name =
                     wording::account_name(&profile.username, profile.display_name.as_deref());
                 self.write(|state, _| state.reading.server_url = Some(server_url.clone()));
+                // Handed over before the engine can see the sign-in and make other keys.
+                if let (Some(pair), Some(session)) = (keys, services.backend.e2ee_session()) {
+                    let who = Account::new(&session.address, &session.user);
+                    self.read(|state| state.e2ee.hand_keys(Made { who, pair, attempt }));
+                }
                 if self.signed_in(&services, &login.access_token, profile, attempt) {
                     self.write(|state, _| {
                         if state.device_link.join.number == number {
@@ -1452,6 +1520,8 @@ impl Core {
                             });
                         }
                     });
+                } else {
+                    self.read(|state| state.e2ee.drop_keys(attempt));
                 }
             }
             // Cancelled or replaced: core keeps nothing of it.
@@ -1478,7 +1548,11 @@ impl Core {
     }
 }
 
-fn claim_body(presented: &Presented, challenge: String) -> Option<wire::ClaimDeviceLinkRequestDto> {
+fn claim_body(
+    presented: &Presented,
+    challenge: String,
+    note: Option<String>,
+) -> Option<wire::ClaimDeviceLinkRequestDto> {
     let (secret, user_code) = match presented {
         Presented::Secret(secret) => (Some(secret.expose().parse().ok()?), None),
         Presented::Letters(letters) => (None, Some(letters.expose().parse().ok()?)),
@@ -1486,7 +1560,7 @@ fn claim_body(presented: &Presented, challenge: String) -> Option<wire::ClaimDev
     Some(wire::ClaimDeviceLinkRequestDto {
         code_challenge: challenge,
         code_challenge_method: None,
-        device_note: None,
+        device_note: note.and_then(|note| note.parse().ok()),
         secret,
         user_code,
     })
@@ -1565,6 +1639,10 @@ impl State {
                     DeviceLinkStatus::Scanned
                         if matches!(view.step, ShowCodeStep::Waiting { .. }) =>
                     {
+                        let note = answer.device_note.as_deref();
+                        let note = note.and_then(|text| DeviceNote::from_text(text).ok());
+                        self.device_link.show.older_offered = note.is_some() && self.e2ee.listed();
+                        self.device_link.show.note = note;
                         self.set_show(ShowCodeView {
                             title: kind.confirm_title(),
                             body: confirm_body(kind, &name, &digits),

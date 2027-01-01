@@ -3,6 +3,7 @@
 
 // W1: each part's fakes in a file of its own, so the two don't edit the same lines.
 mod actions;
+pub mod e2ee;
 mod reading;
 pub mod w2;
 pub mod w3;
@@ -234,6 +235,8 @@ fn number(id: &str) -> Option<u32> {
 /// Serves messages the way the backend does: newest first, the token a message id.
 #[derive(Default)]
 pub struct FakeBackend {
+    /// Encrypted chats: the device calls and the setting, `common/e2ee.rs`.
+    pub e2ee: e2ee::E2eeFakes,
     /// Newest first, by channel.
     pub messages: Mutex<HashMap<String, Vec<MessageDto>>>,
     pub thread_replies: Mutex<HashMap<String, Vec<MessageDto>>>,
@@ -639,7 +642,10 @@ impl SessionBackend for FakeBackend {
     async fn instance_controller_get_public_settings(
         &self,
     ) -> BackendResult<wire::PublicSettingsResponseDto> {
-        self.w3.run("public_settings", &[]).await
+        match self.e2ee.settings() {
+            Some(answer) => answer,
+            None => self.w3.run("public_settings", &[]).await,
+        }
     }
 
     async fn device_link_controller_start(
@@ -659,6 +665,10 @@ impl SessionBackend for FakeBackend {
         self.w3.run("link_approve", &[&id]).await
     }
     async fn device_link_controller_refuse(&self, id: String) -> BackendResult<()> {
+        let server = self.e2ee.server.lock().unwrap().clone();
+        if let Some(server) = server {
+            server.passes("link_refuse").await;
+        }
         self.w3.run("link_refuse", &[&id]).await
     }
     async fn device_link_controller_claim(

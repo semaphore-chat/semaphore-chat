@@ -22,6 +22,8 @@ ring = "0.17"
 semaphore-core.workspace = true
 # The `older` look of each named theme, which the backend serves to apps without themes.
 semaphore-design.workspace = true
+# The signed list, entry, consent and note formats the e2ee routes check.
+semaphore-e2ee = { path = "../semaphore-e2ee" }
 semaphore-wire.workspace = true
 serde.workspace = true
 serde_json.workspace = true

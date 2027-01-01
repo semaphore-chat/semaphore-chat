@@ -31,6 +31,26 @@ const LEGACY_REFRESH: &str = "fake-refresh-token";
 /// The base colour a new appearance row starts from: `DEFAULT_BASE_COLOR` in
 /// `appearance-settings.service.ts` (the Lounge violet).
 const DEFAULT_BASE_COLOR: &str = "#8e75ff";
+/// The access token lifetime (`ACCESS_TOKEN_TTL_SECONDS`).
+const ACCESS_TOKEN_TTL_SECONDS: i64 = 60 * 60;
+
+/// An access token as the real server signs one: `header.payload.signature`, base64url.
+fn jwt_token(user_id: &str, session_id: &str, jti: &str, now: Timestamp) -> String {
+    let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"HS256","typ":"JWT"}"#);
+    let now_seconds = now.as_millisecond() / 1000;
+    let claims = json!({
+        "sub": user_id,
+        "sid": session_id,
+        "jti": jti,
+        "iat": now_seconds,
+        "exp": now_seconds + ACCESS_TOKEN_TTL_SECONDS,
+    });
+    let payload =
+        URL_SAFE_NO_PAD.encode(serde_json::to_string(&claims).expect("the JWT claims serialize"));
+    let signature =
+        URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{header}.{payload}").as_bytes()));
+    format!("{header}.{payload}.{signature}")
+}
 
 /// An invite for a test to plant: what `GET /api/invite/public/{code}` shows and registration
 /// checks. Expired, used up and disabled are each a field.
@@ -215,6 +235,22 @@ impl Accounts {
         }
     }
 
+    /// Whether encrypted DMs are on (`encryptedDms` in the public settings, default false).
+    pub fn encrypted_dms(&self) -> bool {
+        self.public_settings.get("encryptedDms") == Some(&json!(true))
+    }
+
+    pub fn set_encrypted_dms(&mut self, on: bool) {
+        self.public_settings
+            .insert("encryptedDms".to_owned(), json!(on));
+    }
+
+    /// A fresh access token for an existing session, keeping its `sid`.
+    pub fn new_access_token(&mut self, user_id: &str, session_id: &str, now: Timestamp) -> String {
+        let jti = self.new_id("access");
+        jwt_token(user_id, session_id, &jti, now)
+    }
+
     /// A new row id: a UUID, the same on every run.
     pub fn new_id(&mut self, kind: &str) -> String {
         self.next += 1;
@@ -249,17 +285,29 @@ impl Accounts {
     ) -> usize {
         let id = self.new_id("session");
         let n = self.next;
-        let (access, refresh) = if claims_legacy && !self.legacy_claimed {
-            self.legacy_claimed = true;
-            (
-                required.unwrap_or_else(|| LEGACY_ACCESS.to_owned()),
-                LEGACY_REFRESH.to_owned(),
-            )
-        } else {
-            (
-                required.unwrap_or_else(|| format!("{LEGACY_ACCESS}-s{n}")),
+        let legacy = claims_legacy && !self.legacy_claimed;
+        let (access, refresh) = match required {
+            Some(required) => {
+                let refresh = if legacy {
+                    self.legacy_claimed = true;
+                    LEGACY_REFRESH.to_owned()
+                } else {
+                    format!("{LEGACY_REFRESH}-s{n}")
+                };
+                (required, refresh)
+            }
+            None if self.encrypted_dms() => (
+                jwt_token(user_id, &id, &id, now),
                 format!("{LEGACY_REFRESH}-s{n}"),
-            )
+            ),
+            None if legacy => {
+                self.legacy_claimed = true;
+                (LEGACY_ACCESS.to_owned(), LEGACY_REFRESH.to_owned())
+            }
+            None => (
+                format!("{LEGACY_ACCESS}-s{n}"),
+                format!("{LEGACY_REFRESH}-s{n}"),
+            ),
         };
         self.push_session(id, user_id, access, refresh, device_name, ip, now)
     }
@@ -311,6 +359,46 @@ impl Accounts {
     /// Ends a session: its tokens fail from now on.
     pub fn revoke(&mut self, index: usize) {
         self.sessions[index].revoked = true;
+    }
+
+    /// Ends one of the user's live sessions by id; its access tokens, or none if it wasn't live.
+    pub fn revoke_session_by_id(&mut self, user_id: &str, session_id: &str) -> Option<Vec<String>> {
+        let index = self.sessions.iter().position(|session| {
+            session.user_id == user_id && session.id == session_id && !session.revoked
+        })?;
+        self.sessions[index].revoked = true;
+        Some(self.sessions[index].tokens.clone())
+    }
+
+    /// Ends every live session of the user but `keep_session_id` (when that one is live).
+    pub fn revoke_other_sessions(
+        &mut self,
+        user_id: &str,
+        keep_session_id: Option<&str>,
+        now: Timestamp,
+    ) -> Vec<(String, Vec<String>)> {
+        let keep = keep_session_id.and_then(|id| {
+            self.sessions
+                .iter()
+                .find(|session| {
+                    session.user_id == user_id
+                        && session.id == id
+                        && !session.revoked
+                        && session.expires_at > now
+                })
+                .map(|session| session.id.clone())
+        });
+        let mut revoked = Vec::new();
+        for session in self.sessions.iter_mut() {
+            if session.user_id == user_id
+                && !session.revoked
+                && keep.as_deref() != Some(session.id.as_str())
+            {
+                session.revoked = true;
+                revoked.push((session.id.clone(), session.tokens.clone()));
+            }
+        }
+        revoked
     }
 
     pub fn live_sessions_of(&self, user_id: &str, now: Timestamp) -> Vec<usize> {
@@ -521,17 +609,36 @@ impl Inner {
     /// Sends to the sockets of a session: those that connected with one of its tokens.
     pub fn emit_to_tokens(&self, tokens: &[String], event: &str, payload: Value) {
         let frame = crate::socket::event_frame(event, payload);
-        let sockets: Vec<_> = {
-            let held = lock(&self.socket_tokens);
-            lock(&self.sockets)
-                .iter()
-                .filter(|(sid, _)| held.get(sid).is_some_and(|token| tokens.contains(token)))
-                .map(|(_, tx)| tx.clone())
-                .collect()
-        };
-        for socket in sockets {
+        for socket in self.sockets_of_tokens(tokens) {
             self.enqueue_text(&socket, frame.clone());
         }
+    }
+
+    /// Tells a session's sockets why it ends and disconnects them, as
+    /// `WebsocketService.terminateSessionsInRoom` does.
+    pub fn terminate_sockets(&self, tokens: &[String], reason: &str) {
+        self.emit_to_tokens(
+            tokens,
+            "sessionTerminated",
+            serde_json::json!({ "reason": reason }),
+        );
+        for socket in self.sockets_of_tokens(tokens) {
+            // Socket.IO's disconnect, then the transport's close.
+            self.enqueue_text(&socket, "41".to_owned());
+            self.enqueue(&socket, crate::Outbound::Close);
+        }
+    }
+
+    fn sockets_of_tokens(
+        &self,
+        tokens: &[String],
+    ) -> Vec<tokio::sync::mpsc::UnboundedSender<crate::Outbound>> {
+        let held = lock(&self.socket_tokens);
+        lock(&self.sockets)
+            .iter()
+            .filter(|(sid, _)| held.get(sid).is_some_and(|token| tokens.contains(token)))
+            .map(|(_, tx)| tx.clone())
+            .collect()
     }
 
     /// Sends to a user's sockets, except those of the session that holds `except_tokens`.

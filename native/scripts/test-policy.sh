@@ -73,11 +73,13 @@ boundary_fixture() { # <name> <dependency line> [<path crate name>]
   local dir="$TMP/$1"
   mkdir -p "$dir/crates"
   cp -r "$NATIVE_DIR/crates/semaphore-core" "$dir/crates/semaphore-core"
-  # Core's API speaks wire types and holds the theme rules, so the fixture needs those crates too.
+  # Core's API speaks wire types and holds the theme rules, so the fixture needs those crates
+  # too, and semaphore-e2ee for the key storage.
   # They're checked as well, which doesn't change what these cases prove: the bad dependency is
   # added to core.
   cp -r "$NATIVE_DIR/crates/semaphore-wire" "$dir/crates/semaphore-wire"
   cp -r "$NATIVE_DIR/crates/semaphore-design" "$dir/crates/semaphore-design"
+  cp -r "$NATIVE_DIR/crates/semaphore-e2ee" "$dir/crates/semaphore-e2ee"
   cat >"$dir/Cargo.toml" <<'EOF'
 [workspace]
 resolver = "3"
@@ -94,6 +96,8 @@ async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+# For semaphore-e2ee's own manifest.
+proptest = "1.12"
 EOF
   echo "$2" >>"$dir/crates/semaphore-core/Cargo.toml"
   if [ -n "${3:-}" ]; then

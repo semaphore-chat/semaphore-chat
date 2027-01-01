@@ -268,7 +268,8 @@ fn build(
         client,
         config.app_version,
         servers::legacy_address(&data_dir).as_deref(),
-    );
+    )
+    .with_data_dir(data_dir.clone());
     let remember = Arc::new(Remember {
         stack: Mutex::new(None),
         data_dir,
@@ -711,16 +712,17 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
 
 /// The host's store, as `HttpBackend` asks for it. Its first failure is kept for
 /// [`MobileHost::secret_store_failure`] and logged at error level; `HttpBackend` logs each one
-/// as a warning, and carries on without persistence.
+/// as a warning, and carries on without persistence. The encryption keys' entries (`e2ee:`) are
+/// not the sign-in's: their failures are only returned, for their caller to report.
 struct Secrets {
     store: Arc<dyn SecretStore>,
     failure: Arc<Mutex<Option<String>>>,
 }
 
 impl Secrets {
-    fn failed(&self, what: &str, error: SecretStoreError) -> CoreError {
+    fn failed(&self, what: &str, key: &str, error: SecretStoreError) -> CoreError {
         let mut failure = lock(&self.failure);
-        if failure.is_none() {
+        if failure.is_none() && !key.starts_with("e2ee:") {
             log::error!(
                 "the secret store failed to {what}: {error}. The session won't survive a restart."
             );
@@ -735,18 +737,52 @@ impl Secrets {
 impl CoreSecretStore for Secrets {
     fn load(&self, key: String) -> Result<Option<String>, CoreError> {
         self.store
-            .load(key)
-            .map_err(|error| self.failed("load", error))
+            .load(key.clone())
+            .map_err(|error| self.failed("load", &key, error))
     }
     fn save(&self, key: String, value: String) -> Result<(), CoreError> {
         self.store
-            .save(key, value)
-            .map_err(|error| self.failed("save", error))
+            .save(key.clone(), value)
+            .map_err(|error| self.failed("save", &key, error))
     }
     fn delete(&self, key: String) -> Result<(), CoreError> {
         self.store
-            .delete(key)
-            .map_err(|error| self.failed("delete", error))
+            .delete(key.clone())
+            .map_err(|error| self.failed("delete", &key, error))
+    }
+}
+
+#[cfg(test)]
+mod secrets_tests {
+    use super::*;
+
+    struct Broken;
+
+    impl SecretStore for Broken {
+        fn load(&self, _: String) -> Result<Option<String>, SecretStoreError> {
+            Err(SecretStoreError::Failed { reason: "x".into() })
+        }
+        fn save(&self, _: String, _: String) -> Result<(), SecretStoreError> {
+            Err(SecretStoreError::Failed { reason: "x".into() })
+        }
+        fn delete(&self, _: String) -> Result<(), SecretStoreError> {
+            Err(SecretStoreError::Failed { reason: "x".into() })
+        }
+    }
+
+    #[test]
+    fn an_encryption_entry_that_fails_is_not_a_lost_sign_in() {
+        let failure = Arc::default();
+        let secrets = Secrets {
+            store: Arc::new(Broken),
+            failure: Arc::clone(&failure),
+        };
+        assert!(secrets.load("e2ee:a".into()).is_err());
+        assert!(secrets.save("e2ee:a".into(), "v".into()).is_err());
+        assert!(secrets.delete("e2ee:a".into()).is_err());
+        assert_eq!(*lock(&failure), None);
+        assert!(secrets.load("session".into()).is_err());
+        assert!(lock(&failure).is_some());
     }
 }
 

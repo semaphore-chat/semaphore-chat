@@ -701,13 +701,9 @@ impl ServerRoot {
             ShowCodeEvent::Prove(password) => self.run_show_code(window, cx, |core| async move {
                 core.prove_with_password(password.into_text()).await
             }),
-            ShowCodeEvent::Approve => {
-                self.run_show_code(
-                    window,
-                    cx,
-                    |core| async move { core.approve_show_code().await },
-                )
-            }
+            ShowCodeEvent::Approve => self.run_show_code(window, cx, |core| async move {
+                core.approve_show_code(false).await
+            }),
             ShowCodeEvent::Close => {
                 self.run_show_code(
                     window,

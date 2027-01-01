@@ -1,0 +1,275 @@
+//! [`HttpBackend`] for [`E2eeBackend`]: the encrypted-chat device calls.
+//!
+//! Each call is bound to the generation of the session it was started for. The generation is
+//! checked right before sending, where a moved generation returns [`E2eeCallError::NotSent`], and
+//! again when the answer arrives, where it returns [`E2eeCallError::SessionChanged`] and drops
+//! the answer. A 401 refreshes and retries as other
+//! calls do, but never continues as another account.
+
+use std::future::Future;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use semaphore_api::{Client, Error, ResponseValue};
+use semaphore_core::backend::{BackendError, E2eeBackend, E2eeCallError, E2eeSession};
+use semaphore_wire::types as wire;
+
+use super::*;
+
+/// The payload of a JWT, decoded without checking its signature: core only reads claims from it.
+fn jwt_payload(token: &str) -> Option<serde_json::Value> {
+    let payload = token.split('.').nth(1)?;
+    let mut bytes = Vec::with_capacity(payload.len() * 3 / 4);
+    let (mut buffer, mut bits) = (0u32, 0u32);
+    for byte in payload.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            _ => continue,
+        };
+        buffer = (buffer << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// The access token's `sub` and `sid` claims.
+fn jwt_identity(token: &str) -> Option<(String, String)> {
+    let claims = jwt_payload(token)?;
+    let user = claims.get("sub")?.as_str()?.to_owned();
+    let session = claims.get("sid")?.as_str()?.to_owned();
+    Some((user, session))
+}
+
+/// A call's failure: no answer, or the server's status and, when it sent one, its error code.
+fn call_error(error: BackendError) -> E2eeCallError {
+    if error.status == 0 {
+        return E2eeCallError::Failed {
+            status: None,
+            code: None,
+        };
+    }
+    let code = error.code.as_str();
+    let code = (code != "UNKNOWN").then(|| code.into_owned());
+    E2eeCallError::Failed {
+        status: Some(error.status),
+        code,
+    }
+}
+
+impl HttpBackend {
+    fn e2ee_generation_matches(&self, session: &E2eeSession) -> bool {
+        self.inner.lock().generation == session.generation
+    }
+
+    fn e2ee_generation(&self, session: &E2eeSession) -> Result<(), E2eeCallError> {
+        if self.e2ee_generation_matches(session) {
+            Ok(())
+        } else {
+            Err(E2eeCallError::SessionChanged)
+        }
+    }
+
+    /// A client for this session, built under one lock after checking that the session is still
+    /// the same one and still belongs to the same account and session id.
+    fn e2ee_snapshot(&self, session: &E2eeSession) -> Result<(Arc<Client>, Seen), E2eeCallError> {
+        let state = self.inner.lock();
+        if state.generation != session.generation {
+            return Err(E2eeCallError::NotSent);
+        }
+        let url = state.server_url.as_deref().ok_or(E2eeCallError::NotSent)?;
+        if server_address(url) != session.address {
+            return Err(E2eeCallError::NotSent);
+        }
+        let token = state.access.as_ref().ok_or(E2eeCallError::NotSent)?;
+        let (user, sid) = jwt_identity(&token.0).ok_or(E2eeCallError::NotSent)?;
+        if user != session.user || sid != session.session {
+            return Err(E2eeCallError::NotSent);
+        }
+        let client = self
+            .inner
+            .build_with(url, Some(token), self.inner.timeouts)
+            .ok_or(E2eeCallError::Failed {
+                status: None,
+                code: None,
+            })?;
+        Ok((client, state.seen()))
+    }
+
+    /// One device call for `session`: check before sending, check when the answer arrives, and
+    /// refresh once after a 401 before retrying.
+    async fn e2ee_call<T, F, Fut>(&self, session: &E2eeSession, call: F) -> Result<T, E2eeCallError>
+    where
+        F: Fn(Arc<Client>) -> Fut,
+        Fut: Future<Output = Result<ResponseValue<T>, Error<()>>>,
+    {
+        let (client, seen) = self.e2ee_snapshot(session)?;
+        let first = call(client).await;
+        self.e2ee_generation(session)?;
+        let error = match first {
+            Ok(value) => return Ok(value.into_inner()),
+            Err(error) => convert(error).await,
+        };
+        self.e2ee_generation(session)?;
+        if !is_unauthenticated(&error) {
+            return Err(call_error(error));
+        }
+        {
+            let state = self.inner.lock();
+            if state.generation != session.generation {
+                return Err(E2eeCallError::SessionChanged);
+            }
+            if state.refresh.is_none() {
+                return Err(call_error(error));
+            }
+        }
+        let refreshed = self.refresh_shared(seen, None).await;
+        self.e2ee_generation(session)?;
+        if let Err(error) = refreshed {
+            return Err(call_error(error));
+        }
+        // Something went out already, so a refusal from here on is not "not sent".
+        let (client, _) = self.e2ee_snapshot(session).map_err(|error| match error {
+            E2eeCallError::NotSent => E2eeCallError::SessionChanged,
+            other => other,
+        })?;
+        let second = call(client).await;
+        self.e2ee_generation(session)?;
+        match second {
+            Ok(value) => Ok(value.into_inner()),
+            Err(error) => {
+                let error = convert(error).await;
+                self.e2ee_generation(session)?;
+                Err(call_error(error))
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl E2eeBackend for HttpBackend {
+    fn e2ee_session(&self) -> Option<E2eeSession> {
+        let state = self.inner.lock();
+        let token = state.access.as_ref()?;
+        let (user, session) = jwt_identity(&token.0)?;
+        let address = server_address(state.server_url.as_deref()?);
+        Some(E2eeSession {
+            address,
+            user,
+            session,
+            generation: state.generation,
+        })
+    }
+
+    async fn e2ee_controller_get_me(
+        &self,
+        session: &E2eeSession,
+    ) -> Result<wire::EeMeResponseDto, E2eeCallError> {
+        self.e2ee_call(session, |c| async move { c.e2ee_controller_get_me().await })
+            .await
+    }
+
+    async fn e2ee_controller_register_device(
+        &self,
+        session: &E2eeSession,
+        body: wire::RegisterEeDeviceDto,
+    ) -> Result<wire::EeDeviceDto, E2eeCallError> {
+        let body = &body;
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_controller_register_device(body).await
+        })
+        .await
+    }
+
+    async fn e2ee_controller_get_lists(
+        &self,
+        session: &E2eeSession,
+        user_ids: Option<Vec<uuid::Uuid>>,
+    ) -> Result<Vec<wire::EeDeviceListDto>, E2eeCallError> {
+        let user_ids = user_ids.as_ref();
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_controller_get_lists(user_ids).await
+        })
+        .await
+    }
+
+    async fn e2ee_controller_create_list(
+        &self,
+        session: &E2eeSession,
+        body: wire::CreateEeListDto,
+    ) -> Result<wire::EeListHeadDto, E2eeCallError> {
+        let body = &body;
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_controller_create_list(body).await
+        })
+        .await
+    }
+
+    async fn e2ee_controller_add_entries(
+        &self,
+        session: &E2eeSession,
+        user_id: String,
+        body: wire::AddEeListEntriesDto,
+    ) -> Result<wire::EeListHeadDto, E2eeCallError> {
+        let (user_id, body) = (user_id.as_str(), &body);
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_controller_add_entries(user_id, body).await
+        })
+        .await
+    }
+
+    async fn e2ee_keys_controller_put_handover(
+        &self,
+        session: &E2eeSession,
+        device_id: String,
+        body: wire::PutEeHandoverDto,
+    ) -> Result<wire::EeHandoverDto, E2eeCallError> {
+        let (device_id, body) = (device_id.as_str(), &body);
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_keys_controller_put_handover(device_id, body).await
+        })
+        .await
+    }
+
+    async fn e2ee_keys_controller_get_handover(
+        &self,
+        session: &E2eeSession,
+        device_id: String,
+    ) -> Result<wire::EeHandoverDto, E2eeCallError> {
+        let device_id = device_id.as_str();
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_keys_controller_get_handover(device_id).await
+        })
+        .await
+    }
+
+    async fn e2ee_sessions(
+        &self,
+        session: &E2eeSession,
+    ) -> Result<Vec<wire::SessionInfoDto>, E2eeCallError> {
+        self.e2ee_call(session, |c| async move {
+            c.auth_controller_get_sessions().await
+        })
+        .await
+    }
+
+    async fn e2ee_end_session(
+        &self,
+        session: &E2eeSession,
+        session_id: String,
+    ) -> Result<wire::RevokeSessionResponseDto, E2eeCallError> {
+        let session_id = session_id.as_str();
+        self.e2ee_call(session, |c| async move {
+            c.auth_controller_revoke_session(session_id).await
+        })
+        .await
+    }
+}
