@@ -1178,3 +1178,14 @@ async fn setting_up_again_drops_no_old_key_to_make_room() {
     mem.set(|inner| inner.secret = Some(full_secret().write().to_string()));
     assert_eq!(again(&mem, 2, false).err(), Some(NotSetUp::Failed));
 }
+
+#[tokio::test]
+async fn new_keys_that_keep_old_ones_mark_their_messages_to_be_moved() {
+    let mem = Mem::default();
+    let device = first(&mem, 1).await;
+    assert!(!device.reseal_old());
+    let plan = new_keys(&who(), Some(&device), pair(2), true).unwrap();
+    assert!(plan.then.as_ref().unwrap().reseal_old());
+    execute(&mem, plan).await.unwrap();
+    assert!(ready(&mem).await.reseal_old());
+}
