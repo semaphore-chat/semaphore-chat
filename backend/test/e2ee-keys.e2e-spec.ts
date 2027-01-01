@@ -1080,9 +1080,7 @@ describe('Encrypted DMs: sending keys, seals and handover notes (e2e)', () => {
       2,
     );
     const missing = () =>
-      as(alice)
-        .get(`/api/e2ee/keys/missing?device=${recovery.id}`)
-        .expect(200);
+      as(alice).get(`/api/e2ee/keys/missing?device=${recovery.id}`).expect(200);
     expect(
       ((await missing()).body as Array<{ ref: string }>).map((row) => row.ref),
     ).toEqual([ref]);
