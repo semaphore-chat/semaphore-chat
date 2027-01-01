@@ -161,7 +161,10 @@ const socket = {
   emit,
   timeout: () => ({ emit: (e: string, p: unknown, ack: (err: null, v: unknown) => void) => emit(e, p, (v) => ack(null, v)) }),
 } as unknown as Socket;
-const send = vi.fn((payload: NewMessagePayload) => sendDm(socket, { ...payload, attachments: [] }));
+const send = vi.fn((payload: NewMessagePayload) => {
+  const wire = { ...payload, attachments: [] as string[] };
+  return sendDm(socket, wire);
+});
 
 const queryKey = dmMessagesQueryKey(CHAT);
 let queryClient: ReturnType<typeof createTestQueryClient>;
