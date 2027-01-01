@@ -2,15 +2,16 @@
 //! `vectors/formats.py` makes without the crate. Every good case that says what went in must come
 //! out as the same bytes; every refused one at the same reader step with the same outcome.
 
+use proptest::prelude::*;
 use semaphore_e2ee::{
     Body, CHUNK_LEN, Change, ChatId, Content, DeviceId, DeviceNote, Expected, FileDecryptor,
     FileEncryptor, FileKey, Handover, Hash, Head, Header, HeaderContext, List, Member, MessageId,
     NoteContext, Outcome, Random, ReadError, Record, RecordContext, RecordKind, RecoveryKey, Role,
     SealKey, SealSecret, SealedKind, SendingKey, SessionId, SignKey, SigningKey, Subject, Switch,
     UserId, WriteError, check_session, decrypt_file, encrypt_file, file_len, key_ref, open_outer,
-    open_seal, read_message, read_note, seal_key, seal_message, seal_outer, session_body, write_note, write_record,
+    open_seal, read_message, read_note, seal_key, seal_message, seal_outer, session_body,
+    write_note, write_record,
 };
-use proptest::prelude::*;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 

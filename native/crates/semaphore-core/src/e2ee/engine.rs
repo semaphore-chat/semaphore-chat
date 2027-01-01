@@ -197,7 +197,7 @@ enum Refusal {
 fn refusal(error: &E2eeCallError) -> Refusal {
     match error {
         E2eeCallError::SessionChanged | E2eeCallError::NotSent => Refusal::Retry,
-        E2eeCallError::Failed { status, code } => match (*status, code.as_deref()) {
+        E2eeCallError::Failed { status, code, .. } => match (*status, code.as_deref()) {
             (_, Some("E2EE_OFF")) => Refusal::Off,
             (_, Some("E2EE_SESSION_NOT_ON_DEVICE")) => Refusal::NotOnDevice,
             // The limit of a day, unlike the limit of a second, is not waited out.
@@ -329,6 +329,7 @@ async fn answered<T>(
         .unwrap_or(Err(E2eeCallError::Failed {
             status: None,
             code: None,
+            retry_after_ms: None,
         }))
 }
 

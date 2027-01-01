@@ -4,8 +4,8 @@
 //! AES-256-GCM.
 
 use crate::{
-    DeviceId, Header, HeaderOuter, List, Random, ReadError, Reason, SealKey, SendingKey, WriteError,
-    check_seal_key, device_id, label, labeled,
+    DeviceId, Header, HeaderOuter, List, Random, ReadError, Reason, SealKey, SendingKey,
+    WriteError, check_seal_key, device_id, label, labeled,
 };
 use hpke::{
     Deserializable, Kem, OpModeR, OpModeS, Serializable, aead::AesGcm256, kdf::HkdfSha256,

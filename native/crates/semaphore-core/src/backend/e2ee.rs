@@ -3,6 +3,7 @@
 
 use async_trait::async_trait;
 use semaphore_wire::types as wire;
+use std::num::NonZeroU64;
 
 /// The signed-in session a device call belongs to: the server's canonical address, the access
 /// token's `sub` and `sid`, and the backend's session generation.
@@ -25,11 +26,12 @@ pub enum E2eeCallError {
     #[error("the session changed before the call")]
     NotSent,
     /// The server's HTTP status and, when it sent one, error code. Both are `None` when there
-    /// was no answer.
+    /// was no answer. `retry_after_ms` is how long the server asked to wait, as a 429 does.
     #[error("the device call failed (status {status:?}, code {code:?})")]
     Failed {
         status: Option<u16>,
         code: Option<String>,
+        retry_after_ms: Option<u64>,
     },
 }
 
@@ -37,6 +39,7 @@ fn unsupported_call() -> E2eeCallError {
     E2eeCallError::Failed {
         status: None,
         code: None,
+        retry_after_ms: None,
     }
 }
 
@@ -114,6 +117,42 @@ pub trait E2eeBackend: Send + Sync {
         _session: &E2eeSession,
         _device_id: String,
     ) -> Result<wire::EeHandoverDto, E2eeCallError> {
+        Err(unsupported_call())
+    }
+
+    /// `GET /e2ee/keys/missing`: the sending keys that have no seal for `device`, newest first.
+    /// `before` is the last ref of the page before; `limit` is at most 300, which is also what
+    /// no limit means. 400 if `device` is not active on the caller's list or `before` names no
+    /// key.
+    async fn e2ee_missing_keys(
+        &self,
+        _session: &E2eeSession,
+        _device: String,
+        _before: Option<String>,
+        _limit: Option<NonZeroU64>,
+    ) -> Result<Vec<wire::EeKeyHeaderDto>, E2eeCallError> {
+        Err(unsupported_call())
+    }
+
+    /// `GET /e2ee/keys`: headers and the caller's own seals for one to 100 refs. Refs the caller
+    /// may not read are left out. The answer holds sealed keys: never log it.
+    async fn e2ee_keys(
+        &self,
+        _session: &E2eeSession,
+        _refs: Vec<String>,
+    ) -> Result<Vec<wire::EeKeyDto>, E2eeCallError> {
+        Err(unsupported_call())
+    }
+
+    /// `POST /e2ee/keys/seals`: one to 300 seals for another own device. A seal that is there is
+    /// kept, and answered `present`. 400 if `device` is not active, 409 if the caller's list
+    /// moved during the call. The body holds sealed keys: never log it.
+    async fn e2ee_post_seals(
+        &self,
+        _session: &E2eeSession,
+        _device: String,
+        _seals: Vec<wire::EeKeyRefSealDto>,
+    ) -> Result<Vec<wire::EeKeySealResultDto>, E2eeCallError> {
         Err(unsupported_call())
     }
 

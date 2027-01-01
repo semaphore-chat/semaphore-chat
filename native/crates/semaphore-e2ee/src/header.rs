@@ -237,8 +237,8 @@ impl Header {
     /// against. Vouches for nothing about who wrote a message: see [`HeaderOuter`].
     pub fn read_outer(bytes: &[u8]) -> Result<HeaderOuter, ReadError> {
         let (members, record) = shape(bytes)?;
-        let members = <[Member; 2]>::try_from(members)
-            .map_err(|_| ReadError::new(3, Reason::Members))?;
+        let members =
+            <[Member; 2]>::try_from(members).map_err(|_| ReadError::new(3, Reason::Members))?;
         Ok(HeaderOuter::new(bytes, key_ref(bytes), record, members))
     }
 

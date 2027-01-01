@@ -143,6 +143,7 @@ fn failed(status: Option<u16>, code: Option<&str>) -> E2eeCallError {
     E2eeCallError::Failed {
         status,
         code: code.map(str::to_owned),
+        retry_after_ms: None,
     }
 }
 

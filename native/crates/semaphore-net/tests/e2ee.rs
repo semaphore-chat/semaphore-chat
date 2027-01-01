@@ -180,6 +180,7 @@ async fn a_refused_call_reports_the_status_and_the_servers_code() {
         E2eeCallError::Failed {
             status: Some(409),
             code: Some("CONFLICT".into()),
+            retry_after_ms: None,
         }
     );
 
@@ -197,6 +198,7 @@ async fn a_refused_call_reports_the_status_and_the_servers_code() {
         E2eeCallError::Failed {
             status: Some(403),
             code: None,
+            retry_after_ms: None,
         }
     );
 }
@@ -220,8 +222,41 @@ async fn no_answer_is_reported_as_no_answer() {
         E2eeCallError::Failed {
             status: None,
             code: None,
+            retry_after_ms: None,
         }
     );
+}
+
+#[tokio::test]
+async fn the_sending_key_calls_report_no_answer_too() {
+    let access = jwt("user-1", Some("sid-1"), "one");
+    let (stub, backend, session) = backend_with(&access, &access, |_| None).await;
+    let no_answer = E2eeCallError::Failed {
+        status: None,
+        code: None,
+        retry_after_ms: None,
+    };
+
+    stub.drop_next("get /api/e2ee/keys/missing");
+    let error = backend
+        .e2ee_missing_keys(&session, "dev".into(), None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error, no_answer);
+
+    stub.drop_next("get /api/e2ee/keys?");
+    let error = backend
+        .e2ee_keys(&session, vec!["ref".into()])
+        .await
+        .unwrap_err();
+    assert_eq!(error, no_answer);
+
+    stub.drop_next("post /api/e2ee/keys/seals");
+    let error = backend
+        .e2ee_post_seals(&session, "dev".into(), Vec::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error, no_answer);
 }
 
 #[tokio::test]

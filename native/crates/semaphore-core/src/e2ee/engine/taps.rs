@@ -39,6 +39,7 @@ async fn within<T>(
         .unwrap_or(Err(E2eeCallError::Failed {
             status: None,
             code: None,
+            retry_after_ms: None,
         }))
 }
 
@@ -847,6 +848,7 @@ impl Run<'_> {
             Err(E2eeCallError::Failed {
                 status: Some(403),
                 code,
+                ..
             }) if !matches!(code.as_deref(), Some("E2EE_OFF" | "PASSWORD_SIGN_IN_OFF")) => {
                 Err(E2eeAnswer::WrongPassword)
             }
