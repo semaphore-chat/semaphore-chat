@@ -89,6 +89,7 @@ import { attachmentAction, useAttachmentBusy, viewableImages, type AttachmentOpe
 import { useIsEditing, type EditingStore } from '../../../../data/chat/editingStore';
 import { usePendingUpload } from '../../../../hooks/usePendingUpload';
 import { removeAttachment, retryAttachment, startAttachmentUploads } from '../../../../utils/attachmentSend';
+import { sealedFileId } from '../../../../e2ee/chat/files';
 import { formatFileSize } from '../../../../utils/format';
 import { isOptimisticMessageId } from '../../../../utils/messageCacheUpdaters';
 import type { PendingFile } from '../../../../utils/pendingUploadStore';
@@ -619,6 +620,10 @@ function uploadDetail(file: PendingFile, sendFailed: boolean): string {
   switch (file.status) {
     case 'waiting':
       return sendFailed ? "Not uploaded: the message wasn't sent" : 'Waiting to upload…';
+    case 'encrypting':
+      return words.ENCRYPTING;
+    case 'ready':
+      return sendFailed ? 'Not sent' : words.WAITING_TO_SEND;
     case 'attaching':
       return 'Finishing…';
     default:
@@ -627,17 +632,32 @@ function uploadDetail(file: PendingFile, sendFailed: boolean): string {
   }
 }
 
+/** No bar for a file that is not going up: failed, being encrypted, or of an encrypted message that was not sent. */
+function uploadProgress(file: PendingFile, notSent: boolean): number | undefined {
+  if (file.status === 'failed' || file.status === 'encrypting') return undefined;
+  if (notSent && (file.status === 'waiting' || file.status === 'ready')) return undefined;
+  return file.status === 'attaching' ? 100 : Math.round(file.progress * 100);
+}
+
+function uploadError(file: PendingFile): string {
+  if (file.errorKind && file.error) return file.error;
+  return file.error ? `Upload failed: ${file.error}` : 'Upload failed';
+}
+
 /** The files the reader's own message is still uploading: progress, and Retry or Remove when one failed. */
 export function Uploads({ message }: { message: Message }): JSX.Element | null {
   const entry = usePendingUpload(message);
   const isServerMessage = !message.sendStatus && !isOptimisticMessageId(message.id);
   // The message became real without its uploads hearing about it (a late echo): start them now (as the old chat).
   useEffect(() => {
-    if (entry && !entry.messageId && isServerMessage) startAttachmentUploads(entry.clientId, message.id);
-  }, [entry, isServerMessage, message.id]);
+    if (entry && !entry.messageId && isServerMessage) {
+      startAttachmentUploads(entry.clientId, message.id, !!message.sealed || !!message.sealedState);
+    }
+  }, [entry, isServerMessage, message.id, message.sealed, message.sealedState]);
   if (!entry) return null;
   const attached = new Set((message.attachments ?? []).map((a) => a.id));
-  const files = entry.files.filter((f) => f.status !== 'done' && !(f.fileId && attached.has(f.fileId)));
+  const shown = (fileId: string) => attached.has(fileId) || attached.has(sealedFileId(message.id, fileId));
+  const files = entry.files.filter((f) => f.status !== 'done' && !(f.fileId && shown(f.fileId)));
   if (files.length === 0) return null;
   const sendFailed = message.sendStatus === 'failed';
   return (
@@ -649,12 +669,18 @@ export function Uploads({ message }: { message: Message }): JSX.Element | null {
           name={file.name}
           detail={uploadDetail(file, sendFailed)}
           src={file.previewUrl && file.mimeType.startsWith('image/') ? file.previewUrl : undefined}
-          progress={file.status === 'failed' ? undefined : file.status === 'attaching' ? 100 : Math.round(file.progress * 100)}
-          error={file.status === 'failed' ? (file.error ? `Upload failed: ${file.error}` : 'Upload failed') : undefined}
-          onRetry={file.status === 'failed' ? () => void retryAttachment(entry.clientId, file.localId) : undefined}
+          progress={uploadProgress(file, sendFailed && !!entry.sealed)}
+          error={file.status === 'failed' ? uploadError(file) : undefined}
+          onRetry={
+            file.status === 'failed' && file.errorKind !== 'gone'
+              ? () => void retryAttachment(entry.clientId, file.localId)
+              : undefined
+          }
           // Only where `removeAttachment` acts.
           onRemove={
-            file.status === 'failed' || file.status === 'uploading'
+            file.status === 'failed' ||
+            file.status === 'uploading' ||
+            (entry.sealed && file.status !== 'attaching')
               ? () => void removeAttachment(entry.clientId, file.localId)
               : undefined
           }

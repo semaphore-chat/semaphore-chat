@@ -2,7 +2,7 @@ import { useContext, useCallback } from "react";
 import { VoiceSessionType } from "../contexts/VoiceContext";
 import { logger } from "../utils/logger";
 import { SocketContext } from "../utils/SocketContext";
-import { ClientEvents } from '@semaphore-chat/shared';
+import { ClientEvents, type e2ee } from '@semaphore-chat/shared';
 import type { Message } from "../types/message.type";
 import { emitSend, SocketNotConnectedError, waitForConnection, type SendResult } from "../utils/sendAck";
 import { sendDm } from "../data/chat/dmSend";
@@ -18,6 +18,8 @@ export type NewMessagePayload = Pick<Message, "authorId" | "spans" | "attachment
   pendingAttachments?: number | null;
   replyToId?: string | null;
   clientNonce?: string | null;
+  /** DMs only: files already uploaded encrypted. `sendDm` seals them; they are on no socket event. */
+  files?: readonly e2ee.MessageFileRef[];
 };
 
 export type MessageContext = VoiceSessionType;

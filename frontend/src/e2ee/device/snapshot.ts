@@ -112,6 +112,8 @@ export interface E2eeSnapshot {
   readonly startingOver: boolean;
   /** Whether the browser promised to keep the keys; null while unknown. */
   readonly lastingStorage: boolean | null;
+  /** The tab that does the work takes messages with files. Absent from the snapshot of an older version. */
+  readonly sendsFiles?: boolean;
   /** In a follower: what the tab that does the work last said. */
   readonly leader: E2eeSnapshot | null;
   /** Only the chats the state knows. */

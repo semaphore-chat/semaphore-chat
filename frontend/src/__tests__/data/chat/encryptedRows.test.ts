@@ -49,7 +49,6 @@ describe('why a message is unsent', () => {
     [{ why: 'no_list', user: 'them' }, words.noListUnsent('Anna'), ['retry']],
     [{ why: 'no_list', user: 'me' }, words.noListUnsent(null), ['retry']],
     [{ why: 'waiting' }, words.COULD_NOT_SEND, ['retry']],
-    [{ why: 'files' }, words.NO_FILES, []],
   ] as const)('%o', (blocked, text, actions) => {
     const said = unsentFor(blocked as never, at);
     expect(said!.actions).toEqual(actions);
@@ -119,6 +118,23 @@ describe('the limit of an encrypted message', () => {
   it('is one rule for the field and the send', () => {
     expect(fitsEncrypted(span(100), null)).toBe(true);
     expect(fitsEncrypted(span(200_000), null)).toBe(false);
+  });
+
+  it('counts the entries of the files that will be named', () => {
+    // Bytes that are no text, so that the byte limit is the one that binds
+    const filled = (length: number) => [{ type: 'PLAINTEXT', text: 'x', communityId: 'a'.repeat(length) }] as never;
+    // The most that fits alone
+    let fits = 0;
+    for (let over = 200_000; over - fits > 1; ) {
+      const middle = Math.floor((fits + over) / 2);
+      if (fitsEncrypted(filled(middle), null)) fits = middle;
+      else over = middle;
+    }
+    const files = Array.from({ length: 10 }, (_, i) => new File(['x'], `${'n'.repeat(200)}${i}.png`, { type: 'image/png' }));
+    expect(fitsEncrypted(filled(fits), null, [])).toBe(true);
+    expect(fitsEncrypted(filled(fits), null, files)).toBe(false);
+    expect(fitsEncrypted(span(100), null, files)).toBe(true);
+    expect(fitsEncrypted([], null, files.slice(0, 1))).toBe(true);
   });
 });
 

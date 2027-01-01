@@ -147,10 +147,8 @@ interface ComposerOptions {
    * is none (the key then does nothing).
    */
   onEditLastMessage?: () => boolean;
-  /** Files can't go into this conversation at all, and why (an encrypted chat). Queued ones stay; nothing is sent. */
-  filesRefused?: string;
   /** An encrypted chat's own limit: why this can't go, or null. Nothing is sent while it says something. */
-  tooLong?: (spans: Span[], replyToId: string | null) => string | null;
+  tooLong?: (spans: Span[], replyToId: string | null, files: readonly File[]) => string | null;
   /** The message being replied to, which the limit counts in. */
   replyToId?: string | null;
 }
@@ -163,7 +161,6 @@ export function useChannelComposer({
   touch,
   onCancelReply,
   onEditLastMessage,
-  filesRefused,
   tooLong,
   replyToId = null,
   ...targetArgs
@@ -184,7 +181,7 @@ export function useChannelComposer({
   // A 1:1 DM with someone the reader blocked: a notice with Unblock instead of the field (#1259).
   const blockedPartner = useDmBlockedPartner(target.kind === 'dm' ? id : undefined);
   const canCompose = availability.state === 'ok' && blockedPartner === null;
-  const canAttach = (availability.canAttach ?? true) && !filesRefused;
+  const canAttach = availability.canAttach ?? true;
   const { handleKeyPress: emitTyping, sendTypingStop } = useTypingEmitter(thread ? {} : chatTargetIds(target));
   const keepUntilSent = thread !== undefined;
   const textRef = useRef(text);
@@ -200,9 +197,9 @@ export function useChannelComposer({
       clearValidationError();
     }
   }, [validationError, onError, clearValidationError]);
-  const attachUnavailableText = filesRefused ?? (availability.channelName
+  const attachUnavailableText = availability.channelName
     ? `Attaching files is turned off in #${availability.channelName}`
-    : 'Attaching files is turned off in this channel');
+    : 'Attaching files is turned off in this channel';
   const queued: QueuedFileView[] = files.selectedFiles.map((file, index) => ({
     key: `${index}:${file.name}:${file.size}:${file.lastModified}`,
     index,
@@ -308,8 +305,9 @@ export function useChannelComposer({
   const limit = useMessageLimit();
   const length = useMemo(() => draftLength(spans, limit), [spans, limit]);
   const tooLongNow = useMemo(
-    () => (text.trim() === '' ? null : (tooLong?.(spans, replyToId) ?? null)),
-    [tooLong, spans, replyToId, text],
+    () =>
+      text.trim() === '' && files.selectedFiles.length === 0 ? null : (tooLong?.(spans, replyToId, files.selectedFiles) ?? null),
+    [tooLong, spans, replyToId, text, files.selectedFiles],
   );
 
   // --- Send ---
@@ -319,8 +317,6 @@ export function useChannelComposer({
     if (isChannel && slowmodeWaitNow(id) !== null) return;
     const selected = files.selectedFiles;
     if (!text.trim() && selected.length === 0) return;
-    // Nothing is thrown away: the files stay until they are taken out
-    if (filesRefused && selected.length > 0) return onError(filesRefused);
     // Over the limit the server refuses it: Send is off and Enter does nothing (the counter says why).
     if (length.over || tooLongNow) return;
     // One send at a time, until the server answers (the old composer's rule, which optimistic sends rely on).
@@ -362,7 +358,7 @@ export function useChannelComposer({
       sendingRef.current = false;
       setSending(false);
     }
-  }, [files, text, spans, length.over, isChannel, id, send, sendTypingStop, clearDraft, setText, closeMentions, onError, keepUntilSent, filesRefused, tooLongNow]);
+  }, [files, text, spans, length.over, isChannel, id, send, sendTypingStop, clearDraft, setText, closeMentions, onError, keepUntilSent, tooLongNow]);
 
   const { handleKeyPress } = useComposerKeys({
     inputRef: inputRef as RefObject<HTMLInputElement | null>,
@@ -492,6 +488,8 @@ export function useChannelComposer({
       onPicked: files.handleFileSelect,
       add: addFiles,
       queued,
+      /** The picked files themselves. */
+      files: files.selectedFiles,
       remove: files.handleRemoveFile,
     },
     mentions,

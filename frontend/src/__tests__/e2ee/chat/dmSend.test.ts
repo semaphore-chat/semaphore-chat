@@ -154,7 +154,7 @@ describe('through the engine', () => {
     ['a chat whose setup is unfinished', chatView('readable', { finishing: true })],
   ])('lets no file, reaction or clip into %s', async (_name, view) => {
     engine.snapshot = snapshot({ chats: { [CHAT]: view } });
-    await expect(guardDm(CHAT)).rejects.toThrow("can't be sent in encrypted chats");
+    await expect(guardDm(CHAT)).rejects.toThrow("This chat is encrypted now");
   });
 
   it('lets them into a readable chat, and into none it knows nothing of while that is in doubt', async () => {

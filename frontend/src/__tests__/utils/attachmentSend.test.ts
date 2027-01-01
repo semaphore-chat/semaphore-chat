@@ -232,7 +232,7 @@ describe('sendMessageWithAttachments', () => {
     expect(notifyError).not.toHaveBeenCalled();
 
     // A resend that succeeds starts the uploads (see useOptimisticMessageRetry).
-    startAttachmentUploads(row.clientId!, 'msg-1');
+    startAttachmentUploads(row.clientId!, 'msg-1', false);
     expect(uploads).toHaveLength(2);
   });
 
@@ -524,7 +524,7 @@ describe('leaving while files upload', () => {
       const { sent, answer } = unanswered('words');
       const clientId = listPendingUploads()[0].clientId;
       const released = releaseAllAttachmentSends();
-      startAttachmentUploads(clientId, 'msg-1'); // the row turned real
+      startAttachmentUploads(clientId, 'msg-1', false); // the row turned real
       answer({ success: false, error: new Error('timed out') });
       await Promise.all([sent, released]);
       expect(uploads).toEqual([]);

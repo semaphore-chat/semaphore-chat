@@ -11,6 +11,7 @@
 import type { Socket } from 'socket.io-client';
 import { e2eeDrop, e2eeOpenChat, e2eeSend, getE2eeSnapshot, subscribeE2ee, type E2eeSnapshot } from '../../e2ee/device';
 import { getE2eeNeed } from '../../e2ee/device/need';
+import type { e2ee } from '@semaphore-chat/shared';
 import type { SendBlocked, SendRequest } from '../../e2ee/chat/outbox';
 import { openMessages } from '../../e2ee/chat/opener';
 import { openedOf } from '../../e2ee/chat/openedStore';
@@ -18,7 +19,7 @@ import { assertReadableDm, ChatEncryptedError, editDm as putDm, emitDm, postGrou
 import { leaveForGroup, leaveWhileOff, leaveWithoutEngine, type NoEngine, type ReadableLeave } from '../../e2ee/chat/withoutEngine';
 import type { Seen } from '../../e2ee/rules';
 import type { Message, Span } from '../../types/message.type';
-import { RELOAD_TO_SAVE } from './encryptionWords';
+import { RELOAD_FOR_FILES, RELOAD_TO_SAVE } from './encryptionWords';
 import { randomUuid } from '../../utils/deviceId';
 import { logger } from '../../utils/logger';
 import {
@@ -38,7 +39,6 @@ export const ASK_MS = 3_000;
 export const COULD_NOT_SEND = "Couldn't send.";
 export const CLIPS_NOT_ENCRYPTED = "Clips can't be shared to encrypted chats yet.";
 const BLOCKED_TEXT: Partial<Record<SendBlocked['why'], string>> = {
-  files: "Photos and files can't be sent in encrypted chats yet.",
   too_long: 'This message is too long for an encrypted chat.',
 };
 
@@ -75,6 +75,8 @@ interface Unsent {
   readonly chat: string;
   readonly restarts: Seen['restarts'];
   bound: boolean;
+  /** It was handed over once: the next time is a retry. */
+  tried: boolean;
 }
 
 const unsent = new Map<string, Unsent>();
@@ -93,10 +95,52 @@ const encryptedNow = (chat: string) => {
 /** Whether the chat is, as far as this device knows, encrypted or turning so. */
 export const isEncryptedChat = (chat: string | null | undefined): boolean => !!chat && encryptedNow(chat);
 
+/**
+ * Whether a message written to this DM now has to go sealed, as far as this device knows: null where not,
+ * `turning_on` where nothing of it may leave before encryption is on. Null says nothing of the chat being readable:
+ * only `guardDm` does.
+ */
+export function sealingNow(chat: string): 'sealed' | 'turning_on' | null {
+  if (getE2eeNeed() === 'none') return null;
+  const view = viewOf().chats[chat];
+  if (view?.mode === 'readable' && view.turning === 'on') return 'turning_on';
+  return encryptedNow(chat) ? 'sealed' : null;
+}
+
 function watch(): void {
   watching ??= subscribeE2ee(() => {
     for (const one of unsent.values()) one.bound ||= encryptedNow(one.chat);
   });
+}
+
+/**
+ * Send was pressed on a message that goes encrypted and whose files go first: what is on the screen now is what the
+ * person saw, however long the files take. Only the first call of a message counts.
+ */
+export function noteDmSend(chat: string, nonce: string): void {
+  const known = unsent.get(nonce);
+  if (known) known.bound = true;
+  else unsent.set(nonce, { chat, restarts: viewOf().chats[chat]?.seen.restarts ?? {}, bound: true, tried: false });
+  watch();
+}
+
+/**
+ * Calls `then` once the chat has to go sealed (or is being turned so), also where it already does. Returns the way to
+ * stop watching.
+ */
+export function watchSealing(chat: string, then: () => void): () => void {
+  const look = () => {
+    if (sealingNow(chat) !== null) then();
+  };
+  const stop = subscribeE2ee(look);
+  look();
+  return stop;
+}
+
+/** Whether this browser can seal a message, as far as is known now or can be learned. */
+export function canSeal(): true | Promise<boolean> {
+  if (wayNow()?.kind === 'engine') return true;
+  return settle().then((way) => way?.kind === 'engine');
 }
 
 /** Counts sign-outs: what waits across one is not sent. */
@@ -237,6 +281,11 @@ export interface DmPayload {
   readonly replyToId?: string | null;
   readonly clientNonce?: string | null;
   readonly pendingAttachments?: number | null;
+  /**
+   * Files already uploaded encrypted. Present, even empty, means the message was to go encrypted: it then never
+   * goes readable.
+   */
+  readonly files?: readonly e2ee.MessageFileRef[];
 }
 
 /**
@@ -246,17 +295,19 @@ export interface DmPayload {
 export function sendDm(socket: Socket, payload: DmPayload): Promise<SendResult> {
   const nonce = payload.clientNonce || randomUuid();
   const known = unsent.get(nonce);
-  if (getE2eeNeed() === 'none' && !known?.bound && socket.connected) {
+  if (getE2eeNeed() === 'none' && !known?.bound && !payload.files && socket.connected) {
     return emitDm(leaveWhileOff(nonce), socket, payload);
   }
   const chat = payload.directMessageGroupId ?? '';
   // What is on the screen as the message is written
   const drawn = viewOf().chats[chat]?.seen;
-  const entry: Unsent = known ?? { chat, restarts: drawn?.restarts ?? {}, bound: false };
-  entry.bound ||= !!drawn?.encrypted || encryptedNow(chat);
+  const entry: Unsent = known ?? { chat, restarts: drawn?.restarts ?? {}, bound: false, tried: false };
+  const retry = entry.tried;
+  entry.tried = true;
+  entry.bound ||= !!payload.files || !!drawn?.encrypted || encryptedNow(chat);
   unsent.set(nonce, entry);
   watch();
-  return send(socket, { ...payload, clientNonce: nonce }, chat, nonce, entry, !!known, writer()).then((result) => {
+  return send(socket, { ...payload, clientNonce: nonce }, chat, nonce, entry, retry, writer()).then((result) => {
     if (result.success) unsent.delete(nonce);
     return result;
   }, (error: unknown) => {
@@ -314,7 +365,7 @@ async function decide(
   if (way.kind === 'off') return off();
   const to = await reaches(chat, way);
   if (!to) return couldNot();
-  if (to.group) return out(() => postGroup(socket, payload));
+  if (to.group) return payload.files ? couldNot() : out(() => postGroup(socket, payload));
 
   if (way.kind === 'none') {
     const me = getAccessTokenUserId();
@@ -327,6 +378,11 @@ async function decide(
   }
 
   if (!still()) return couldNot();
+  // A leading tab of an older version would leave the files out
+  const here = getE2eeSnapshot();
+  if (payload.files?.length && here.phase === 'follower' && !here.leader?.sendsFiles) {
+    return failed(new SendFailedError('E2EE_NOT_SENT', RELOAD_FOR_FILES));
+  }
   const result = await ask({
     chat,
     with: to.other,
@@ -334,6 +390,7 @@ async function decide(
     spans: payload.spans,
     replyToId: payload.replyToId ?? null,
     pendingAttachments: payload.pendingAttachments ?? 0,
+    files: payload.files,
     seen: { encrypted: entry.bound || encryptedNow(chat), restarts: entry.restarts },
     retry,
     edit: null,

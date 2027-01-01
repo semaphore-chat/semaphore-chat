@@ -78,10 +78,17 @@ export const NO_KEYS = "Can't read this browser's keys. Try again.";
 export const UPDATE_TO_WRITE = 'Update Semaphore Chat to write here.';
 
 // What is not possible yet
-export const NO_FILES = "Photos and files can't be sent in encrypted chats yet.";
 export const NO_NEW_REACTIONS = "Reactions can't be added in encrypted chats yet.";
 export const FORKED_HINT = 'This can happen after the server was restored, or if someone has a device you removed.';
 export const STARTED_OVER_ELSEWHERE = 'Your encrypted chats were started over on another device.';
+
+// Sending files
+export const ENCRYPTING = 'Encrypting…';
+export const FILE_CHAT_ENCRYPTED = 'Not sent. This chat is encrypted now.';
+/** The tab that does the encryption work runs an older version. */
+export const RELOAD_FOR_FILES = 'Not sent. Reload your other tab.';
+export const FILE_UNREADABLE = "Couldn't read this file. Remove it and add it again.";
+export const WAITING_TO_SEND = 'Waiting to send…';
 
 // Files. `TRY_AGAIN` stands with what failed.
 export const TAP_TO_LOAD = 'Tap to load';

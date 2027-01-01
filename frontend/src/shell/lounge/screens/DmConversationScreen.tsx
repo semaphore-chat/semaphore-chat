@@ -826,8 +826,8 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
                 dropInto={boxed ? undefined : drop.into}
                 onEditLastMessage={editLastMessage}
                 onWrite={onWrite}
-                // Also while it is being turned on: no files and no GIFs from then
-                {...(encryption.marked || !can.files
+                // Also while it is being turned on: no GIFs from then
+                {...(encryption.marked || !can.gif
                   ? { encrypted: encryption.marked ? { label: words.encryptedMessageTo(otherName) } : {} }
                   : {})}
               />

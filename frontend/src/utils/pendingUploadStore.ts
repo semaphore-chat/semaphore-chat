@@ -16,13 +16,23 @@
 /**
  * - `waiting`: the message itself isn't on the server yet (its send is in
  *   flight or failed), so the file can't upload yet.
+ * - `encrypting`: a file of an encrypted message is being encrypted here.
  * - `uploading`: bytes are going up; `progress` is 0..1. At 1 the server is
  *   still storing it (thumbnails, checksums).
+ * - `ready`: uploaded encrypted (`ref` set); the message, posted after its
+ *   files, waits for the others.
  * - `attaching`: uploaded (`fileId` set); being attached to the message.
  * - `failed`: upload or attach failed (`error`); Retry or Remove it.
  * - `done`: attached; the real attachment renders from the message itself.
  */
-export type PendingFileStatus = "waiting" | "uploading" | "attaching" | "failed" | "done";
+export type PendingFileStatus =
+  | "waiting"
+  | "encrypting"
+  | "uploading"
+  | "ready"
+  | "attaching"
+  | "failed"
+  | "done";
 
 export interface PendingFile {
   /** Stable id for this file within its message (React key, actions). */
@@ -39,6 +49,10 @@ export interface PendingFile {
   /** The uploaded file's id, once the upload succeeded. */
   fileId: string | null;
   error: string | null;
+  /** `error` is a whole sentence, shown as it is; `gone`: trying again can't help. */
+  errorKind?: "plain" | "gone";
+  /** Of a file uploaded encrypted: what the message names it by, and the thumbnail made of it. */
+  sealed?: { ref: e2ee.MessageFileRef; thumb: Blob | null };
 }
 
 export interface PendingUpload {
@@ -48,8 +62,12 @@ export interface PendingUpload {
   messageId: string | null;
   /** The message has text besides its files (so removing every file doesn't leave it empty). */
   hasText: boolean;
+  /** Its files go encrypted, and the message is posted after them. */
+  sealed?: boolean;
   files: PendingFile[];
 }
+
+import type { e2ee } from "@semaphore-chat/shared";
 
 type Listener = () => void;
 
