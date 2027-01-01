@@ -8,7 +8,11 @@
  */
 import { ClientEvents } from '@semaphore-chat/shared';
 import type { Socket } from 'socket.io-client';
-import { messagesControllerCreateDirectMessage, messagesControllerUpdate } from '../../api-client/sdk.gen';
+import {
+  messagesControllerCreateDirectMessage,
+  messagesControllerSetSealedReaction,
+  messagesControllerUpdate,
+} from '../../api-client/sdk.gen';
 import type { CreateMessageSpanDto, MessageDto, UpdateMessageDto } from '../../api-client/types.gen';
 import type { Span } from '../../types/message.type';
 import { logger } from '../../utils/logger';
@@ -134,6 +138,19 @@ export function editDm(
       : { spans: spanDtos(payload.spans), ...(attachments ? { attachments: [...attachments] } : {}) };
   return rest(leave instanceof ReadableLeave ? null : target.user, (signal) =>
     messagesControllerUpdate({ path: { id: target.message }, body: update, signal }),
+  );
+}
+
+/** My whole sealed set of reactions on a message, in place of the one stored. */
+export function putReaction(
+  leave: Release,
+  target: { readonly user: string; readonly message: string },
+  body: DmBody,
+): Promise<PostReply> {
+  const payload = writePayload(leave, body);
+  if (payload.kind !== 'sealed') throw new TypeError('a reaction set goes sealed');
+  return rest(target.user, (signal) =>
+    messagesControllerSetSealedReaction({ path: { id: target.message }, body: { sealed: payload.bytes }, signal }),
   );
 }
 

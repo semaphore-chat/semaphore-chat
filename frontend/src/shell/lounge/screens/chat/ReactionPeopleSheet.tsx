@@ -8,6 +8,7 @@ import { useEffect, useState, type JSX } from 'react';
 import { Avatar, ListRow, Sheet, Skeleton, Stack, Text, personColour } from '../../../../kit';
 import { toReactionViews, type ReactionContext, type ReactionView } from '../../../../data/chat/messageRowModel';
 import { useReactionPeople } from '../../../../data/chat/useReactionPeople';
+import { shownReactions } from '../../../../e2ee/chat/reactions';
 import type { Message } from '../../../../types/message.type';
 
 export interface ReactionPeopleRequest {
@@ -33,7 +34,8 @@ export function ReactionPeopleSheet({ request, ...rest }: ReactionPeopleSheetPro
 function PeopleFor({ request, me, emoji, onDone }: ReactionPeopleSheetProps & { request: ReactionPeopleRequest }): JSX.Element {
   const [open, setOpen] = useState(true);
   const { message, reactionKey } = request;
-  const views = toReactionViews(message.reactions, me, emoji);
+  const reactions = shownReactions(message);
+  const views = toReactionViews(reactions, me, emoji);
   const first = views.findIndex((v) => v.key === reactionKey);
   const ordered = first > 0 ? [views[first], ...views.slice(0, first), ...views.slice(first + 1)] : views;
   const close = () => setOpen(false);
@@ -48,7 +50,7 @@ function PeopleFor({ request, me, emoji, onDone }: ReactionPeopleSheetProps & { 
           <Text tone="secondary">No reactions.</Text>
         ) : (
           ordered.map((view) => (
-            <Group key={view.key} view={view} userIds={message.reactions.find((r) => r.emoji === view.key)?.userIds ?? []} />
+            <Group key={view.key} view={view} userIds={reactions.find((r) => r.emoji === view.key)?.userIds ?? []} />
           ))
         )}
       </Stack>

@@ -24,6 +24,7 @@ const SITES: [string, RegExp, string[]][] = [
   ['a file', /uploadFileWithProgress\(|fileUploadControllerUploadFile\b/, ['e2ee/chat/fileUpload.ts', 'utils/attachmentSend.ts', 'utils/uploadFileWithProgress.ts']],
   ['an attachment slot', /messagesControllerAddAttachment\b/, ['utils/attachmentSend.ts']],
   ['a reaction', /messagesControllerAddReaction/, ['data/chat/useMessageActions.ts']],
+  ['a sealed reaction', /messagesControllerSetSealedReaction\b/, ['e2ee/chat/post.ts']],
   ['a shared clip', /livekitControllerShareClip/, ['data/clips.ts']],
   ['a captured replay', /livekitControllerCaptureReplayAsync/, ['data/replayCapture.ts']],
   // Typing, read marks and room joins: no words of a message

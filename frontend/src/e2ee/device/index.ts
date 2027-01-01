@@ -197,6 +197,11 @@ export function e2eeSend(request: SendRequest): Promise<TapAnswer | null> {
   return engine?.send(request) ?? Promise.resolve(null);
 }
 
+/** Store my set of reactions through the tab that does the work. Null if no tab could. */
+export function e2eeReact(request: SendRequest): Promise<TapAnswer | null> {
+  return engine?.react(request) ?? Promise.resolve(null);
+}
+
 /** An unsent message was deleted. */
 export function e2eeDrop(message: string): void {
   void engine?.drop(message);

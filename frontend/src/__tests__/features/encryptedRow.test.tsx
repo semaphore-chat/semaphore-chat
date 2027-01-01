@@ -1,4 +1,4 @@
-/** An encrypted chat's rows as `ChatRow` draws them: never empty, marks, why unsent, and closed reactions. */
+/** An encrypted chat's rows as `ChatRow` draws them: never empty, marks, why unsent, and reactions. */
 import { describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import { renderWithProviders } from '../test-utils';
@@ -131,14 +131,25 @@ describe('a row of an encrypted chat', () => {
     expect(screen.getByRole('button', { name: words.SEND })).toBeInTheDocument();
   });
 
-  it('adds no reaction, and lets one’s own be taken back', () => {
-    show(message({ reactions: [{ emoji: '👍', userIds: ['them'] }, { emoji: '🎉', userIds: ['me'] }] as never }), {}, {
-      reactionsClosed: true,
-    });
+  it('shows sealed and readable reactions together, with its people', () => {
+    show(
+      message({
+        sealedState: { state: 'open' } as Message['sealedState'],
+        reactions: [{ emoji: '👍', userIds: ['them'] }] as never,
+        openedReactions: [
+          { userId: 'me', revision: 0, emoji: ['👍', '🎉'], state: 'open' },
+          { userId: 'them', revision: 0, emoji: [], state: 'damaged' },
+        ],
+      }),
+    );
+    expect(screen.getByRole('button', { name: '👍 reaction, 2' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '🎉 reaction, 1' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it.each(['waiting', 'too_new', 'damaged'] as const)('offers no reaction on a message that is %s', (state) => {
+    show(message({ sealedState: { state } as Message['sealedState'], reactions: [{ emoji: '👍', userIds: ['them'] }] as never }));
     expect(screen.queryByRole('button', { name: 'Add reaction' })).not.toBeInTheDocument();
-    const [theirs, mine] = screen.getAllByRole('button', { pressed: false }).concat(screen.queryAllByRole('button', { pressed: true }));
-    expect(theirs).toHaveAttribute('aria-disabled', 'true');
-    expect(mine).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: '👍 reaction, 1' })).toHaveAttribute('aria-disabled', 'true');
   });
 });
 

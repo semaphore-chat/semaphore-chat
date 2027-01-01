@@ -38,6 +38,9 @@ import { copyToClipboard } from '../../../../utils/clipboard';
 import { getMessageActionModel, type MessageActionId } from '../../../../data/chat/messageActionModel';
 import { useMessageActions } from '../../../../data/chat/useMessageActions';
 import { isEncryptedChat } from '../../../../data/chat/dmSend';
+import { rowOpen } from '../../../../e2ee/chat/rows';
+import { shownReactions } from '../../../../e2ee/chat/reactions';
+import { useReactionPress } from './useReactionPress';
 import { findCachedChannel } from '../../../../hooks/useChannelMentionTarget';
 import { useMessagePermissions } from '../../../../hooks/useMessagePermissions';
 import type { Message } from '../../../../types/message.type';
@@ -149,7 +152,9 @@ function ActionsFor({
   const permissions = useMessagePermissions({ message, currentUserId: me, communityId });
   const actions = useMessageActions(message, me);
   const isPinned = message.pinned === true;
-  const canReact = permissions.canReact && !optimistic && !isEncryptedChat(message.directMessageGroupId);
+  const canReact = permissions.canReact && !optimistic && rowOpen(message);
+  const press = useReactionPress(actions.handleReactionClick);
+  const reactions = shownReactions(message);
 
   const hasReplies = (message.replyCount ?? 0) > 0;
   const confirm = useConfirmDestructive({
@@ -171,7 +176,7 @@ function ActionsFor({
       then?.();
     }
   }, [open, confirm.phase, onDone, then]);
-  const hasReactions = message.reactions.some((r) => r.userIds.length > 0);
+  const hasReactions = reactions.some((r) => r.userIds.length > 0);
 
   const close = useCallback(() => setOpen(false), []);
 
@@ -239,11 +244,11 @@ function ActionsFor({
   };
 
   const react = (emoji: string) => {
-    void actions.handleReactionClick(emoji);
+    press(emoji);
     close();
   };
 
-  const usedByMe = (emoji: string) => message.reactions.some((r) => r.emoji === emoji && r.userIds.includes(me));
+  const usedByMe = (emoji: string) => reactions.some((r) => r.emoji === emoji && r.userIds.includes(me));
 
   if (menu !== undefined) {
     const items: MenuEntry[] = [];
