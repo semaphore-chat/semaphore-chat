@@ -246,7 +246,7 @@ async function store(sealed: Sealed, signal: AbortSignal, onProgress?: (fraction
     if (!e2ee.isUuidText(id)) throw new Error('Network error while uploading');
     return id;
   } catch (error) {
-    if (error instanceof UploadAbortedError && !signal.aborted) throw new Error('Network error while uploading');
+    if (error instanceof UploadAbortedError && !signal.aborted) throw new Error('Network error while uploading', { cause: error });
     throw error;
   } finally {
     clearTimeout(timer);
