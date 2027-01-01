@@ -8770,10 +8770,12 @@ dependencies = [
  "proptest",
  "semaphore-core",
  "semaphore-design",
+ "semaphore-e2ee",
  "serde_json",
  "sha2 0.10.9",
  "spellbook",
  "unicode-segmentation",
+ "zeroize",
 ]
 
 [[package]]

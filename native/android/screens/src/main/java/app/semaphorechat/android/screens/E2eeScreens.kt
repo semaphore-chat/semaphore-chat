@@ -104,9 +104,9 @@ internal fun E2eeThisDevice(section: E2eeSection, actions: E2eeActions) {
 @Composable
 private fun RowExtras(section: E2eeSection, row: E2eeDeviceRow, name: String, actions: E2eeActions) {
     val words = section.text
-    if (row.waiting) Text(words.rowAsk, variant = TextVariant.Meta, )
-    if (row.listed) Text(words.canRead, variant = TextVariant.Meta, tone = TextTone.Secondary, )
-    row.note?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary, ) }
+    if (row.waiting) Text(words.rowAsk, variant = TextVariant.Meta)
+    if (row.listed) Text(words.canRead, variant = TextVariant.Meta, tone = TextTone.Secondary)
+    row.note?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary) }
     if (row.waiting) {
         val spoken = section.answerFor(name)
         Button(

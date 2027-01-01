@@ -100,8 +100,12 @@ pub struct Button {
     unavailable: bool,
     on: Option<Surface>,
     on_click: Option<ClickHandler>,
+    on_press_start: Option<PressStartHandler>,
     name: Option<SharedString>,
 }
+
+/// `true` for a key held down: its press began before this control had it.
+type PressStartHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 impl Button {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
@@ -118,6 +122,7 @@ impl Button {
             unavailable: false,
             on: None,
             on_click: None,
+            on_press_start: None,
             name: None,
         }
     }
@@ -222,6 +227,18 @@ impl Button {
         self.on_click = Some(Rc::new(handler));
         self
     }
+
+    /// Called as a press begins, ahead of the [`Self::on_click`] it may end in: the left button
+    /// going down on the control, or Enter or Space with it focused (`true` for a key held down,
+    /// which did not begin here). For an owner that must know what stood there when the press
+    /// began. A click from assistive technology has no beginning.
+    pub fn on_press_start(
+        mut self,
+        handler: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_press_start = Some(Rc::new(handler));
+        self
+    }
 }
 
 /// The interactive part every button shares: the pill, its states, its ring and its handler.
@@ -281,6 +298,18 @@ impl RenderOnce for Button {
             .when(self.full_width, |button| button.w_full());
         if let Some(handler) = self.on_click.filter(|_| state.acts()) {
             button = button.on_click(move |event, window, cx| handler(event, window, cx));
+        }
+        if let Some(handler) = self.on_press_start.filter(|_| state.acts()) {
+            let by_key = handler.clone();
+            button = button
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    handler(false, window, cx)
+                })
+                .on_key_down(move |event, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        by_key(event.is_held, window, cx)
+                    }
+                });
         }
         let spinner = || {
             Spinner::new("button-spinner")

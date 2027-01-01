@@ -10,6 +10,7 @@ use super::AppRoot;
 use super::admin::AdminArea;
 use super::community::CommunityAdmin;
 use super::downloads::Download;
+use super::e2ee::ServerE2ee;
 use super::entrance::EntranceOpen;
 use super::inbox::{mention_tag, popup_tag};
 use super::media::MediaArea;
@@ -72,6 +73,8 @@ pub(super) enum ServerEvent {
     ClipRows,
     /// The capture dialog's sound switches changed: the app keeps the choice on this device.
     ClipSound(semaphore_replay::ClipSound),
+    /// A notice's "See my devices": the app goes to this server's sessions.
+    SeeDevices,
 }
 
 /// The inbox's views, data and notifications for one session with one server.
@@ -121,6 +124,8 @@ pub struct ServerRoot {
     pub(super) entrance: Option<EntranceOpen>,
     pub(super) admin: AdminArea,
     pub(super) account: ServerAccount,
+    /// This session's encrypted chats, once there is something to them.
+    pub(super) e2ee: Option<ServerE2ee>,
     pub(super) calls: ServerCalls,
     /// What is known of the server's GIF service, and a refused privacy "off" sent again.
     pub(super) media_area: MediaArea,
@@ -198,6 +203,7 @@ impl ServerRoot {
             media: None,
             pane: None,
             pane_subscription: None,
+            e2ee: None,
             shell: None,
             navigated_away: false,
             inbox: ServerInbox::default(),
@@ -256,6 +262,7 @@ impl ServerRoot {
         self.pane_subscription = None;
         self.drop_inbox();
         self.drop_account();
+        self.e2ee = None;
         self.drop_community(cx);
         self.drop_roles();
         self.drop_moderation();

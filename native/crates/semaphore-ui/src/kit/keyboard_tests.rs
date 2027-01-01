@@ -224,3 +224,61 @@ fn a_disabled_tri_state_has_no_stop_and_takes_no_press(cx: &mut TestAppContext) 
     rig.click(cx, "tri-deny");
     assert_eq!(rig.events(), [0usize; 0]);
 }
+
+/// One button that records each press as it begins, and each click.
+struct Pressed {
+    log: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
+    button: FocusHandle,
+}
+
+impl EventEmitter<usize> for Pressed {}
+
+impl Render for Pressed {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (began, clicked) = (self.log.clone(), self.log.clone());
+        Button::new("pressed", "Yes")
+            .track_focus(&self.button)
+            .on_press_start(move |held, _, _| {
+                began.borrow_mut().push(if held { "held" } else { "began" });
+            })
+            .on_click(move |_, _, _| clicked.borrow_mut().push("click"))
+    }
+}
+
+#[gpui_kit::test]
+fn a_button_says_where_a_press_begins_ahead_of_its_click(cx: &mut TestAppContext) {
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = log.clone();
+    let page: Rig<Pressed, usize> = rig(cx, 600., move |_, cx| Pressed {
+        log: seen,
+        button: cx.focus_handle(),
+    });
+    page.with(cx, |_, window, _| window.activate_window());
+    let take = || std::mem::take(&mut *log.borrow_mut());
+    page.click(cx, "pressed");
+    assert_eq!(take(), ["began", "click"]);
+
+    page.with(cx, |view, window, cx| {
+        view.read(cx).button.clone().focus(window, cx)
+    });
+    for key in ["enter", "space"] {
+        for held in [false, true] {
+            page.with(cx, move |_, window, cx| {
+                let keystroke = Keystroke::parse(key).expect("a key");
+                window.dispatch_event(
+                    PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke,
+                        is_held: held,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+            });
+        }
+        page.with(cx, move |_, window, cx| {
+            let keystroke = Keystroke::parse(key).expect("a key");
+            window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+        });
+        assert_eq!(take(), ["began", "held", "click"], "{key}");
+    }
+}

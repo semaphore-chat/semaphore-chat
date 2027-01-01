@@ -1547,5 +1547,6 @@ pub fn stories() -> Vec<Story> {
     ]
     .into_iter()
     .chain(super::show_code::stories::stories())
+    .chain(super::e2ee_stories::stories())
     .collect()
 }

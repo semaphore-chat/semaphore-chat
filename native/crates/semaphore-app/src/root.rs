@@ -53,6 +53,7 @@ pub mod calls;
 pub mod community;
 pub mod crash_notice;
 pub mod downloads;
+mod e2ee;
 mod entrance;
 pub mod in_use;
 pub mod inbox;
@@ -2795,6 +2796,11 @@ impl AppRoot {
                 .child(app_loader("app-restoring"))
                 .when_some(self.about.clone(), |root, about| root.child(about));
         }
+        let e2ee = self
+            .shell
+            .is_some()
+            .then(|| self.e2ee_overlay(window, cx))
+            .flatten();
         if let Some(shell) = &self.shell {
             let mut overlays = self.inbox_overlays(cx);
             overlays.extend(
@@ -2802,6 +2808,7 @@ impl AppRoot {
                     .update(cx, |server, cx| server.account_overlays(cx)),
             );
             overlays.extend(self.calls_overlays(window, cx));
+            overlays.extend(e2ee);
             overlays.extend(self.server_root.read(cx).replay_overlays());
             overlays.extend(self.server_root.update(cx, |server, cx| {
                 let mut overlays = server.community_overlays(cx);

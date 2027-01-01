@@ -2,7 +2,7 @@
 //! last used, a revoke button on all but this one, and "Sign out all other devices" behind a
 //! confirm.
 
-use super::shell::{section, tab_page};
+use super::shell::{section, tab_page_scrolled};
 use super::{SessionsEvent, SessionsSettings};
 use crate::kit::{
     Alert, Button, Dialog, IconButton, IconButtonVariant, ListRow, Pill, PillTone, Skeleton,
@@ -14,6 +14,7 @@ use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::e2ee::words;
 use semaphore_core::model::{LoadState, SessionRow};
 use semaphore_core::wording::{
     CHANGE_IN_BROWSER, CONNECTED, SIGN_IN_METHODS, SIGN_IN_METHODS_FAILED, SIGN_IN_PROVIDER,
@@ -82,14 +83,23 @@ impl SessionsSettings {
     fn row(&self, row: &SessionRow, now_ms: i64, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         let name = session_device_name(row);
-        let details = session_details(row, &self.time, now_ms).join(" · ");
+        let mut details = session_details(row, &self.time, now_ms);
+        let encrypted = self.row_state(row, cx);
+        // First, so that a narrow window cuts the date and not these.
+        if encrypted.reads {
+            details.insert(0, words::CAN_READ.to_owned());
+        }
+        if encrypted.waiting.is_some() {
+            details.insert(0, words::ROW_ASK.to_owned());
+        }
+        let details = details.join(" · ");
         let trailing: Option<AnyElement> = if row.is_current {
             Some(
                 Pill::new("This device")
                     .tone(PillTone::Accent)
                     .into_any_element(),
             )
-        } else if row.busy {
+        } else if row.busy || encrypted.running {
             Some(
                 div()
                     .id(SharedString::from(format!("session-busy-{}", row.id)))
@@ -108,6 +118,10 @@ impl SessionsSettings {
             )
         } else {
             let id = row.id.clone();
+            let listed = encrypted
+                .device
+                .clone()
+                .map(|device| (device, name.clone()));
             Some(
                 IconButton::new(
                     SharedString::from(format!("session-revoke-{}", row.id)),
@@ -116,10 +130,14 @@ impl SessionsSettings {
                 )
                 .small()
                 .variant(IconButtonVariant::Ghost)
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(SessionsEvent::Revoke {
+                .on_click(cx.listener(move |this, _, _, cx| match &listed {
+                    // Off the list first, then its session.
+                    Some((device, name)) => {
+                        this.sign_out_listed(device.clone(), id.clone(), name.clone(), cx)
+                    }
+                    None => cx.emit(SessionsEvent::Revoke {
                         session_id: id.clone(),
-                    })
+                    }),
                 }))
                 .into_any_element(),
             )
@@ -135,10 +153,12 @@ impl SessionsSettings {
             sem.role.text_secondary,
         ))
         .trailing_label(if row.is_current { "this device" } else { "" });
-        match trailing {
+        let trailing = self.with_answer(trailing, &encrypted, &name, cx);
+        let row = match trailing {
             Some(trailing) => row.trailing(trailing).into_any_element(),
             None => row.into_any_element(),
-        }
+        };
+        self.with_extras(row, &encrypted, &name, cx)
     }
 
     /// "Sign-in methods": nothing on a server without a provider.
@@ -265,6 +285,9 @@ impl SessionsSettings {
                     .into_iter()
                     .map(|row| self.row(row, now, cx))
                     .collect();
+                let mut others = others;
+                others.extend(self.signed_out_rows(cx));
+                let this_device = self.this_device(cx);
                 let other_rows: AnyElement = if others.is_empty() {
                     text(Variant::Body2, "You are not signed in anywhere else.")
                         .text_color(sem.role.text_secondary)
@@ -287,7 +310,8 @@ impl SessionsSettings {
                     .gap(spacing(3.))
                     .child(
                         section("This device", cx)
-                            .child(div().flex().flex_col().gap(spacing(1.)).children(current)),
+                            .child(div().flex().flex_col().gap(spacing(1.)).children(current))
+                            .children(this_device),
                     )
                     .child(section("Other devices", cx).child(other_rows))
                     .into_any_element()
@@ -299,9 +323,10 @@ impl SessionsSettings {
 impl Render for SessionsSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_show_code(window, cx);
+        self.scroll_to_waiting(window, cx);
         let others = self.others();
         let ready = matches!(self.view.state, LoadState::Ready);
-        let revoking = self.view.revoking_others;
+        let revoking = self.view.revoking_others || self.signing_out_others(cx);
         let sign_out_all = (ready && others > 0).then(|| {
             div().flex().child(
                 Button::new("sessions-revoke-others", "Sign out all other devices")
@@ -355,7 +380,7 @@ impl Render for SessionsSettings {
                             confirm
                                 .update(cx, |this, cx| {
                                     this.confirming = false;
-                                    cx.emit(SessionsEvent::RevokeOthers);
+                                    this.revoke_others(cx);
                                     cx.notify();
                                 })
                                 .ok();
@@ -373,7 +398,7 @@ impl Render for SessionsSettings {
         div()
             .relative()
             .size_full()
-            .child(tab_page(
+            .child(tab_page_scrolled(
                 "sessions-settings",
                 "Sessions",
                 Some(
@@ -382,6 +407,7 @@ impl Render for SessionsSettings {
                 ),
                 Vec::new(),
                 body,
+                Some(self.rows.scroll()),
                 cx,
             ))
             .children(dialog)
