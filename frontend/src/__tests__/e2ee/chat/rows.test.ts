@@ -127,6 +127,8 @@ describe('an opened row and the server', () => {
       const merged = mergeRow(old, next);
       for (const [field, source] of Object.entries(FIELD_SOURCE)) {
         const name = field as keyof Message;
+        // Sealed reaction sets have tests of their own (reactionsOpening.test.ts)
+        if (source === 'sets') continue;
         expect([field, merged[name]]).toEqual([field, source === 'server' ? next[name] : old[name]]);
       }
     }

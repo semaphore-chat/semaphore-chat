@@ -1,6 +1,6 @@
 /** The opened text this tab holds, only in memory: by message, the newest revision that was opened. */
 import type { e2ee } from '@semaphore-chat/shared';
-import type { SealedState, Span } from '../../types/message.type';
+import type { OpenedReactions, SealedState, Span } from '../../types/message.type';
 
 export const MAX_OPENED = 1000;
 
@@ -31,9 +31,37 @@ export function keepOpened(message: string, opened: Opened): void {
   if (held.size > MAX_OPENED) held.delete(held.keys().next().value!);
 }
 
-/** A removed message keeps no text. */
-export const dropOpened = (message: string): void => void held.delete(message);
+/** A person's sealed set of reactions on a message, as last read. */
+export interface OpenedSet extends OpenedReactions {
+  readonly chat: string;
+  /** The bytes it was read from. */
+  readonly sealed: string;
+}
 
-export const hasOpened = (): boolean => held.size > 0;
+/** By message, then by person. */
+const sets = new Map<string, Map<string, OpenedSet>>();
 
-export const clearOpenedStore = (): void => held.clear();
+export const setOf = (message: string, user: string): OpenedSet | undefined => sets.get(message)?.get(user);
+
+export function keepSet(message: string, set: OpenedSet): void {
+  const people = sets.get(message) ?? new Map<string, OpenedSet>();
+  const before = people.get(set.userId);
+  if (before && before.revision > set.revision) return;
+  people.set(set.userId, set);
+  sets.delete(message);
+  sets.set(message, people);
+  if (sets.size > MAX_OPENED) sets.delete(sets.keys().next().value!);
+}
+
+/** A removed message keeps no text and no reactions. */
+export const dropOpened = (message: string): void => {
+  held.delete(message);
+  sets.delete(message);
+};
+
+export const hasOpened = (): boolean => held.size > 0 || sets.size > 0;
+
+export const clearOpenedStore = (): void => {
+  held.clear();
+  sets.clear();
+};

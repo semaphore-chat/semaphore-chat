@@ -3,6 +3,7 @@
  */
 import type { MessageDto } from '../../api-client/types.gen';
 import { SpanType, type Message, type SealedState, type Span } from '../../types/message.type';
+import { mergeSets } from './reactions';
 
 /**
  * What the server puts in `spans` of an encrypted message, for apps that can't open it
@@ -21,10 +22,11 @@ export const needsOpening = (row: Message): boolean =>
  * Where each field of a sealed row comes from once it was opened. A new field of MessageDto has to be named here.
  * `server`: the server's latest word. `seal`: the sealed content, or what it was checked against (the author may
  * only become null, for a deleted account). `held`: as the row had it when it was opened. `none`: always empty.
+ * `sets`: per person the higher revision, of all that arrived (`mergeSets`).
  */
 export const FIELD_SOURCE = {
   reactions: 'server',
-  sealedReactions: 'server',
+  sealedReactions: 'sets',
   replyCount: 'server',
   lastReplyAt: 'server',
   pinned: 'server',
@@ -50,7 +52,7 @@ export const FIELD_SOURCE = {
   pendingAttachments: 'none',
   linkPreviews: 'none',
   webhook: 'none',
-} as const satisfies Record<keyof MessageDto, 'server' | 'seal' | 'held' | 'none'>;
+} as const satisfies Record<keyof MessageDto, 'server' | 'seal' | 'held' | 'none' | 'sets'>;
 
 const SERVER_FIELDS = (Object.keys(FIELD_SOURCE) as (keyof MessageDto)[]).filter(
   (field) => FIELD_SOURCE[field] === 'server',
@@ -111,6 +113,20 @@ function fromServer(old: Message, next: Message): Message {
  * stays removed, and my own sent text is not emptied by its echo.
  */
 export function mergeRow(old: Message | undefined, next: Message): Message {
+  const row = mergeContent(old, next);
+  if (!old) return row;
+  if (row.deletedAt) {
+    return row.openedReactions || row.pendingReactions
+      ? { ...row, openedReactions: undefined, pendingReactions: undefined }
+      : row;
+  }
+  // Sealed sets are kept by revision, whatever the content's is; a change on its way is this tab's own
+  const merged = mergeSets(mergeSets(row, next), old);
+  const pendingReactions = merged.pendingReactions ?? old.pendingReactions;
+  return pendingReactions === merged.pendingReactions ? merged : { ...merged, pendingReactions };
+}
+
+function mergeContent(old: Message | undefined, next: Message): Message {
   if (!old?.sealed && !old?.sealedState && !next.sealed && !next.sealedState) return next;
   const incoming = next.sealedState ? next : unopened(next);
   const mine =

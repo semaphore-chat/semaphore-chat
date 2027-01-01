@@ -55,6 +55,25 @@ export interface Message extends Omit<WireMessage, 'spans' | 'replyTo'> {
   sealedFiles?: readonly e2ee.MessageFileRef[];
   /** A newer revision of an opened row that could not be opened yet: the row keeps its text until it can. */
   pendingSealed?: { sealed: string; revision: number; editedAt: string | null };
+  /** Of a DM's message: its `sealedReactions` as opened here. `reactions` keeps the readable ones. Cache-local. */
+  openedReactions?: OpenedReactions[];
+  /** My reaction changes that are on their way, shown already. Cache-local. */
+  pendingReactions?: PendingReaction[];
+}
+
+export interface OpenedReactions {
+  readonly userId: string;
+  readonly revision: number;
+  /** Empty unless `open`. */
+  readonly emoji: readonly string[];
+  readonly state: SealedState['state'];
+}
+
+export interface PendingReaction {
+  readonly id: string;
+  readonly userId: string;
+  readonly emoji: string;
+  readonly add: boolean;
 }
 
 export interface SealedState {
