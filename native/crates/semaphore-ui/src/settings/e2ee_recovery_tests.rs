@@ -333,7 +333,7 @@ fn a_key_that_was_sent_is_said_to_be_when_its_dialog_closes(cx: &mut TestAppCont
     answer(&page, cx, cancel, E2eeAnswer::Underway);
     assert_eq!(sent(&page), [say(words::RECOVERY_SENT, true)]);
     answer(&page, cx, seq, E2eeAnswer::Taken);
-    assert_eq!(sent(&page), []);
+    assert_eq!(sent(&page), [say(words::RECOVERY_SENT, true)]);
     assert!(!page.has(cx, "dialog-panel"));
 }
 
@@ -356,7 +356,13 @@ fn a_stale_confirm_closes_and_says_so(cx: &mut TestAppContext) {
     let seq = confirm(&page, cx);
     answer(&page, cx, seq, E2eeAnswer::Stale);
     assert!(!page.has(cx, "dialog-panel"));
-    assert_eq!(sent(&page), [say(words::CHANGED, true)]);
+    assert_eq!(
+        sent(&page),
+        [
+            say(words::CHANGED, true),
+            say(words::RECOVERY_NOT_TURNED_ON, true)
+        ]
+    );
 }
 
 #[gpui_kit::test]
@@ -400,15 +406,65 @@ fn a_key_that_arrives_after_its_dialog_closed_is_dropped(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn the_key_goes_when_this_device_may_not_have_one(cx: &mut TestAppContext) {
-    let page = shown(cx);
-    show(&page, cx, with(E2eeRecovery::Unavailable));
-    assert!(!page.has(cx, "dialog-panel"));
-    assert_eq!(one_tap(&page).1, E2eeTap::RecoveryCancel { draft: 7 });
+    for (page, view) in [
+        (shown(cx), with(E2eeRecovery::Unavailable)),
+        (checking(cx), E2eeView::default()),
+    ] {
+        show(&page, cx, view);
+        assert!(!page.has(cx, "dialog-panel"));
+        dropped_and_said(&page, cx);
+    }
+}
 
+/// The draft was canceled and the key said not to count, once.
+#[track_caller]
+fn dropped_and_said(page: &Page, cx: &mut TestAppContext) {
+    let mut events = sent(page);
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events.pop(), Some(say(words::RECOVERY_NOT_TURNED_ON, true)));
+    let Some(E2eeUiEvent::Tap { seq, tap }) = events.pop() else {
+        panic!("no cancel");
+    };
+    assert_eq!(tap, E2eeTap::RecoveryCancel { draft: 7 });
+    answer(page, cx, seq, E2eeAnswer::Taken);
+    assert_eq!(sent(page), []);
+}
+
+#[gpui_kit::test]
+fn a_key_on_screen_as_its_server_leaves_it_is_said_not_to_count(cx: &mut TestAppContext) {
+    for page in [shown(cx), checking(cx)] {
+        screens(&page, cx, |screens, _, cx| screens.leave_screen(cx));
+        assert!(!page.has(cx, "dialog-panel"));
+        dropped_and_said(&page, cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_key_being_turned_on_as_its_server_leaves_waits_for_core(cx: &mut TestAppContext) {
     let page = checking(cx);
-    show(&page, cx, E2eeView::default());
-    assert!(!page.has(cx, "dialog-panel"));
-    assert_eq!(one_tap(&page).1, E2eeTap::RecoveryCancel { draft: 7 });
+    let seq = confirm(&page, cx);
+    screens(&page, cx, |screens, _, cx| screens.leave_screen(cx));
+    let (cancel, tap) = one_tap(&page);
+    assert_eq!(tap, E2eeTap::RecoveryCancel { draft: 7 });
+    // Core had not sent it.
+    answer(&page, cx, cancel, E2eeAnswer::Taken);
+    assert_eq!(sent(&page), [say(words::RECOVERY_NOT_TURNED_ON, true)]);
+    answer(&page, cx, seq, E2eeAnswer::Stale);
+    assert_eq!(sent(&page), []);
+}
+
+#[gpui_kit::test]
+fn a_key_turned_on_after_cancel_is_said_to_be(cx: &mut TestAppContext) {
+    let page = checking(cx);
+    let seq = confirm(&page, cx);
+    page.click(cx, "e2ee-cancel");
+    // Core had settled the draft already: the view, then the two answers.
+    let (cancel, _) = one_tap(&page);
+    show(&page, cx, on(E2eeRecoveryOlder::All, false));
+    answer(&page, cx, cancel, E2eeAnswer::Stale);
+    assert_eq!(sent(&page), []);
+    answer(&page, cx, seq, E2eeAnswer::Taken);
+    assert_eq!(sent(&page), [say(words::RECOVERY_SENT, true)]);
 }
 
 #[gpui_kit::test]
@@ -498,6 +554,24 @@ fn the_question_takes_one_press_once_it_has_stood(cx: &mut TestAppContext) {
     assert!(leave.has(cx, "sign-out-line"));
     leave.click(cx, "sign-out-keep");
     assert_eq!(leave.events(), [SignOutEvent::Choose(SignOutChoice::Keep)]);
+}
+
+#[gpui_kit::test]
+fn while_the_keys_are_deleted_only_try_again_is_ever_offered(cx: &mut TestAppContext) {
+    let leave = leaving(cx);
+    ask(&leave, cx, false);
+    for again in [false, true] {
+        leave.with(cx, move |dialog, _, cx| {
+            dialog.update(cx, |dialog, cx| dialog.deleting(again, cx))
+        });
+        assert!(leave.has(cx, "sign-out-deleting"));
+        assert!(CHOICES.into_iter().all(|id| !leave.has(cx, id)));
+        assert_eq!(leave.has(cx, "sign-out-again"), again);
+        leave.with(cx, |_, window, cx| window.press("escape", cx));
+    }
+    assert!(leave.events().is_empty());
+    leave.click(cx, "sign-out-again");
+    assert_eq!(leave.events(), [SignOutEvent::Again]);
 }
 
 #[gpui_kit::test]

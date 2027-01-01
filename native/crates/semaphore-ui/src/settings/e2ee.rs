@@ -143,7 +143,10 @@ enum Pending {
     SetUp,
     UseServer,
     RecoveryConfirm,
-    RecoveryCancel,
+    /// `warn`: the screen of the key closed by itself.
+    RecoveryCancel {
+        warn: bool,
+    },
     RecoveryRemove,
     RecoveryLater,
 }
@@ -382,11 +385,36 @@ impl E2eeScreens {
             }
         };
         if off || !stays {
-            self.close_own(cx);
+            self.take_back(cx);
         }
     }
 
-    /// Closes what the person opened, and drops what was typed: the server left the screen.
+    /// [`Self::close_dialogs`] for a server that left the screen, which the person did not ask
+    /// of the dialog: a new key that goes with it is said not to count.
+    pub fn leave_screen(&mut self, cx: &mut Context<Self>) {
+        if self.own.is_some() {
+            self.take_back(cx);
+            cx.notify();
+        }
+    }
+
+    /// Closes the dialog by itself. A new key that was on it was not turned on, and that is
+    /// said: now if it was never sent, else once core says it was dropped unsent.
+    fn take_back(&mut self, cx: &mut Context<Self>) {
+        let (unsent, sending) = match &self.own {
+            Some(Own::Recovery(recovery::Stage::Show { .. })) => (true, false),
+            Some(Own::Recovery(recovery::Stage::Check { busy, .. })) => {
+                (busy.is_none(), busy.is_some())
+            }
+            _ => (false, false),
+        };
+        self.close_own_warning(sending, cx);
+        if unsent {
+            self.say(words::RECOVERY_NOT_TURNED_ON, true, cx);
+        }
+    }
+
+    /// Closes what the person opened, and drops what was typed.
     pub fn close_dialogs(&mut self, cx: &mut Context<Self>) {
         if self.own.is_some() {
             self.close_own(cx);
@@ -396,11 +424,15 @@ impl E2eeScreens {
 
     /// Drops the open dialog with what it holds: a typed key, and a new key's draft.
     fn close_own(&mut self, cx: &mut Context<Self>) {
+        self.close_own_warning(false, cx);
+    }
+
+    fn close_own_warning(&mut self, warn: bool, cx: &mut Context<Self>) {
         self.typed = None;
         if let Some(Own::Recovery(stage)) = self.own.take()
             && let Some(draft) = stage.draft()
         {
-            self.cancel_draft(draft, cx);
+            self.cancel_draft(draft, warn, cx);
         }
     }
 
@@ -792,12 +824,12 @@ impl E2eeScreens {
                 }
             }
             Pending::RecoveryConfirm => self.confirmed(answer, waited, cx),
-            Pending::RecoveryCancel => {
-                // Taken: nothing was sent, and nothing is to be said.
-                if answer == E2eeAnswer::Underway {
-                    self.say(words::RECOVERY_SENT, true, cx);
-                }
-            }
+            // Taken: nothing was sent, which is news only if the person did not close it.
+            Pending::RecoveryCancel { warn } => match answer {
+                E2eeAnswer::Underway => self.say(words::RECOVERY_SENT, true, cx),
+                E2eeAnswer::Taken if warn => self.say(words::RECOVERY_NOT_TURNED_ON, true, cx),
+                _ => {}
+            },
             Pending::RecoveryLater => {
                 if answer != E2eeAnswer::Taken {
                     self.say_answer(answer, cx);

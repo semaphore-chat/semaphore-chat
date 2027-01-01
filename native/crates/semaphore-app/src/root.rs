@@ -202,9 +202,13 @@ pub struct AppRoot {
     /// A sign-out that core has a say in (`sign_out.rs`), and how many there were.
     leaving: Option<sign_out::Leaving>,
     leaves: u64,
+    /// The accounts signed out of in this run, which the server list no longer names.
+    signed_out_of: std::collections::HashMap<ServerId, String>,
     /// What a test was asked to answer for core, once set.
     #[cfg(test)]
     core_asked: Option<Vec<semaphore_core::model::E2eeSignOut>>,
+    #[cfg(test)]
+    core_for_leaving: Option<std::sync::Arc<semaphore_core::Core>>,
     /// Set once a second server is open: links in messages then look for their server.
     opens_servers: Rc<std::cell::Cell<bool>>,
     /// Every server's files, for the picture resolver.
@@ -438,8 +442,11 @@ impl AppRoot {
             several: Default::default(),
             leaving: None,
             leaves: 0,
+            signed_out_of: Default::default(),
             #[cfg(test)]
             core_asked: None,
+            #[cfg(test)]
+            core_for_leaving: None,
             opens_servers,
             medias: Default::default(),
             awake: None,
@@ -2105,7 +2112,7 @@ impl AppRoot {
         }
         let id = self.server_id(cx);
         if self.has_keys_to_ask_about(&id, cx) {
-            self.ask_to_leave(id, false, window, cx);
+            self.ask_to_leave(id, false, false, window, cx);
         } else {
             self.sign_out(cx);
         }
@@ -2117,6 +2124,11 @@ impl AppRoot {
     }
 
     pub(super) fn sign_out_of(&mut self, id: &ServerId, cx: &mut Context<Self>) {
+        if let Some(core) = self.server_root_of(id, cx).and_then(|s| s.read(cx).core())
+            && let semaphore_core::model::SessionState::SignedIn { me } = core.session()
+        {
+            self.signed_out_of.insert(id.clone(), me.id);
+        }
         let only = self.has_several().then(|| id.clone());
         self.cancel_downloads(only.as_ref(), cx);
         let services = self

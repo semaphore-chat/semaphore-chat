@@ -48,6 +48,8 @@ pub const RECOVERY_SOME_MISSING: &str =
 pub const RECOVERY_ADD_OLDER: &str = "Add older messages from this device";
 /// After a cancel of a key that was sent already.
 pub const RECOVERY_SENT: &str = "It was already sent. Keep what you wrote down.";
+/// A new key that went off the screen by itself, before it was turned on.
+pub const RECOVERY_NOT_TURNED_ON: &str = "This recovery key was not turned on. Don't keep it.";
 pub const RECOVERY_OLDER_FIRST: &str =
     "Some older messages aren't here yet. Type your recovery key first, or you may lose them.";
 pub const RECOVERY_REPLACES: &str = "Your old recovery key will stop working. An old copy of the server's data still opens with it.";
@@ -193,6 +195,8 @@ pub const START_OVER: &str = "Start over";
 pub const CLOCK_WRONG: &str = "This device's clock is wrong.";
 /// While signing this device out runs.
 pub const SIGNING_OUT_HERE: &str = "Signing out…";
+/// While the keys are deleted and it is not done yet.
+pub const KEYS_BEING_DELETED: &str = "Deleting this device's keys…";
 /// After a sign-out that left this device's keys where they are.
 pub const KEYS_KEPT: &str = "This device keeps its encryption keys.";
 /// For a server taken out of the app while this device keeps its keys.

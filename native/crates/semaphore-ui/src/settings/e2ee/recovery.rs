@@ -185,7 +185,7 @@ impl E2eeScreens {
                     }));
                 } else {
                     // Its dialog was closed: nobody will see it, so it is dropped in core too.
-                    self.cancel_draft(draft, cx);
+                    self.cancel_draft(draft, false, cx);
                 }
             }
             Err(answer) => {
@@ -200,9 +200,9 @@ impl E2eeScreens {
         cx.notify();
     }
 
-    pub(super) fn cancel_draft(&mut self, draft: u64, cx: &mut Context<Self>) {
+    pub(super) fn cancel_draft(&mut self, draft: u64, warn: bool, cx: &mut Context<Self>) {
         self.tap(
-            Pending::RecoveryCancel,
+            Pending::RecoveryCancel { warn },
             E2eeTap::RecoveryCancel { draft },
             cx,
         );
@@ -292,10 +292,11 @@ impl E2eeScreens {
     pub(super) fn confirmed(&mut self, answer: E2eeAnswer, waited: bool, cx: &mut Context<Self>) {
         use E2eeAnswer as A;
         if !waited {
-            // Closed while it ran, and the draft canceled with it: only news is said.
+            // Closed while it ran, and the draft canceled with it: only news is said. The key
+            // may be on all the same.
             match answer {
-                A::Taken | A::Stale | A::Mismatch => {}
-                A::Underway => self.say(words::RECOVERY_SENT, true, cx),
+                A::Stale | A::Mismatch => {}
+                A::Taken | A::Underway => self.say(words::RECOVERY_SENT, true, cx),
                 _ => self.say_answer(answer, cx),
             }
             return;
@@ -306,6 +307,7 @@ impl E2eeScreens {
             A::Stale => {
                 self.own = None;
                 self.say_answer(answer, cx);
+                self.say(words::RECOVERY_NOT_TURNED_ON, true, cx);
             }
             _ => {
                 if let Some(Own::Recovery(Stage::Check { line, busy, .. })) = &mut self.own {

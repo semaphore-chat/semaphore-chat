@@ -303,6 +303,7 @@ pub struct E2eeWords {
     pub recovery_some_missing: String,
     pub recovery_add_older: String,
     pub recovery_sent: String,
+    pub recovery_not_turned_on: String,
     pub recovery_older_first: String,
     pub some_not_sent: String,
     pub recovery_use: String,
@@ -338,6 +339,7 @@ pub struct E2eeWords {
     pub back: String,
     pub signing_out_here: String,
     pub keys_kept: String,
+    pub keys_being_deleted: String,
     pub remove_server_keeps_keys: String,
 }
 
@@ -386,6 +388,7 @@ pub fn e2ee_words() -> E2eeWords {
         recovery_some_missing: words::RECOVERY_SOME_MISSING.to_owned(),
         recovery_add_older: words::RECOVERY_ADD_OLDER.to_owned(),
         recovery_sent: words::RECOVERY_SENT.to_owned(),
+        recovery_not_turned_on: words::RECOVERY_NOT_TURNED_ON.to_owned(),
         recovery_older_first: words::RECOVERY_OLDER_FIRST.to_owned(),
         some_not_sent: words::SOME_NOT_SENT.to_owned(),
         recovery_use: words::RECOVERY_USE.to_owned(),
@@ -421,6 +424,7 @@ pub fn e2ee_words() -> E2eeWords {
         back: words::BACK.to_owned(),
         signing_out_here: words::SIGNING_OUT_HERE.to_owned(),
         keys_kept: words::KEYS_KEPT.to_owned(),
+        keys_being_deleted: words::KEYS_BEING_DELETED.to_owned(),
         remove_server_keeps_keys: words::REMOVE_SERVER_KEEPS_KEYS.to_owned(),
     }
 }

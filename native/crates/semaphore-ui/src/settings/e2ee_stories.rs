@@ -2,6 +2,7 @@
 
 use super::e2ee_fixtures::*;
 use super::{E2eeScreens, RemoveServerDialog, SignOutDialog};
+use crate::kit::{ToastRegion, ToastRequest, Toasts};
 use crate::stories::{Story, light_theme};
 use gpui_kit::*;
 use semaphore_core::e2ee::words;
@@ -135,6 +136,30 @@ fn signing_out(
 }
 
 const LONG_SERVER: &str = "The Board Game Society of the Northern Harbour and Surrounding Villages";
+
+struct Toasted(AnyView);
+
+impl Render for Toasted {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .relative()
+            .size_full()
+            .child(self.0.clone())
+            .child(ToastRegion::new())
+    }
+}
+
+fn not_turned_on(window: &mut Window, cx: &mut App) -> AnyView {
+    let page = page(no_key(false), cx);
+    let toasts = Toasts::for_window(window.window_handle());
+    let request = ToastRequest::new(words::RECOVERY_NOT_TURNED_ON)
+        .id("key-not-turned-on")
+        .danger();
+    cx.defer(move |cx| {
+        toasts.show(request, cx);
+    });
+    cx.new(|_| Toasted(page)).into()
+}
 
 pub(super) fn stories() -> Vec<Story> {
     macro_rules! story {
@@ -339,6 +364,10 @@ pub(super) fn stories() -> Vec<Story> {
                 screens.show_key_check(Some(E2eeAnswer::Underway), window, cx)
             })
         }),
+        // The key went off the screen by itself.
+        story!("key-not-turned-on", |_, window, cx| not_turned_on(
+            window, cx
+        )),
         story!("key-remove", |_, window, cx| {
             let view = key_on(E2eeRecoveryOlder::All, false);
             pressed(view, window, cx, |screens, _, cx| {
@@ -377,6 +406,20 @@ pub(super) fn stories() -> Vec<Story> {
                 dialog.failed(words::KEYS_NOT_DELETED, cx)
             })
         }),
+        story!("sign-out-deleting", |_, _, cx| {
+            signing_out(None, None, cx, |dialog, cx| dialog.deleting(false, cx))
+        }),
+        story!("sign-out-deleting-again-light", |_, _, cx| {
+            light_theme(cx);
+            signing_out(Some(LONG_SERVER), None, cx, |dialog, cx| {
+                dialog.deleting(true, cx)
+            })
+        }),
+        story!("remove-server-deleting", |_, _, cx| {
+            signing_out(None, Some(LONG_SERVER), cx, |dialog, cx| {
+                dialog.deleting(true, cx)
+            })
+        }),
         story!("remove-server-last", |_, _, cx| {
             signing_out(None, Some(LONG_SERVER), cx, |dialog, cx| {
                 dialog.ask(Some(words::LAST_DEVICE_WARNING), false, None, cx)
@@ -385,6 +428,11 @@ pub(super) fn stories() -> Vec<Story> {
         story!("remove-server-unreachable", |_, _, cx| {
             let dialog =
                 cx.new(|_| RemoveServerDialog::new("Board Game Society".into(), true).with_keys());
+            over(dialog.into(), cx)
+        }),
+        story!("remove-server-signed-out-keys-light", |_, _, cx| {
+            light_theme(cx);
+            let dialog = cx.new(|_| RemoveServerDialog::new(LONG_SERVER.into(), false).with_keys());
             over(dialog.into(), cx)
         }),
         // Starting over.

@@ -6,14 +6,36 @@
 use super::AppRoot;
 use gpui_kit::*;
 use semaphore_core::Core;
+use semaphore_core::e2ee::store::has_state_file;
 use semaphore_core::e2ee::words;
 use semaphore_core::model::{
     E2eeAnswer, E2eePhase, E2eeRecovery, E2eeSignOut, E2eeStopped, SessionState,
 };
-use semaphore_core::servers::ServerId;
+use semaphore_core::servers::{ServerId, ServerList};
 use semaphore_ui::kit::ToastRequest;
 use semaphore_ui::settings::{SignOutChoice, SignOutDialog, SignOutEvent};
 use std::sync::Arc;
+use std::time::Duration;
+
+/// How often a deletion that is not done yet is asked about.
+const DELETING_POLL: Duration = Duration::from_secs(2);
+/// When "Try again" is offered for one.
+const DELETING_RETRY: Duration = Duration::from_secs(30);
+
+/// Core deletes the keys and is not done: nothing else can be chosen, and the sign-out waits.
+struct Waiting {
+    /// What is sent again to hear how far it is.
+    choice: E2eeSignOut,
+    poll: Task<()>,
+    _offer: Task<()>,
+}
+
+#[cfg(test)]
+impl Leaving {
+    pub(super) fn waits_for_keys(&self) -> bool {
+        self.waiting.is_some()
+    }
+}
 
 pub(super) struct Leaving {
     pub(super) id: ServerId,
@@ -21,6 +43,11 @@ pub(super) struct Leaving {
     remove: bool,
     /// An answer to another one of these is dropped.
     number: u64,
+    /// The person was told that the keys stay: they are not asked about, only kept.
+    promised: bool,
+    waiting: Option<Waiting>,
+    /// Nothing is left to ask: a later answer is dropped.
+    gone: bool,
     pub(super) dialog: Entity<SignOutDialog>,
     _subscription: Subscription,
 }
@@ -42,6 +69,11 @@ fn warning_of(answer: E2eeAnswer, phase: E2eePhase) -> Option<&'static str> {
 
 impl AppRoot {
     pub(super) fn leaving_core(&self, id: &ServerId, cx: &App) -> Option<Arc<Core>> {
+        // A test's core, with an engine.
+        #[cfg(test)]
+        if let Some(core) = &self.core_for_leaving {
+            return Some(core.clone());
+        }
         self.server_root_of(id, cx)
             .and_then(|server| server.read(cx).core())
     }
@@ -59,11 +91,34 @@ impl AppRoot {
         })
     }
 
+    /// Whether this device keeps encryption keys or state for its account on this server. Also
+    /// without a session: the account is the one the list names, or the one signed out of here.
+    pub(super) fn keys_kept_for(&self, id: &ServerId, cx: &App) -> bool {
+        let server = self.server_root_of(id, cx);
+        let services = server.and_then(|server| server.read(cx).services.clone());
+        let (Some(services), Some(url)) = (services, self.url_of(id, cx)) else {
+            return false;
+        };
+        let user = match services.core.session() {
+            SessionState::SignedIn { me } => Some(me.id),
+            _ => {
+                let list = ServerList::load(&services.data_dir, None);
+                (list.servers.into_iter())
+                    .find(|entry| entry.id == *id)
+                    .and_then(|entry| entry.account)
+                    .map(|account| account.user_id)
+                    .or_else(|| self.signed_out_of.get(id).cloned())
+            }
+        };
+        user.is_some_and(|user| has_state_file(&services.data_dir, &url, &user))
+    }
+
     /// Asks core what signing out does, showing that it runs. Nothing while one is under way.
     pub(super) fn ask_to_leave(
         &mut self,
         id: ServerId,
         remove: bool,
+        promised: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -82,6 +137,7 @@ impl AppRoot {
                     };
                     this.leave_with(choice, window, cx);
                 }
+                SignOutEvent::Again => this.delete_again(window, cx),
                 // Nothing was changed.
                 SignOutEvent::Cancel => this.leaving = None,
             }
@@ -92,10 +148,17 @@ impl AppRoot {
             id,
             remove,
             number: self.leaves,
+            promised,
+            waiting: None,
+            gone: false,
             dialog,
             _subscription: subscription,
         });
-        self.leave_with(E2eeSignOut::Ask, window, cx);
+        let first = match promised {
+            true => E2eeSignOut::Keep,
+            false => E2eeSignOut::Ask,
+        };
+        self.leave_with(first, window, cx);
         cx.notify();
     }
 
@@ -116,7 +179,9 @@ impl AppRoot {
             asked.push(choice);
             return;
         }
-        let core = services.core.clone();
+        let Some(core) = self.leaving_core(&id, cx) else {
+            return;
+        };
         services.exec.run(
             window,
             cx,
@@ -134,20 +199,51 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(leaving) = self.leaving.as_ref().filter(|l| l.number == number) else {
+        let Some(leaving) = (self.leaving.as_ref()).filter(|l| l.number == number && !l.gone)
+        else {
             return;
         };
         let (id, remove, dialog) = (leaving.id.clone(), leaving.remove, leaving.dialog.clone());
+        let (promised, waiting) = (leaving.promised, leaving.waiting.is_some());
         let core = self.leaving_core(&id, cx);
         // The server ended the session meanwhile: there is nothing left to ask.
-        let over = core
-            .as_ref()
-            .is_none_or(|core| matches!(core.session(), SessionState::SignedOut));
+        let over = self.session_over(&id, cx);
         let done = matches!(answer, E2eeAnswer::Taken | E2eeAnswer::KeptKeys);
-        if done || over {
-            let kept =
-                answer == E2eeAnswer::KeptKeys || (remove && done && choice == E2eeSignOut::Keep);
+        // Keep deletes nothing, whatever it answers.
+        if promised {
+            self.leave_now(id, remove, true, window, cx);
+            return;
+        }
+        if waiting {
+            if done || over {
+                let kept = answer == E2eeAnswer::KeptKeys;
+                self.leave_now(id, remove, kept, window, cx);
+            } else {
+                self.poll_later(window, cx);
+            }
+            return;
+        }
+        if done {
+            let kept = answer == E2eeAnswer::KeptKeys || (remove && choice == E2eeSignOut::Keep);
             self.leave_now(id, remove, kept, window, cx);
+            return;
+        }
+        // Core goes on by itself: the keys are as good as gone.
+        if answer == E2eeAnswer::Underway && choice != E2eeSignOut::Keep {
+            if over {
+                self.leave_now(id, remove, false, window, cx);
+            } else {
+                self.wait_for_keys(choice, window, cx);
+            }
+            return;
+        }
+        // Nothing was changed, and the session is over: it is said what became of the keys.
+        if over {
+            let delete = choice == E2eeSignOut::Delete;
+            if delete {
+                self.say_keys_not_deleted(&id, cx);
+            }
+            self.leave_now(id, remove, !delete, window, cx);
             return;
         }
         match choice {
@@ -174,6 +270,101 @@ impl AppRoot {
         cx.notify();
     }
 
+    fn session_over(&self, id: &ServerId, cx: &App) -> bool {
+        self.leaving_core(id, cx)
+            .is_none_or(|core| matches!(core.session(), SessionState::SignedOut))
+    }
+
+    fn wait_for_keys(&mut self, choice: E2eeSignOut, window: &mut Window, cx: &mut Context<Self>) {
+        let offer = self.offer_again(window, cx);
+        let Some(leaving) = &mut self.leaving else {
+            return;
+        };
+        leaving.waiting = Some(Waiting {
+            choice,
+            poll: Task::ready(()),
+            _offer: offer,
+        });
+        leaving
+            .dialog
+            .update(cx, |dialog, cx| dialog.deleting(false, cx));
+        self.poll_later(window, cx);
+        cx.notify();
+    }
+
+    fn offer_again(&self, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(DELETING_RETRY).await;
+            this.update(cx, |this, cx| {
+                if let Some(leaving) = this.leaving.as_ref().filter(|l| l.waiting.is_some()) {
+                    leaving
+                        .dialog
+                        .update(cx, |dialog, cx| dialog.deleting(true, cx));
+                }
+            })
+            .ok();
+        })
+    }
+
+    fn poll_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let task = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(DELETING_POLL).await;
+            this.update_in(cx, |this, window, cx| {
+                let Some(leaving) = &this.leaving else {
+                    return;
+                };
+                let (id, remove) = (leaving.id.clone(), leaving.remove);
+                let Some(choice) = leaving.waiting.as_ref().map(|waiting| waiting.choice) else {
+                    return;
+                };
+                // A session that ended takes no tap.
+                if this.session_over(&id, cx) {
+                    this.leave_now(id, remove, false, window, cx);
+                } else {
+                    this.leave_with(choice, window, cx);
+                }
+            })
+            .ok();
+        });
+        if let Some(waiting) = self.leaving.as_mut().and_then(|l| l.waiting.as_mut()) {
+            waiting.poll = task;
+        }
+    }
+
+    /// "Try again": core takes the deletion up where it stopped.
+    fn delete_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let offer = self.offer_again(window, cx);
+        let Some(leaving) = &mut self.leaving else {
+            return;
+        };
+        let Some(waiting) = &mut leaving.waiting else {
+            return;
+        };
+        *waiting = Waiting {
+            choice: E2eeSignOut::Delete,
+            poll: Task::ready(()),
+            _offer: offer,
+        };
+        leaving
+            .dialog
+            .update(cx, |dialog, cx| dialog.deleting(false, cx));
+        self.leave_with(E2eeSignOut::Delete, window, cx);
+    }
+
+    fn say_keys_not_deleted(&self, id: &ServerId, cx: &mut Context<Self>) {
+        let text = match self.has_several().then(|| self.server_name(id, cx)) {
+            Some(name) => format!("{name}: {}", words::KEYS_NOT_DELETED),
+            None => words::KEYS_NOT_DELETED.to_owned(),
+        };
+        let request = ToastRequest::new(text)
+            .id(format!("e2ee-keys-kept-{id:?}"))
+            .danger();
+        let toasts = self.toasts();
+        cx.defer(move |cx| {
+            toasts.show(request, cx);
+        });
+    }
+
     /// Nothing is left to ask. `kept`: this device's keys stayed, which is said.
     fn leave_now(
         &mut self,
@@ -187,7 +378,9 @@ impl AppRoot {
         let said = id.clone();
         if remove {
             // Its progress stays up until the server is gone, so nothing else starts meanwhile.
-            if let Some(leaving) = &self.leaving {
+            if let Some(leaving) = &mut self.leaving {
+                leaving.gone = true;
+                leaving.waiting = None;
                 leaving.dialog.update(cx, |dialog, cx| dialog.running(cx));
             }
             self.remove_now(id, window, cx);

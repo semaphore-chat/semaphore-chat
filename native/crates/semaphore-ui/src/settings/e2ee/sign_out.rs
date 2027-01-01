@@ -21,6 +21,8 @@ pub enum SignOutChoice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignOutEvent {
     Choose(SignOutChoice),
+    /// "Try again", while the keys are being deleted.
+    Again,
     Cancel,
 }
 
@@ -42,7 +44,9 @@ pub struct SignOutDialog {
     server: Option<SharedString>,
     /// The server that is being removed.
     removing: Option<SharedString>,
-    /// `None`: core is still deciding.
+    /// The keys are being deleted and it is not done, with whether "Try again" is offered.
+    deleting: Option<bool>,
+    /// `None`: core is still deciding, or the keys are being deleted.
     asked: Option<Asked>,
     asked_so_far: u32,
     /// Whether the press now held may count. `None` without one, as with a click from assistive
@@ -57,6 +61,7 @@ impl SignOutDialog {
         Self {
             server: server.map(SharedString::from),
             removing: removing.map(SharedString::from),
+            deleting: None,
             asked: None,
             asked_so_far: 0,
             began: None,
@@ -71,6 +76,7 @@ impl SignOutDialog {
         line: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
+        self.deleting = None;
         self.asked_so_far += 1;
         self.asked = Some(Asked {
             warning,
@@ -85,6 +91,14 @@ impl SignOutDialog {
     /// Back to progress: nothing is left to ask, and what follows takes a moment.
     pub fn running(&mut self, cx: &mut Context<Self>) {
         self.asked = None;
+        self.deleting = None;
+        cx.notify();
+    }
+
+    /// The keys are being deleted and it is not done: nothing else can be chosen anymore.
+    pub fn deleting(&mut self, try_again: bool, cx: &mut Context<Self>) {
+        self.asked = None;
+        self.deleting = Some(try_again);
         cx.notify();
     }
 
@@ -166,6 +180,33 @@ impl Render for SignOutDialog {
             (Some(server), None) => dialog.description(server.clone()),
             _ => dialog,
         };
+        if let Some(try_again) = self.deleting {
+            let body = column().child(
+                div()
+                    .id("sign-out-deleting")
+                    .test_support()
+                    .role(Role::ProgressIndicator)
+                    .aria_label(words::KEYS_BEING_DELETED)
+                    .flex()
+                    .flex_col()
+                    .gap(spacing(1.))
+                    .child(crate::kit::text(
+                        crate::kit::Variant::Body2,
+                        words::KEYS_BEING_DELETED,
+                    ))
+                    .child(Skeleton::text("sign-out-deleting-lines", 2)),
+            );
+            let again = try_again.then(|| {
+                Button::new("sign-out-again", words::TRY_AGAIN)
+                    .soft()
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SignOutEvent::Again)))
+            });
+            let mut dialog = named(Dialog::new("e2ee-deleting", title)).body(body);
+            if let Some(again) = again {
+                dialog = dialog.action(again);
+            }
+            return dialog.into_any_element();
+        }
         let Some(asked) = &self.asked else {
             let body = column().child(
                 div()
