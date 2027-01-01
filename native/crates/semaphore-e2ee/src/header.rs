@@ -63,10 +63,8 @@ pub struct HeaderContext<'a> {
 
 /// What a header's own bytes say, with its key ref: [`Header::read_outer`].
 ///
-/// It vouches for nothing. No list is looked at and no signature is checked, so anyone can make
-/// these bytes and name any writer in them. It is enough to open a sealed sending key and to seal
-/// it again for a device. Who wrote a message is checked where the message is read, with
-/// [`Header::read`].
+/// Only the shape is checked. Use [`Header::read`] wherever the writer matters. It is enough to
+/// open a sealed sending key and to seal it again for a device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeaderOuter {
     key_ref: Hash,
