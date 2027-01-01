@@ -460,6 +460,10 @@ async fn the_wait_the_server_asks_for_is_kept() {
         until("asked again", || server.count(op) == 2).await;
         assert!(refused.elapsed() >= Duration::from_secs(39), "{op}");
         all_sent(&server, &a, &b, 5).await;
+        // The page is kept while it waits: only the refused request is made again.
+        let calls = ["missing", "keys", "seals"].map(|op| server.count(op));
+        let once_more = ["missing", "keys", "seals"].map(|other| 1 + usize::from(other == op));
+        assert_eq!(calls, once_more, "{op}");
     }
 }
 

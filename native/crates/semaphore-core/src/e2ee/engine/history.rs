@@ -151,26 +151,32 @@ impl Run<'_> {
         {
             return false;
         }
-        // A task that is gone, waits for its pause or may not be served now is let go of.
+        // A task that is gone, or may not be served now, is let go of. One that waits for its
+        // pause keeps its page, unless another can be worked on meanwhile.
         let stays = self.history.work.as_ref().is_some_and(|work| {
             let goal = &work.goal;
             goal.task.is_none_or(|task| self.has_task(task))
-                && self.retries.due(goal.retry_key())
                 && self.hand_over(&goal.target).is_some()
         });
-        if !stays {
-            self.history.work = self.next_goal().map(|goal| {
-                let mark = self
-                    .device
-                    .as_ref()
-                    .and_then(|device| device.history_mark(&goal.target, goal.task?));
-                Work {
-                    goal,
-                    before: mark,
-                    page: None,
-                    gone: false,
+        let due = (self.history.work.as_ref())
+            .is_some_and(|work| self.retries.due(work.goal.retry_key()));
+        if !stays || !due {
+            match self.next_goal() {
+                Some(goal) => {
+                    let before = self
+                        .device
+                        .as_ref()
+                        .and_then(|device| device.history_mark(&goal.target, goal.task?));
+                    self.history.work = Some(Work {
+                        goal,
+                        before,
+                        page: None,
+                        gone: false,
+                    });
                 }
-            });
+                None if stays => return false,
+                None => self.history.work = None,
+            }
         }
         let Some(work) = &mut self.history.work else {
             return false;
