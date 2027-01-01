@@ -58,6 +58,19 @@ pub const SEE_DEVICES: &str = "See my devices";
 /// In place of [`CANT_BE_BROUGHT_BACK`] for someone with a recovery key.
 pub const RECOVERY_LOST_TOO: &str = "If you start over, your recovery key stops working and your encrypted messages can't be brought back.";
 
+pub const RECOVERY_USE: &str = "Use your recovery key";
+pub const RECOVERY_TYPE: &str = "Type your recovery key";
+pub const RECOVERY_TYPO: &str = "That isn't a recovery key. Check for typos.";
+pub const RECOVERY_REPLACED: &str = "This recovery key was replaced or belongs to another account.";
+pub const RECOVERY_FULL: &str =
+    "You already have 10 devices. Choose one you no longer have to remove it.";
+pub const OLDER_COMING: &str = "Bringing your older messages back…";
+pub const OLDER_TYPE_AGAIN: &str =
+    "Some older messages aren't here yet. Type your recovery key again to get them.";
+pub const OLDER_BACK: &str =
+    "Your older messages are back. Remove devices you no longer have in Settings, Sessions.";
+pub const OLDER_SOME_MISSING: &str = "Some messages couldn't be opened.";
+
 pub const NEW_DEVICE: &str = "A new device";
 pub const SIGNED_IN_NOW: &str = "Signed in just now";
 pub const YES_WARNING: &str =

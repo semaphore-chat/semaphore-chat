@@ -67,7 +67,7 @@ impl Drafts {
     }
 
     /// The draft that was sent and is not settled.
-    fn sent(&self) -> Option<u64> {
+    pub(super) fn sent(&self) -> Option<u64> {
         let draft = self.draft.as_ref().filter(|draft| draft.sent)?;
         Some(draft.number)
     }
@@ -145,7 +145,7 @@ fn not_done(unknown: bool) -> E2eeAnswer {
 
 impl Run<'_> {
     /// The recovery key on my accepted list.
-    fn recovery_on_list(&self) -> Option<String> {
+    pub(super) fn recovery_on_list(&self) -> Option<String> {
         let mut found = None;
         for entry in &newest_own(&self.device.as_ref()?.state)?.entries {
             if entry.role != Role::Recovery {
@@ -256,6 +256,10 @@ impl Run<'_> {
         }
         if !self.may_change_recovery() {
             return E2eeAnswer::Doubt;
+        }
+        // The key in use stays the list's until its work is done.
+        if self.recovering.is_some() {
+            return E2eeAnswer::Underway;
         }
         let Some(user) = user_id(self.who.user()) else {
             return E2eeAnswer::Failed;
@@ -615,15 +619,18 @@ mod tests {
     #[test]
     fn debug_text_says_nothing_of_the_draft() {
         let key = RecoveryKey::new(&mut |out: &mut [u8]| out.fill(7));
-        let mut drafts = Drafts::default();
-        drafts.draft = Some(Box::new(Draft {
+        let draft = Draft {
             number: 1,
             key,
             replaces: Some("old".into()),
             id: "new".into(),
             sent: true,
             refused: false,
-        }));
+        };
+        let drafts = Drafts {
+            draft: Some(Box::new(draft)),
+            ..Drafts::default()
+        };
         assert_eq!(format!("{drafts:?}"), "Recovery(..)");
     }
 }

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
+use semaphore_e2ee::RecoveryKey;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 use zeroize::Zeroizing;
@@ -95,6 +96,11 @@ pub(crate) enum Tap {
     RecoveryConfirm {
         draft: u64,
         typed: Zeroizing<String>,
+    },
+    /// The typed key, read already. It is wiped when this is dropped.
+    Recover {
+        key: Box<RecoveryKey>,
+        remove: Option<String>,
     },
     RecoveryLater,
     RecoveryRemove {
@@ -236,6 +242,30 @@ impl Core {
             state.e2ee.wake();
             answer
         })
+    }
+
+    /// "Use your recovery key", on a waiting device and on a listed one that lacks older
+    /// messages. [`E2eeAnswer::Taken`] once this device is on my list; the older messages then
+    /// come by themselves, and [`E2eeView::older`] says how far that is.
+    /// [`E2eeAnswer::Typo`]: not a recovery key. [`E2eeAnswer::Replaced`]: not the one on my
+    /// list. [`E2eeAnswer::Full`]: 10 devices, so call again with the id of one to take off as
+    /// `remove`, which is [`E2eeAnswer::Stale`] unless it is an app device on the list.
+    /// [`E2eeAnswer::Underway`]: the server's answer is not known, or a new recovery key that
+    /// was sent is not settled; the view says how it went.
+    ///
+    /// [`E2eeView::older`]: crate::model::E2eeView::older
+    pub async fn e2ee_recover(
+        &self,
+        typed: Zeroizing<String>,
+        remove: Option<String>,
+    ) -> E2eeAnswer {
+        let Ok(key) = RecoveryKey::read(&typed) else {
+            return E2eeAnswer::Typo;
+        };
+        drop(typed);
+        let key = Box::new(key);
+        self.e2ee_tap(Tap::Recover { key, remove }, E2eeAnswer::Failed)
+            .await
     }
 
     /// "Later": the offer of a recovery key does not come back.

@@ -25,6 +25,20 @@ pub struct E2eeView {
     pub can_retry: bool,
     /// Where my recovery key stands. It is not one of `devices`.
     pub recovery: E2eeRecovery,
+    /// The older messages of this device itself; `None`: nothing to say.
+    pub older: Option<E2eeOlder>,
+}
+
+/// Where this device stands with the older messages a recovery key brings back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2eeOlder {
+    /// Some are not here: "Some older messages aren't here yet. Type your recovery key again to
+    /// get them."
+    NeedsRecoveryKey,
+    /// They are arriving.
+    ComingBack,
+    /// They are here, but for the ones that could not be opened if `some_missing`.
+    Back { some_missing: bool },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -204,6 +218,10 @@ pub enum E2eeAnswer {
     ClockWrong,
     /// The groups typed are not the key's last two.
     Mismatch,
+    /// What was typed is not a recovery key.
+    Typo,
+    /// The recovery key typed is not the one on my list.
+    Replaced,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

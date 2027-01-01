@@ -261,6 +261,17 @@ struct FileText {
     /// "Later" was said to the offer of a recovery key.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     recovery_later: bool,
+    /// Older messages are still to be sealed to this device itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reseal: Option<Reseal>,
+}
+
+/// What the older messages this device lacks are opened with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Reseal {
+    /// The recovery key, which has to be typed: it is not stored.
+    Recovery,
 }
 
 /// Where the last page of one task's keys ended.
@@ -297,6 +308,7 @@ pub struct Device {
     history: BTreeMap<String, HistoryMark>,
     older: BTreeMap<String, bool>,
     recovery_later: bool,
+    reseal: Option<Reseal>,
     /// The secret store answered with something this build reads, or with nothing.
     secret_read: bool,
     secret: Option<Secret>,
@@ -376,6 +388,15 @@ impl Device {
         self.older.insert(target.to_owned(), missing);
     }
 
+    pub(crate) fn reseal(&self) -> Option<Reseal> {
+        self.reseal
+    }
+
+    /// Nothing is stored until [`save`] is carried out.
+    pub(crate) fn set_reseal(&mut self, reseal: Option<Reseal>) {
+        self.reseal = reseal;
+    }
+
     pub(crate) fn recovery_later(&self) -> bool {
         self.recovery_later
     }
@@ -424,6 +445,7 @@ impl Device {
             history: self.history.clone(),
             older: self.older.clone(),
             recovery_later: self.recovery_later,
+            reseal: self.reseal,
         })
         .expect("strings and numbers");
         Write::File { text, expect }
@@ -455,6 +477,7 @@ pub struct StoredFile {
     history: BTreeMap<String, HistoryMark>,
     older: BTreeMap<String, bool>,
     recovery_later: bool,
+    reseal: Option<Reseal>,
 }
 
 impl fmt::Debug for StoredFile {
@@ -496,6 +519,7 @@ pub fn read_file(
         history: file.history,
         older: file.older,
         recovery_later: file.recovery_later,
+        reseal: file.reseal,
     }))
 }
 
@@ -602,6 +626,7 @@ pub fn open(
         history: file.history,
         older: file.older,
         recovery_later: file.recovery_later,
+        reseal: file.reseal,
         secret_read: secret.is_ok(),
         secret: None,
     };
@@ -664,6 +689,7 @@ fn finish_first(who: &Account, secret: Secret) -> Opening {
         history: BTreeMap::new(),
         older: BTreeMap::new(),
         recovery_later: false,
+        reseal: None,
         secret_read: true,
         secret: None,
     };
@@ -757,6 +783,7 @@ pub fn new_keys(
         history: BTreeMap::new(),
         older: BTreeMap::new(),
         recovery_later: current.is_some_and(|device| device.recovery_later),
+        reseal: None,
         secret_read: true,
         secret: None,
     };

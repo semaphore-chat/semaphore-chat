@@ -1,5 +1,8 @@
-//! Older messages for another device: the sending keys it has no seal of are listed, opened here
-//! and sealed to it, newest first, a page at a time.
+//! Older messages: the sending keys a device has no seal of are listed, opened here and sealed
+//! to it, newest first, a page at a time. For another device they are opened with this device's
+//! keys, as the rules' task asks. For this device itself they are opened with a typed recovery
+//! key; that work has no task, so where it is stays in memory, and it starts from the newest
+//! again when the key is typed again: what was posted is no longer listed.
 //!
 //! One request is under way at a time, and everything else goes first. A page is listed, read in
 //! parts, each sealed as it arrives, and posted; then where it ended is stored. A request given
@@ -22,6 +25,7 @@ use semaphore_e2ee::{DeviceId, Header, List, SealSecret, base64url, from_base64u
 use semaphore_wire::types as wire;
 use tokio::time::Instant;
 
+use super::devices::id_text as device_id_text;
 use super::{Answered, Refusal, RetryKey, Run, answered, device_todo, give_way, refusal, user_id};
 use crate::backend::E2eeCallError;
 use crate::e2ee::account;
@@ -44,6 +48,8 @@ const EMPTY_PAUSE: Duration = Duration::from_secs(5);
 enum Opener {
     /// This device's seal key, and those it keeps from earlier.
     Mine,
+    /// The recovery key in use.
+    Recovery,
 }
 
 /// Whom to serve, and how.
@@ -155,8 +161,33 @@ impl Run<'_> {
         state.may_hand_over(&head, target).then_some((list, head))
     }
 
-    /// The first task that can be worked on now.
+    /// [`Self::hand_over`], and for this device itself only while the typed key is my list's.
+    fn serves(&self, target: &str, opener: Opener) -> Option<(&List, Head)> {
+        match opener {
+            Opener::Recovery if !self.may_bring_back(target) => None,
+            _ => self.hand_over(target),
+        }
+    }
+
+    /// What this device itself lacks comes before what others do: it can only pass on what it
+    /// has.
+    fn own_goal(&self) -> Option<Goal> {
+        let device = self.device.as_ref()?;
+        device.reseal()?;
+        let goal = Goal {
+            target: device.state.own().device.clone(),
+            opener: Opener::Recovery,
+            task: None,
+        };
+        (self.retries.due(goal.retry_key()) && self.serves(&goal.target, goal.opener).is_some())
+            .then_some(goal)
+    }
+
+    /// The first work that can be done now.
     fn next_goal(&self) -> Option<Goal> {
+        if let Some(goal) = self.own_goal() {
+            return Some(goal);
+        }
         device_todo(&self.device).iter().find_map(|task| {
             let Action::SealHistory { device } = &task.action else {
                 return None;
@@ -184,7 +215,7 @@ impl Run<'_> {
         let stays = self.history.work.as_ref().is_some_and(|work| {
             let goal = &work.goal;
             goal.task.is_none_or(|task| self.has_task(task))
-                && self.hand_over(&goal.target).is_some()
+                && self.serves(&goal.target, goal.opener).is_some()
         });
         let due = (self.history.work.as_ref())
             .is_some_and(|work| self.retries.due(work.goal.retry_key()));
@@ -216,7 +247,7 @@ impl Run<'_> {
         let Some(work) = &mut self.history.work else {
             return false;
         };
-        let target = work.goal.target.clone();
+        let (target, opener) = (work.goal.target.clone(), work.goal.opener);
         let (backend, session) = (self.backend.clone(), self.key.session.clone());
         let Some(page) = &work.page else {
             let before = work.before.clone();
@@ -239,7 +270,7 @@ impl Run<'_> {
         let made_on = page.head.clone();
         let seals = page.seals.clone();
         // Sealed on a list that has moved: the page is done again on the one there is now.
-        let current = self.hand_over(&target).map(|(_, head)| head);
+        let current = self.serves(&target, opener).map(|(_, head)| head);
         if current != made_on {
             if let Some(work) = &mut self.history.work {
                 work.page = None;
@@ -389,7 +420,7 @@ impl Run<'_> {
         let (target, opener) = (work.goal.target.clone(), work.goal.opener);
         let secrets = self.openers(opener);
         let mut seals = Vec::new();
-        let Some((list, head)) = self.hand_over(&target) else {
+        let Some((list, head)) = self.serves(&target, opener) else {
             self.history.work = None;
             return;
         };
@@ -444,6 +475,14 @@ impl Run<'_> {
             return Vec::new();
         };
         match opener {
+            Opener::Recovery => (self.recovering.as_ref())
+                .zip(user_id(self.who.user()))
+                .map(|(held, user)| {
+                    let id = device_id_text(&held.key.signing_key(user).public());
+                    (id, held.key.seal_secret(user))
+                })
+                .into_iter()
+                .collect(),
             Opener::Mine => device
                 .keys()
                 .map(|pair| (pair.device(), pair.seal_secret()))
@@ -537,6 +576,10 @@ impl Run<'_> {
         let Some(work) = self.history.work.take() else {
             return;
         };
+        if let Opener::Recovery = work.goal.opener {
+            self.recovered(work.missing).await;
+            return;
+        }
         let (Some(task), Some(mut next)) = (task, self.device.clone()) else {
             return;
         };

@@ -121,6 +121,7 @@ impl Run<'_> {
                 let result = self.sign_out(choice, &claim).await;
                 if matches!(result, E2eeAnswer::Taken | E2eeAnswer::KeptKeys) {
                     self.core.read(|state| state.e2ee.recovery().clear());
+                    self.drop_recovery();
                 }
                 result
             }
@@ -128,6 +129,7 @@ impl Run<'_> {
             Tap::RecoveryConfirm { draft, typed } => {
                 self.recovery_confirm(draft, typed, &claim).await
             }
+            Tap::Recover { key, remove } => self.recover(key, remove, &claim).await,
             Tap::RecoveryLater => self.recovery_later(&claim).await,
             Tap::RecoveryRemove { id } => self.recovery_remove(id, &claim).await,
             Tap::StartOver { password } => self.start_over(password, &claim).await,

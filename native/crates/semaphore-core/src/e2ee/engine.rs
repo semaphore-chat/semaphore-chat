@@ -12,6 +12,7 @@
 //! - `devices`: my other devices. Who waits, letting one in, notes, sessions, leaving.
 //! - `history`: older messages for another device, a request at a time and after everything else.
 //! - `recovery`: making my recovery key and taking it off.
+//! - `recover`: coming back with a typed recovery key.
 //! - `taps`: what a person tapped. One at a time; a call under way for a task is given up for it,
 //!   which is as if its answer were lost.
 //!
@@ -58,6 +59,7 @@ const END_LIMIT: Duration = Duration::from_secs(30);
 
 mod devices;
 mod history;
+mod recover;
 mod recovery;
 mod taps;
 
@@ -82,7 +84,7 @@ enum RetryKey {
     Sync,
     SignIn,
     Sessions,
-    /// Older keys that are sent without a task of the rules.
+    /// Older keys for this device, which no task of the rules asks for.
     Reseal,
     /// The post of a recovery key whose answer is not known.
     Recovery,
@@ -527,6 +529,8 @@ struct Run<'a> {
     retries: Retries,
     server: Option<Pending<Answered>>,
     history: history::History,
+    /// The typed recovery key, while older messages are brought back with it.
+    recovering: Option<recover::Recovering>,
     /// Until when the server asked not to be sent a recovery key again.
     recovery_wait: Option<Instant>,
     secret: Option<Pending<Kept>>,
@@ -1521,6 +1525,7 @@ impl Run<'_> {
     fn publish(&mut self) -> Option<Instant> {
         self.track();
         self.drop_stale_draft();
+        self.drop_stale_recovery();
         let mut view = self.view();
         let now_ms = self.core.now_ms();
         let (question, notices, due) = self.core.read(|state| {
@@ -1723,6 +1728,7 @@ impl Run<'_> {
         }
         E2eeView {
             recovery: self.recovery_view(phase),
+            older: self.older_view(phase),
             phase,
             device_id: Some(own.device.clone()),
             devices,
@@ -2035,6 +2041,7 @@ impl Core {
             retries: Retries::default(),
             server: None,
             history: history::History::default(),
+            recovering: None,
             recovery_wait: None,
             secret: None,
         }

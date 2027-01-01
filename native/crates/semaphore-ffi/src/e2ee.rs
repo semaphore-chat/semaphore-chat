@@ -7,9 +7,9 @@
 use crate::{Abandoned, SemaphoreCore};
 use semaphore_core::e2ee::{question, words};
 use semaphore_core::model::{
-    E2eeAnswer, E2eeAsk, E2eeBusy, E2eeDevice, E2eeNotice, E2eePhase, E2eeQuestion, E2eeRecovery,
-    E2eeRecoveryMade as Made, E2eeRecoveryOlder, E2eeRole, E2eeSignOut, E2eeStep, E2eeStopped,
-    E2eeUnavailable, E2eeView, E2eeWaiting, RecoveryText,
+    E2eeAnswer, E2eeAsk, E2eeBusy, E2eeDevice, E2eeNotice, E2eeOlder, E2eePhase, E2eeQuestion,
+    E2eeRecovery, E2eeRecoveryMade as Made, E2eeRecoveryOlder, E2eeRole, E2eeSignOut, E2eeStep,
+    E2eeStopped, E2eeUnavailable, E2eeView, E2eeWaiting, RecoveryText,
 };
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -90,6 +90,15 @@ pub enum E2eeAnswer {
     WrongPassword,
     ClockWrong,
     Mismatch,
+    Typo,
+    Replaced,
+}
+
+#[uniffi::remote(Enum)]
+pub enum E2eeOlder {
+    NeedsRecoveryKey,
+    ComingBack,
+    Back { some_missing: bool },
 }
 
 #[uniffi::remote(Enum)]
@@ -232,6 +241,7 @@ pub struct E2eeView {
     pub line: Option<String>,
     pub can_retry: bool,
     pub recovery: E2eeRecovery,
+    pub older: Option<E2eeOlder>,
 }
 
 /// The fixed words of Settings' rows, signing out and starting over.
@@ -280,6 +290,15 @@ pub struct E2eeWords {
     pub recovery_add_older: String,
     pub recovery_sent: String,
     pub some_not_sent: String,
+    pub recovery_use: String,
+    pub recovery_type: String,
+    pub recovery_typo: String,
+    pub recovery_replaced: String,
+    pub recovery_full: String,
+    pub older_coming: String,
+    pub older_type_again: String,
+    pub older_back: String,
+    pub older_some_missing: String,
 }
 
 #[uniffi::export]
@@ -328,6 +347,15 @@ pub fn e2ee_words() -> E2eeWords {
         recovery_add_older: words::RECOVERY_ADD_OLDER.to_owned(),
         recovery_sent: words::RECOVERY_SENT.to_owned(),
         some_not_sent: words::SOME_NOT_SENT.to_owned(),
+        recovery_use: words::RECOVERY_USE.to_owned(),
+        recovery_type: words::RECOVERY_TYPE.to_owned(),
+        recovery_typo: words::RECOVERY_TYPO.to_owned(),
+        recovery_replaced: words::RECOVERY_REPLACED.to_owned(),
+        recovery_full: words::RECOVERY_FULL.to_owned(),
+        older_coming: words::OLDER_COMING.to_owned(),
+        older_type_again: words::OLDER_TYPE_AGAIN.to_owned(),
+        older_back: words::OLDER_BACK.to_owned(),
+        older_some_missing: words::OLDER_SOME_MISSING.to_owned(),
     }
 }
 
@@ -437,6 +465,14 @@ impl SemaphoreCore {
     pub async fn e2ee_recovery_confirm(&self, draft: u64, last_groups: String) -> E2eeAnswer {
         let typed = last_groups.into();
         self.run(move |core| async move { core.e2ee_recovery_confirm(draft, typed).await })
+            .await
+    }
+
+    /// `typed` is what the person typed, as it is. `remove`: the id of a device to take off, after
+    /// `Full`. See `semaphore_core::Core::e2ee_recover`.
+    pub async fn e2ee_recover(&self, typed: String, remove: Option<String>) -> E2eeAnswer {
+        let typed = typed.into();
+        self.run(move |core| async move { core.e2ee_recover(typed, remove).await })
             .await
     }
 
