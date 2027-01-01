@@ -2,7 +2,7 @@
 //! (`frontend/src/data/e2eeDeviceWords.ts`), with the lines only a browser needs replaced by the
 //! apps' own.
 
-use crate::model::{E2eePhase, E2eeStopped, E2eeUnavailable};
+use crate::model::{E2eeAnswer, E2eePhase, E2eeStopped, E2eeUnavailable};
 
 pub const QUESTION_TITLE: &str = "New sign-in. Is this you?";
 // Older messages
@@ -70,7 +70,7 @@ pub const OLDER_COMING: &str = "Bringing your older messages back…";
 pub const OLDER_TYPE_AGAIN: &str =
     "Some older messages aren't here yet. Type your recovery key again to get them.";
 pub const OLDER_BACK: &str =
-    "Your older messages are back. Remove devices you no longer have in Settings, Sessions.";
+    "Your older messages are back. Remove devices you no longer have from the list below.";
 pub const OLDER_SOME_MISSING: &str = "Some messages couldn't be opened.";
 
 pub const NEW_DEVICE: &str = "A new device";
@@ -134,6 +134,44 @@ pub const OLDER_MOVING: &str = "Older messages are still being moved to this dev
 pub const OLDER_MOVE_WAITS: &str = "This is this device before it was set up again. It still holds older messages, so choose another one.";
 pub const RECOVERY_NOT_READY: &str =
     "Your recovery key isn't ready yet. Some older messages would be lost.";
+
+// Taps and their dialogs
+/// What the person saw is no longer so.
+pub const CHANGED: &str = "This changed in the meantime. Check again.";
+pub const WRONG_PASSWORD: &str = "Wrong password";
+pub const SIGNED_OUT_SOME_LISTED: &str =
+    "Signed out the other devices. They are still on your device list.";
+pub const TRY_AGAIN: &str = "Try again";
+pub const CANCEL: &str = "Cancel";
+pub const PASSWORD: &str = "Password";
+pub const CHECKING: &str = "Checking";
+
+/// What an answer to a tap says. `None`: it was done, and the screen shows it.
+pub fn answer_line(answer: E2eeAnswer) -> Option<&'static str> {
+    use E2eeAnswer as A;
+    Some(match answer {
+        A::Taken | A::NeedsProof { .. } => return None,
+        A::Stale => CHANGED,
+        A::Doubt => DOUBT,
+        A::Full => FULL,
+        A::Failed | A::LastDevice | A::SendingHistory | A::KeptKeys => FAILED,
+        A::SessionOnly => DENIED_LISTED,
+        A::Underway => STILL_TRYING,
+        A::WrongPassword => WRONG_PASSWORD,
+        A::ClockWrong => CLOCK_WRONG,
+        A::Mismatch => RECOVERY_MISMATCH,
+        A::Typo => RECOVERY_TYPO,
+        A::Replaced => RECOVERY_REPLACED,
+        A::StartOverInBrowser => START_OVER_IN_BROWSER,
+        A::StillMoving => OLDER_MOVING,
+    })
+}
+
+/// Whether `typed` reads as no recovery key, before it is handed to
+/// [`Core::e2ee_recover`](crate::Core::e2ee_recover): a typo stays in the field to be mended.
+pub fn is_typo(typed: &str) -> bool {
+    semaphore_e2ee::RecoveryKey::read(typed).is_err()
+}
 
 // Signing out and starting over
 pub const MAY_HOLD_ONLY_KEYS: &str =
@@ -266,6 +304,7 @@ mod tests {
             RECOVERY_REMOVE_ASK,
             RECOVERY_ADDED,
             RECOVERY_LOST_TOO,
+            SIGNED_OUT_SOME_LISTED,
         ] {
             let quoted = [format!("'{words}'"), format!("\"{words}\"")];
             assert!(quoted.iter().any(|words| web.contains(words)), "{words}");

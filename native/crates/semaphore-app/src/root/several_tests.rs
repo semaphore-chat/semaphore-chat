@@ -2,6 +2,8 @@
 
 // The one inbox, the friends page, "New message" and the settings groups.
 mod combined;
+// Each server's encrypted chats.
+mod e2ee;
 mod manage;
 // Giving up an add, removals that don't go through, and what reaches which server.
 mod giving_up;

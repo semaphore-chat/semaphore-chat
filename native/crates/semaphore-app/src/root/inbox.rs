@@ -397,6 +397,10 @@ impl AppRoot {
                 self.downloads.stop_on_sign_out(server, abort.clone())
             }
             ServerEvent::ClipRows => self.show_downloads(cx),
+            ServerEvent::SeeDevices => {
+                let server = from.read(cx).id.clone();
+                self.see_e2ee_devices(server, cx)
+            }
             ServerEvent::ClipSound(sound) => {
                 let sound = *sound;
                 self.update_settings(cx, |settings| {

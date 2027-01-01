@@ -453,6 +453,8 @@ pub(crate) fn use_layer(
     });
     if let Some(layer) = opened {
         send(&host, Event::Open { layer }, window, cx);
+        // Whoever asked [`other_layer_open`] before this layer was drawn asks again.
+        window.defer(cx, |window, _| window.refresh());
     }
     Some(handle)
 }
@@ -529,6 +531,8 @@ fn flush_released(host: &Entity<BehaviourHost>, window: &mut Window, cx: &mut Ap
         });
     }
     host.update(cx, |host, _| host.overlay.prune_openers());
+    // As above: what waited for these layers to go is drawn now.
+    window.refresh();
 }
 
 /// Sends one event and applies its effects; true when an effect used the key (a layer was asked
@@ -847,6 +851,19 @@ pub(crate) fn escape(host: &Entity<BehaviourHost>, window: &mut Window, cx: &mut
 /// screen beneath it must not run.
 pub fn layer_open(window: &Window, cx: &App) -> bool {
     BehaviourHost::of(window, cx).is_some_and(|host| !host.read(cx).overlay.layers().is_empty())
+}
+
+/// Whether a layer is open in `window` other than the one `own` was last drawn in: what must not
+/// open over another dialog, menu or popover waits while this is true.
+pub fn other_layer_open(window: &Window, cx: &App, own: &FocusHandle) -> bool {
+    BehaviourHost::of(window, cx).is_some_and(|host| {
+        let overlay = &host.read(cx).overlay;
+        let mine = overlay.layer_of(own, window);
+        overlay
+            .layers()
+            .iter()
+            .any(|layer| Some(&layer.id) != mine.as_ref())
+    })
 }
 
 /// For a screen's own Escape binding (a pane's `escape` in its key context): asks the stack

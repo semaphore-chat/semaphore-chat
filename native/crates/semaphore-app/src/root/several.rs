@@ -715,6 +715,11 @@ impl AppRoot {
         // Leaving: nothing of this one plays, is read or is typed at from off screen.
         self.server_root
             .update(cx, |server, cx| server.close_entrance_sound(cx));
+        // A key or a password half typed for it goes.
+        if let Some(screens) = (self.server_root.read(cx).e2ee.as_ref()).map(|e| e.screens.clone())
+        {
+            screens.update(cx, |screens, cx| screens.close_dialogs(cx));
+        }
         // Here too: a server removed in this same update is no longer heard when it says so.
         self.stop_playing_preview();
         if let Some(pane) = self.pane(cx) {
@@ -881,6 +886,12 @@ impl AppRoot {
             } = event
         {
             self.follow_call(id, cx);
+        }
+        if let CoreEvent::ViewChanged {
+            view: ViewKey::E2ee,
+        } = event
+        {
+            self.e2ee_on_core(id, cx);
         }
         if *id == self.server_id(cx) {
             self.on_core(event, cx);

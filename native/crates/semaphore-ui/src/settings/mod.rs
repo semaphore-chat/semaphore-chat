@@ -22,6 +22,14 @@
 pub(crate) mod appearance;
 mod camera_test;
 mod desktop;
+mod e2ee;
+#[cfg(any(test, feature = "stories"))]
+pub(crate) mod e2ee_fixtures;
+mod e2ee_rows;
+#[cfg(feature = "stories")]
+mod e2ee_stories;
+#[cfg(test)]
+mod e2ee_tests;
 pub mod key_capture;
 mod language;
 mod notice;
@@ -38,6 +46,7 @@ mod voice;
 
 pub use appearance::{accent_name, base_presets, input_of, picked_themes, theme_input};
 pub use camera_test::{CameraTestEvent, CameraTestState};
+pub use e2ee::{E2eeScreens, E2eeTap, E2eeUiEvent, PRESS_GUARD, Secret};
 pub use key_capture::{Capture, ptt_key_from, ptt_key_label};
 pub use language::{LanguageEvent, LanguageSettings, LanguageState};
 pub use notice::{SettingsNotice, settings_notice};
@@ -705,6 +714,9 @@ pub struct SessionsSettings {
     notice: Option<(Severity, String)>,
     confirming: bool,
     code: show_code::ShowCodeUi,
+    /// This server's encrypted chats, and what of the list follows it.
+    e2ee: Option<(Entity<E2eeScreens>, Subscription)>,
+    rows: e2ee_rows::Rows,
 }
 
 impl EventEmitter<SessionsEvent> for SessionsSettings {}
@@ -719,7 +731,25 @@ impl SessionsSettings {
             time: TimeFormat::default(),
             notice: None,
             confirming: false,
+            e2ee: None,
+            rows: Default::default(),
         }
+    }
+
+    /// The server's encrypted chats: their state, notes and buttons on this page.
+    pub fn set_e2ee(&mut self, screens: Entity<E2eeScreens>, cx: &mut Context<Self>) {
+        if self.e2ee.as_ref().is_none_or(|(now, _)| *now != screens) {
+            let observed = cx.observe(&screens, |_, _, cx| cx.notify());
+            self.e2ee = Some((screens, observed));
+            cx.notify();
+        }
+    }
+
+    /// The page was gone to: a waiting device's row is brought into view again.
+    pub fn reopened(&mut self, cx: &mut Context<Self>) {
+        self.rows.forget();
+        self.rows.scroll().set_offset(Point::default());
+        cx.notify();
     }
 
     /// `Core::sessions`, read again on `ViewChanged { Sessions }`.
