@@ -151,6 +151,8 @@ export class Repair {
       for (const key of keys) {
         if (!asked.includes(key.ref)) continue;
         const sealed = await this.host.seal(key, job.target);
+        // A tap waits for no more keys than this one
+        if (this.job !== job) return;
         if (sealed !== null) job.seals.push({ keyRef: key.ref, sealed });
       }
       if (refs.length > asked.length) this.read(job, refs.slice(asked.length));

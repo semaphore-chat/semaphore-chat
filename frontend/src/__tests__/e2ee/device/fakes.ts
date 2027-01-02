@@ -278,10 +278,12 @@ export class FakeServer {
     }
     const id = e2ee.bytesToUuid(await e2ee.deviceId(sign))!;
     const list = this.newest(user);
-    const active = list?.active.some((one) => e2ee.equal(one.sign, sign)) ?? false;
-    const was = list?.entries.some((entry) => e2ee.equal(entry.subject, sign)) ?? false;
-    const status = active ? 'listed' : was ? 'removed' : 'waiting';
-    if (list && status === 'waiting') {
+    const statusNow = () => {
+      const now = this.newest(user);
+      if (now?.active.some((one) => e2ee.equal(one.sign, sign))) return 'listed';
+      return now?.entries.some((entry) => e2ee.equal(entry.subject, sign)) ? 'removed' : 'waiting';
+    };
+    if (list && statusNow() === 'waiting') {
       if (body.consent === undefined) return no(400);
       const signed = e2ee.concat(userBytes(user), list.identity, new Uint8Array([1, 1]), sign, seal);
       if (!(await e2ee.verifySignature(sign, 'join', signed, bytes(body.consent))).ok) {
@@ -298,7 +300,8 @@ export class FakeServer {
       signKey: body.signKey,
       sealKey: body.sealKey,
       consent: body.consent ?? this.devices.get(id)?.consent ?? null,
-      status,
+      // As of now: the list may have grown while the signatures were checked
+      status: statusNow(),
       sessionId: session,
       lastUsedAt: null,
     };

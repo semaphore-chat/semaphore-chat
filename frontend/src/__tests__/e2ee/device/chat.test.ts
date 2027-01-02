@@ -688,8 +688,8 @@ describe('a header whose writer’s head is not known yet', () => {
 
     const old = server.newest()!;
     const added = browser().tab(server.signIn());
-    await until(added, (s) => s.phase === 'waiting');
-    await eventually(() => [...server.devices.values()].some((row) => row.status === 'waiting'));
+    const { deviceId } = await until(added, (s) => s.phase === 'waiting' && s.deviceId !== null);
+    await eventually(() => server.devices.get(deviceId!)?.status === 'waiting');
     a.nudge();
     const asked = await until(a, (s) => s.waiting.length === 1);
     await a.yes(asked.waiting[0].id, asked.waiting[0].consent, false);
