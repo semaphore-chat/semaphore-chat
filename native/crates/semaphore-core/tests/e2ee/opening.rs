@@ -24,7 +24,7 @@ const STAND_IN: &str = "Update Semaphore Chat to read this";
 
 /// What a row of a list shows of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Shown {
+pub(super) enum Shown {
     Plain(String),
     Open {
         text: String,
@@ -38,7 +38,7 @@ enum Shown {
     Deleted,
 }
 
-fn shown(row: &MessageRow) -> Shown {
+pub(super) fn shown(row: &MessageRow) -> Shown {
     match &row.sealed {
         Some(sealed) if sealed.state == SealedState::Open => Shown::Open {
             text: row.display.clone(),
@@ -82,13 +82,13 @@ fn plain(text: &str) -> Span {
 }
 
 /// The other person of the chat, with one device.
-struct Friend {
-    sign: SigningKey,
-    list: List,
+pub(super) struct Friend {
+    pub(super) sign: SigningKey,
+    pub(super) list: List,
 }
 
 impl Friend {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let sign = SigningKey::from_seed(&[9; 32]);
         let seal = SealSecret::from_bytes(&[8; 32]).public();
         let list = List::start(user_bytes(OTHER_USER), 1, &sign, &seal, &[]).unwrap();
@@ -97,15 +97,15 @@ impl Friend {
 }
 
 /// A sending key of the friend's and its header, sealed to one of my devices.
-struct Key {
+pub(super) struct Key {
     header: Header,
     key: SendingKey,
-    key_ref: String,
+    pub(super) key_ref: String,
 }
 
 /// `theirs`: the head of the friend's own list that the header names; `named`: the head of my
 /// list it names, the newest if `None`.
-fn add_key(
+pub(super) fn add_key(
     server: &Server,
     writer: &SigningKey,
     lists: &List,
@@ -181,7 +181,13 @@ fn add_key_of(
 }
 
 /// A sealed row as the server gives it.
-fn row(writer: &SigningKey, key: &Key, n: u32, revision: u32, body: Body) -> wire::MessageDto {
+pub(super) fn row(
+    writer: &SigningKey,
+    key: &Key,
+    n: u32,
+    revision: u32,
+    body: Body,
+) -> wire::MessageDto {
     let id = message_id(n);
     let sealed = seal_message(
         &mut |out: &mut [u8]| out.fill(revision as u8 + 1),
@@ -201,14 +207,14 @@ fn row(writer: &SigningKey, key: &Key, n: u32, revision: u32, body: Body) -> wir
     serde_json::from_value(json).unwrap()
 }
 
-fn says(text: &str) -> Body {
+pub(super) fn says(text: &str) -> Body {
     Body {
         spans: vec![plain(text)],
         ..Body::default()
     }
 }
 
-fn open(text: &str) -> Shown {
+pub(super) fn open(text: &str) -> Shown {
     Shown::Open {
         text: text.into(),
         author: OTHER_USER.into(),
@@ -219,11 +225,11 @@ fn open(text: &str) -> Shown {
     }
 }
 
-const WAITING: Shown = Shown::Closed(SealedState::Waiting);
+pub(super) const WAITING: Shown = Shown::Closed(SealedState::Waiting);
 const DAMAGED: Shown = Shown::Closed(SealedState::Damaged);
 const TOO_NEW: Shown = Shown::Closed(SealedState::TooNew);
 
-fn dms(with: &str) -> Value {
+pub(super) fn dms(with: &str) -> Value {
     let member = |user: &str| {
         json!({
             "id": format!("m-{user}"), "userId": user, "joinedAt": "2026-09-22T18:00:00.000Z",
@@ -240,7 +246,7 @@ fn dms(with: &str) -> Value {
 }
 
 /// The fake backend's signed-in user is "me", which is no DM member the engine knows.
-fn without_me(mut chats: Value) -> Value {
+pub(super) fn without_me(mut chats: Value) -> Value {
     for chat in chats.as_array_mut().unwrap() {
         chat["members"].as_array_mut().unwrap().remove(1);
     }

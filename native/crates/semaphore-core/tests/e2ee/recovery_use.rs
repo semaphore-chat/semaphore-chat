@@ -1097,3 +1097,52 @@ async fn a_key_taken_off_while_this_device_waits_is_still_said_once_let_in() {
     hours().await;
     assert_eq!(older(&b), SOME);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_repair_does_not_hold_up_the_look_for_older_messages() {
+    let server = server();
+    let (_a, b, _) = marked(&server).await;
+    let (own, store) = (id(&b), b.store.clone());
+    b.stop().await;
+    add_keys(&server, &own, 1, None);
+    server.refuse("seals", 503, "BUSY");
+    let b = Phone::start_joined(&server, &store, SID2).await;
+    b.phase(E2eePhase::Listed).await;
+    hours().await;
+    assert_eq!(older(&b), NEEDS_KEY);
+    // What this device lacked arrives from elsewhere.
+    for key in &mut server.rows.lock().unwrap().keys {
+        key.seals.entry(own.clone()).or_insert_with(|| "x".into());
+    }
+    b.nudge();
+    until("nothing is lacking", || older(&b) == BACK).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recovery_key_typed_during_a_repair_goes_first() {
+    let server = server();
+    let (a, b, key) = listed_without(&server, 3).await;
+    let (own, other, store) = (id(&b), id(&a), b.store.clone());
+    b.stop().await;
+    add_keys(&server, &own, 1, None);
+    let posts = server.rows.lock().unwrap().sealed_posts.len();
+    let reads = server.count("keys");
+    server.hold("keys");
+    let b = Phone::start_joined(&server, &store, SID2).await;
+    b.phase(E2eePhase::Listed).await;
+    until("a repair is under way", || {
+        server.count("keys") == reads + 1
+    })
+    .await;
+    assert_eq!(recover(&b, &key, None).await, E2eeAnswer::Taken);
+    until("the next read", || server.count("keys") == reads + 2).await;
+    server.release("keys");
+    back(&server, &b, 4).await;
+    assert_eq!(opened_by(&server, &a), 4);
+    let rows = server.rows.lock().unwrap();
+    let targets: Vec<&str> = rows.sealed_posts[posts..]
+        .iter()
+        .map(|post| post.0.as_str())
+        .collect();
+    assert_eq!(targets, [own.as_str(), other.as_str()]);
+}

@@ -338,6 +338,10 @@ impl Run<'_> {
         if !claim.claim() || !self.change(event).await {
             return E2eeAnswer::Failed;
         }
+        // What was asked for does not wait for a repair's request.
+        if self.history.repairing() {
+            self.interrupt();
+        }
         let task = self.task_where(
             |action| matches!(action, Action::SealHistory { device: to } if *to == device),
         );
