@@ -474,6 +474,8 @@ impl Drop for TapWay<'_> {
             state.e2ee.recovery().clear();
             state.e2ee.set_leaving(false);
         });
+        // No run, no key: a page that waits goes on.
+        self.0.write(|state, _| state.set_keys_coming(None));
     }
 }
 
@@ -601,6 +603,7 @@ impl Run<'_> {
             }
             self.hold_for_removal();
             self.say_may_open();
+            self.say_keys_coming(working);
             let question_due = self.publish();
             if self.off {
                 break;

@@ -1,7 +1,7 @@
 //! The overlay: what was opened of sealed messages, by chat and message id.
 //! [`State::content_of`] is the only way to read a message's text.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,6 +11,7 @@ use semaphore_e2ee::{
 };
 use semaphore_wire::types::{MessageDto, SpanDto};
 use tokio::sync::Notify;
+use tokio::time::{Instant, timeout_at};
 
 use super::keys::{KeyCache, KeyState, chat_id, user_id, user_text};
 use crate::Core;
@@ -23,6 +24,8 @@ use crate::model::ViewKey;
 const OPEN_WAIT: Duration = Duration::from_millis(1500);
 /// The most messages kept open, and the most kept as not open.
 const MAX_OPENED: usize = 5000;
+/// The most deleted message ids remembered of one chat.
+const MAX_DELETED: usize = 500;
 
 /// Why a sealed row shows no text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +121,14 @@ pub(crate) struct Chats {
     removed: HashSet<(String, String)>,
     /// This device may not open anything now, whatever keys it holds.
     locked: bool,
-    /// Told each time something is known of a key.
+    /// The engine's answer to whether a key can come: `None` if none can, else the keys that
+    /// can't for now.
+    coming: Option<BTreeSet<(String, String)>>,
+    /// Keys a page has waited for in vain, until they are asked for anew.
+    vain: HashSet<(String, String)>,
+    /// Ids of deleted messages by chat, oldest first: none of them is opened or kept.
+    deleted: HashMap<String, VecDeque<String>>,
+    /// Told each time something is known of a key, or of whether keys can come.
     settled: Arc<Notify>,
 }
 
@@ -182,6 +192,9 @@ impl Chats {
     /// Takes a sealed row in. True if a key is wanted that was not before.
     fn take(&mut self, id: &str, row: ClosedRow) -> bool {
         let name = (row.chat.clone(), id.to_owned());
+        if self.is_deleted(&name) {
+            return false;
+        }
         if let Some(opened) = self.opened.get(&name)
             && (i64::from(opened.revision) > row.revision || opened.sealed == row.sealed)
         {
@@ -239,9 +252,23 @@ impl Chats {
         }
     }
 
+    /// A deleted message: its text goes, and it is not taken in again.
     fn forget(&mut self, name: &RowName) {
         self.opened.remove(name);
         self.closed.remove(name);
+        if !self.is_deleted(name) {
+            let ids = self.deleted.entry(name.0.clone()).or_default();
+            if ids.len() == MAX_DELETED {
+                ids.pop_front();
+            }
+            ids.push_back(name.1.clone());
+        }
+    }
+
+    fn is_deleted(&self, name: &RowName) -> bool {
+        self.deleted
+            .get(&name.0)
+            .is_some_and(|ids| ids.contains(&name.1))
     }
 
     /// The rows that name this key.
@@ -382,17 +409,34 @@ impl Chats {
         }
     }
 
-    /// Whether the key of one of these rows is still asked for.
+    /// The keys that are asked for and that one of these rows waits on.
+    fn wanted_by<'a>(
+        &'a self,
+        rows: &'a [MessageDto],
+    ) -> impl Iterator<Item = (String, String)> + 'a {
+        rows.iter().filter_map(|dto| {
+            let chat = dto.direct_message_group_id.as_ref()?;
+            let row = self.closed.get(&(chat.clone(), dto.id.clone()))?;
+            let key = (row.chat.clone(), row.key_ref.clone()?);
+            self.wanted.contains(&key).then_some(key)
+        })
+    }
+
+    /// Whether a page of these rows has something to wait for: a key that can come.
     fn waits(&self, rows: &[MessageDto]) -> bool {
+        let Some(held_up) = &self.coming else {
+            return false;
+        };
         !self.wanted.is_empty()
-            && rows.iter().any(|dto| {
-                let Some(chat) = &dto.direct_message_group_id else {
-                    return false;
-                };
-                let row = self.closed.get(&(chat.clone(), dto.id.clone()));
-                row.and_then(|row| Some((row.chat.clone(), row.key_ref.clone()?)))
-                    .is_some_and(|key| self.wanted.contains(&key))
-            })
+            && self
+                .wanted_by(rows)
+                .any(|key| !held_up.contains(&key) && !self.vain.contains(&key))
+    }
+
+    /// A page waited for these rows' keys and they did not come.
+    fn gave_up(&mut self, rows: &[MessageDto]) {
+        let keys: Vec<_> = self.wanted_by(rows).collect();
+        self.vain.extend(keys);
     }
 }
 
@@ -416,17 +460,17 @@ impl State {
 
     /// [`State::take_sealed`] for each row. Rows on screen that quote one of them are drawn again
     /// with what is known of it now: called in the write that puts the rows in their window.
-    pub(crate) fn take_rows(&mut self, rows: &[MessageDto]) {
+    pub(crate) fn take_rows<'a>(&mut self, rows: impl IntoIterator<Item = &'a MessageDto>) {
+        let mut ids: HashSet<&str> = HashSet::new();
         for dto in rows {
             self.take_sealed(dto);
+            if dto.channel_id.is_none() && dto.direct_message_group_id.is_some() {
+                ids.insert(dto.id.as_str());
+            }
         }
-        if self.sealed.is_empty() {
-            return;
+        if !self.sealed.is_empty() {
+            self.touch_quoting(&ids);
         }
-        let direct = rows.iter().filter(|dto| dto.channel_id.is_none());
-        let direct = direct.filter(|dto| dto.direct_message_group_id.is_some());
-        let ids: HashSet<&str> = direct.map(|dto| dto.id.as_str()).collect();
-        self.touch_quoting(&ids);
     }
 
     fn touch_quoting(&mut self, ids: &HashSet<&str>) {
@@ -493,6 +537,10 @@ impl State {
 
     /// A deleted message: nothing of it is kept.
     pub(crate) fn forget_sealed(&mut self, chat: &str, id: &str) {
+        // Rows that quote it are told first: afterwards nothing says that they do.
+        if !self.sealed.is_empty() {
+            self.touch_quoting(&HashSet::from([id]));
+        }
         self.sealed.forget(&(chat.to_owned(), id.to_owned()));
     }
 
@@ -538,6 +586,7 @@ impl State {
     /// Something is known of a key: its rows are opened, or say why not, and are drawn again.
     pub(crate) fn settle_key(&mut self, name: (String, String), key: KeyState) {
         self.sealed.wanted.remove(&name);
+        self.sealed.vain.remove(&name);
         let rows = self.sealed.rows_of(&name);
         self.sealed.keys.insert(name, key);
         self.open_rows(&rows);
@@ -550,6 +599,21 @@ impl State {
         }
         let ids: Vec<String> = rows.iter().map(|name| name.1.clone()).collect();
         self.redraw(&ids);
+    }
+
+    /// The engine's answer to whether a key can come; see [`Chats::coming`].
+    pub(crate) fn set_keys_coming(&mut self, coming: Option<BTreeSet<(String, String)>>) {
+        if self.sealed.coming != coming {
+            self.sealed.coming = coming;
+            self.sealed.settled.notify_waiters();
+        }
+    }
+
+    /// These keys are asked for anew: a page may wait for them again.
+    pub(crate) fn asking_keys(&mut self, names: &[(String, String)]) {
+        for name in names {
+            self.sealed.vain.remove(name);
+        }
     }
 
     /// The keys that are waited for are asked for again.
@@ -639,8 +703,15 @@ impl State {
 
 impl Core {
     /// Waits for the keys of a page's sealed rows, so that a chat doesn't open as a wall of
-    /// unopened messages: at most [`OPEN_WAIT`].
-    pub(crate) async fn await_keys(&self, rows: &[MessageDto], session: u64) {
+    /// unopened messages: only while they can come, and until `deadline` at the latest. The first
+    /// wait of a load sets it to [`OPEN_WAIT`] from then, so that a load which reads more than
+    /// once waits no longer than that in all.
+    pub(crate) async fn await_keys(
+        &self,
+        rows: &[MessageDto],
+        session: u64,
+        deadline: &mut Option<Instant>,
+    ) {
         if rows.iter().all(|dto| dto.sealed.is_none()) {
             return;
         }
@@ -654,6 +725,10 @@ impl Core {
         let Some(settled) = settled else {
             return;
         };
+        let until = *deadline.get_or_insert_with(|| Instant::now() + OPEN_WAIT);
+        if until <= Instant::now() {
+            return;
+        }
         let all = async {
             loop {
                 let told = settled.notified();
@@ -665,7 +740,13 @@ impl Core {
                 told.await;
             }
         };
-        let _ = tokio::time::timeout(OPEN_WAIT, all).await;
+        if timeout_at(until, all).await.is_err() {
+            self.write(|state, _| {
+                if state.session_epoch == session {
+                    state.sealed.gave_up(rows);
+                }
+            });
+        }
     }
 
     /// "Try again" on a message that is not open: its key is asked for anew.
@@ -679,6 +760,7 @@ impl Core {
             for name in names {
                 if !matches!(state.sealed.keys.get(&name), Some(KeyState::Open(_))) {
                     state.sealed.keys.remove(&name);
+                    state.sealed.vain.remove(&name);
                     state.sealed.wanted.insert(name);
                     state.e2ee.nudge();
                 }
@@ -960,5 +1042,16 @@ mod tests {
             left.sort_unstable();
             assert_eq!(left, ["1", "2"]);
         });
+    }
+
+    #[test]
+    fn only_so_many_deleted_ids_of_a_chat_are_remembered() {
+        let mut chats = Chats::default();
+        for n in 0..=MAX_DELETED {
+            chats.forget(&name(n));
+        }
+        assert!(!chats.is_deleted(&name(0)));
+        assert!(chats.is_deleted(&name(1)) && chats.is_deleted(&name(MAX_DELETED)));
+        assert!(!chats.is_deleted(&("other".into(), "1".into())));
     }
 }

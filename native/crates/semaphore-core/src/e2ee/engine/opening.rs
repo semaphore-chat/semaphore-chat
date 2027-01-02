@@ -19,6 +19,7 @@ use crate::cache::keys;
 use crate::client::State;
 use crate::e2ee::chat::keys::{Again, Book, KeyState, ParkedHeaders, Served, chat_id, read_key};
 use crate::e2ee::chat::opened::Closed;
+use crate::lifecycle::ConnectionState;
 
 /// The most refs in one request (the server's limit).
 const REFS_PER_REQUEST: usize = 100;
@@ -57,6 +58,10 @@ pub(super) struct Opening {
     news: Option<News>,
     /// What was last said of whether this device may open.
     may_open: Option<bool>,
+    /// Held keys that nothing can settle for now.
+    stuck: BTreeSet<Name>,
+    /// What was last said of whether a key can come.
+    coming: Option<BTreeSet<Name>>,
     again_at: Option<Instant>,
 }
 
@@ -69,6 +74,7 @@ impl Opening {
         self.call = None;
         self.asking.clear();
         self.held.clear();
+        self.stuck.clear();
     }
 
     pub(super) fn again_at(&self) -> Option<Instant> {
@@ -150,6 +156,31 @@ impl Run<'_> {
         self.core.write(|state, _| {
             if state.session_epoch == epoch {
                 state.set_may_open(may);
+            }
+        });
+    }
+
+    /// Tells the pages whether a key can come now: this device has keys and may open, there is
+    /// a connection, and the request for keys is not in its pause after a failure. The keys
+    /// named are held here and can't be settled for now.
+    pub(super) fn say_keys_coming(&mut self, working: bool) {
+        let can = working
+            && !self.off
+            && self.device.as_ref().is_some_and(|d| d.keys().is_some())
+            && self.opening.may_open == Some(true)
+            && self.retries.due(RetryKey::Keys)
+            && self
+                .core
+                .read(|state| state.connection == ConnectionState::Connected);
+        let coming = can.then(|| self.opening.stuck.clone());
+        if self.opening.coming == coming {
+            return;
+        }
+        self.opening.coming.clone_from(&coming);
+        let epoch = self.key.epoch;
+        self.core.write(|state, _| {
+            if state.session_epoch == epoch {
+                state.set_keys_coming(coming);
             }
         });
     }
@@ -264,6 +295,11 @@ impl Run<'_> {
             return;
         }
         self.opening.asking.extend(names.iter().cloned());
+        self.core.write(|state, _| {
+            if state.session_epoch == epoch {
+                state.asking_keys(&names);
+            }
+        });
         let (backend, session) = (self.backend.clone(), self.key.session.clone());
         let refs: Vec<String> = refs.into_iter().collect();
         self.opening.call = Some(Box::pin(async move {
@@ -339,6 +375,7 @@ impl Run<'_> {
 
     async fn take_held(&mut self) {
         let names: Vec<Name> = self.opening.held.keys().cloned().collect();
+        self.opening.stuck.clear();
         for name in names {
             if !self.take_key(name).await {
                 return;
@@ -350,6 +387,13 @@ impl Run<'_> {
     async fn take_key(&mut self, name: Name) -> bool {
         let me = self.who.user().to_owned();
         let Some(with) = self.other_of(&name.0) else {
+            // With the list of chats here, waiting does not help; without it, it comes.
+            let listed = self
+                .core
+                .read(|state| state.cache.dm_groups(&keys::op(keys::DMS)).is_some());
+            if listed {
+                self.opening.stuck.insert(name);
+            }
             return true;
         };
         let (Some(device), Some(row)) = (&self.device, self.opening.held.get(&name)) else {
@@ -380,6 +424,15 @@ impl Run<'_> {
         });
         if let Some(writer) = &read.lacks_list {
             if self.opening.awaiting.contains(writer) {
+                // A reading of the writer's lists that failed waits for its next try.
+                let reading = match uuid::Uuid::parse_str(writer) {
+                    _ if *writer == me => RetryKey::Sync,
+                    Ok(id) => RetryKey::Lists(id),
+                    Err(_) => RetryKey::Keys,
+                };
+                if !self.retries.due(reading) {
+                    self.opening.stuck.insert(name);
+                }
                 return true;
             }
             if self.opening.looked.insert(writer.clone()) {

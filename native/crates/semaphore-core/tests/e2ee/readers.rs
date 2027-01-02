@@ -163,6 +163,8 @@ async fn a_quote_is_of_the_loaded_message() {
     rows.push(parent.clone());
     world.history(rows);
     world.watch(dm(CHAT)).await;
+    // Everything else about the row has settled, so that only what happens next redraws it.
+    hours().await;
     let row = world.row_of(&child);
     assert_eq!(quote(&row), (UNOPENED.to_owned(), true));
     assert_eq!(row.reply_to.unwrap().author_name, "");
@@ -190,6 +192,7 @@ async fn a_quote_is_of_the_loaded_message() {
     world.take(&[&edited]).await;
     assert_eq!(quote(&world.row_of(&child)).0, "damson");
     assert_eq!(quote(&world.row_of(&readable)).0, "damson");
+    hours().await;
     world.phone.rig.core.ingest(event(
         "deleteMessage",
         json!({ "messageId": message_id(1), "directMessageGroupId": CHAT }),
@@ -493,5 +496,279 @@ async fn a_search_result_shows_the_opened_text() {
     hits();
     hours().await;
     assert_eq!(hits()[0].row.display, "greengage");
+    world.stop().await;
+}
+
+impl World {
+    /// How long opening the chat takes, and then reading its older page.
+    async fn load_times(&self) -> (Duration, Duration) {
+        let start = tokio::time::Instant::now();
+        self.watch(dm(CHAT)).await;
+        let open = start.elapsed();
+        let start = tokio::time::Instant::now();
+        let core = &self.phone.rig.core;
+        core.load_older(dm(CHAT)).await.unwrap();
+        (open, start.elapsed())
+    }
+
+    /// Two pages of sealed rows under one key, newest first.
+    fn two_pages(&self, key: &Key) {
+        let rows = (1..=100).rev();
+        let rows = rows.map(|n| self.row(key, n, 0, says("greengage")));
+        self.history(rows.collect());
+    }
+
+    fn signing_key(&self) -> SigningKey {
+        let secret = self.phone.store.secret().unwrap();
+        let seed = from_base64url(secret.split(';').nth(2).unwrap()).unwrap();
+        SigningKey::from_seed(seed[..32].try_into().unwrap())
+    }
+
+    fn delete(&self, n: u32) {
+        let payload = json!({
+            "messageId": message_id(n), "directMessageGroupId": CHAT, "removal": "hard",
+        });
+        let core = &self.phone.rig.core;
+        core.ingest(event("deleteMessage", payload));
+    }
+}
+
+const AT_ONCE: Duration = Duration::from_millis(100);
+
+fn waited_once(time: Duration) -> bool {
+    time >= Duration::from_millis(1500) && time < Duration::from_millis(1700)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_does_not_wait_with_encryption_switched_off() {
+    let world = World::new().await;
+    let key = world.key(1);
+    *world.server.setting.lock().unwrap() = Some(false);
+    world.phone.reconnect();
+    hours().await;
+    world.two_pages(&key);
+    let (open, older) = world.load_times().await;
+    assert!(open < AT_ONCE && older < AT_ONCE, "{open:?} {older:?}");
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_does_not_wait_on_a_removed_device() {
+    let world = World::new().await;
+    let sign = world.signing_key();
+    let mut list = world.server.list(USER).unwrap();
+    let subject = list.active()[0];
+    list.append_remove(&sign, subject, &[]).unwrap();
+    // Made while this device was still listed.
+    let key = world.key(1);
+    world.server.put_list(USER, &list);
+    world.phone.nudge();
+    let removed = E2eePhase::Stopped(E2eeStopped::Removed);
+    world.phone.phase(removed).await;
+    hours().await;
+    world.two_pages(&key);
+    let (open, older) = world.load_times().await;
+    assert!(open < AT_ONCE && older < AT_ONCE, "{open:?} {older:?}");
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_does_not_wait_without_a_connection() {
+    let world = World::new().await;
+    let key = world.key(1);
+    world.two_pages(&key);
+    world.server.hold("keys");
+    world.phone.rig.core.ingest(dropped());
+    hours().await;
+    let (open, older) = world.load_times().await;
+    assert!(open < AT_ONCE && older < AT_ONCE, "{open:?} {older:?}");
+    world.server.release("keys");
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_does_not_wait_while_the_request_for_keys_pauses_after_a_failure() {
+    let world = World::new().await;
+    let key = world.key(1);
+    world.two_pages(&key);
+    world.server.refuse("keys", 503, "BUSY");
+    let (open, older) = world.load_times().await;
+    assert!(open < AT_ONCE && older < AT_ONCE, "{open:?} {older:?}");
+    world.stop().await;
+}
+
+/// A group has no other person whose key could be checked.
+#[tokio::test(start_paused = true)]
+async fn a_page_does_not_wait_for_a_key_whose_chat_can_not_be_settled() {
+    let world = World::new().await;
+    let mut chats = without_me(dms(OTHER_USER));
+    chats[0]["isGroup"] = json!(true);
+    world.phone.rig.backend.w2.answer("dms", chats);
+    let key = world.key(1);
+    world.two_pages(&key);
+    world.phone.rig.core.dm_list();
+    hours().await;
+    let (open, older) = world.load_times().await;
+    assert!(open < AT_ONCE && older < AT_ONCE, "{open:?} {older:?}");
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_waited_for_in_vain_is_not_waited_for_again() {
+    let world = World::new().await;
+    let key = world.key(1);
+    world.two_pages(&key);
+    world.server.hold("keys");
+    let (open, older) = world.load_times().await;
+    assert!(waited_once(open) && older < AT_ONCE, "{open:?} {older:?}");
+    world.server.release("keys");
+    hours().await;
+    assert!(world.texts().iter().all(|text| text == "greengage"));
+    world.stop().await;
+}
+
+/// A gap opens while an older page waits, and it is read again, with another key by then.
+#[tokio::test(start_paused = true)]
+async fn one_load_waits_once_however_often_it_reads() {
+    let world = World::new().await;
+    let (first, second) = (world.key(1), world.key(2));
+    let readable = |n: u32| {
+        let id = message_id(n);
+        let mut row = world.row(&first, n, 0, says("durian"));
+        row.sealed = None;
+        row.spans = message(&id, OTHER_USER, "plain").spans;
+        row
+    };
+    let pages = |key: &Key| {
+        let newest = (76..=100).rev().map(readable);
+        let older = (1..=75).rev();
+        let older = older.map(|n| world.row(key, n, 0, says("greengage")));
+        newest.chain(older).collect::<Vec<_>>()
+    };
+    world.history(pages(&first));
+    world.watch(dm(CHAT)).await;
+    world.server.hold("keys");
+    let core = world.phone.rig.core.clone();
+    let start = tokio::time::Instant::now();
+    let older = tokio::spawn(async move { core.load_older(dm(CHAT)).await });
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    world.history(pages(&second));
+    world.phone.rig.core.ingest(connected());
+    older.await.unwrap().unwrap();
+    assert!(waited_once(start.elapsed()), "{:?}", start.elapsed());
+    world.server.release("keys");
+    hours().await;
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quote_of_a_row_a_resync_finds_gone_is_closed() {
+    let world = World::new().await;
+    let key = world.key(1);
+    let parent = world.row(&key, 1, 0, says("greengage"));
+    let child = world.row(&key, 2, 0, replying("medlar", 1));
+    world.history(vec![child.clone(), parent]);
+    world.watch(dm(CHAT)).await;
+    hours().await;
+    assert_eq!(quote(&world.row_of(&child)).0, "greengage");
+    world.history(vec![child.clone()]);
+    world.phone.reconnect();
+    hours().await;
+    assert_eq!(world.texts(), ["medlar"]);
+    assert_eq!(quote(&world.row_of(&child)), (UNOPENED.to_owned(), true));
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_deleted_while_its_page_waits_is_not_opened() {
+    let world = World::new().await;
+    let key = world.key(1);
+    world.history(vec![
+        world.row(&key, 2, 0, says("medlar")),
+        world.row(&key, 1, 0, says("greengage")),
+    ]);
+    world.server.hold("keys");
+    let core = world.phone.rig.core.clone();
+    let opening = tokio::spawn(async move { core.open_conversation(dm(CHAT)).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    world.delete(1);
+    world.server.release("keys");
+    opening.await.unwrap().unwrap();
+    hours().await;
+    assert_eq!(world.texts(), ["medlar"]);
+    // A readable answer to it, as the server gives one: the quote says it was deleted.
+    let mut answer = world.row(&key, 3, 0, says("durian"));
+    answer.sealed = None;
+    answer.spans = message("x", OTHER_USER, "plain answer").spans;
+    answer.reply_to = serde_json::from_value(json!({
+        "id": message_id(1), "authorId": OTHER_USER, "sentAt": "2026-09-22T18:00:00.000Z",
+        "deletedAt": "2026-09-22T19:00:00.000Z", "spans": [],
+    }))
+    .unwrap();
+    world.take(&[&answer]).await;
+    let quote = world.row_of(&answer).reply_to.unwrap();
+    assert!(quote.deleted && !quote.closed, "{quote:?}");
+    world.stop().await;
+}
+
+fn general(name: &str) -> Value {
+    json!({
+        "id": CHANNEL, "name": name, "communityId": "comm", "type": "TEXT", "position": 0,
+        "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+        "createdAt": "2026-09-22T18:00:00.000Z",
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn channel_mentions_in_an_opened_message_and_its_quote_follow_a_rename() {
+    let world = World::new().await;
+    let core = world.phone.rig.core.clone();
+    *world.phone.rig.backend.channels.lock().unwrap() = vec![general("general")];
+    let channels =
+        semaphore_core::QueryKey::new(&["channelsControllerFindAllForCommunity", "comm"]);
+    core.invalidate(&channels);
+    hours().await;
+    let key = world.key(1);
+    let mention = Span {
+        kind: "CHANNEL_MENTION".into(),
+        channel_id: Some(CHANNEL.into()),
+        ..Span::default()
+    };
+    let body = Body {
+        spans: vec![mention],
+        ..Body::default()
+    };
+    let parent = world.row(&key, 1, 0, body);
+    let child = world.row(&key, 2, 0, replying("medlar", 1));
+    world.take(&[&parent, &child]).await;
+    hours().await;
+    assert_eq!(world.row_of(&parent).display, "#general");
+    assert_eq!(quote(&world.row_of(&child)).0, "#general");
+    *world.phone.rig.backend.channels.lock().unwrap() = vec![general("renamed")];
+    let payload = json!({ "communityId": "comm", "channel": general("renamed") });
+    core.ingest(event("channelUpdated", payload));
+    hours().await;
+    assert_eq!(world.row_of(&parent).display, "#renamed");
+    assert_eq!(quote(&world.row_of(&child)).0, "#renamed");
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_send_that_answers_a_sealed_message_quotes_what_was_opened() {
+    let world = World::new().await;
+    let key = world.key(1);
+    let first = world.row(&key, 1, 0, says("greengage"));
+    world.take(&[&first]).await;
+    hours().await;
+    let draft = MessageDraft {
+        text: "medlar".into(),
+        reply_to_message_id: Some(first.id.clone()),
+        ..MessageDraft::default()
+    };
+    let core = &world.phone.rig.core;
+    core.send_message(dm(CHAT), draft).await.unwrap();
+    let rows = world.listed(&dm(CHAT));
+    let pending = rows.iter().find(|row| row.display == "medlar").unwrap();
+    assert_eq!(quote(pending), ("greengage".to_owned(), false));
     world.stop().await;
 }

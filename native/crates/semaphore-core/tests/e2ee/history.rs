@@ -783,9 +783,12 @@ impl Screen {
         let chat = message.direct_message_group_id.clone().unwrap();
         let backend = &phone.rig.backend;
         backend.w2.answer("dms", without_me(dms(OTHER_USER)));
-        let mut messages = backend.messages.lock().unwrap();
-        messages.insert(chat.clone(), vec![message.clone()]);
-        drop(messages);
+        let history = vec![message.clone()];
+        backend
+            .messages
+            .lock()
+            .unwrap()
+            .insert(chat.clone(), history);
         let core = phone.rig.core.clone();
         let driven = tokio::spawn(async move { core.drive().await });
         hours().await;

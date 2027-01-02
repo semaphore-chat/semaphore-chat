@@ -694,7 +694,7 @@ impl Core {
                     .await
                     .map(|(rows, token)| Fetched::Newest(rows, token)),
             }?;
-            self.await_keys(fetched.rows(), session).await;
+            self.await_keys(fetched.rows(), session, &mut None).await;
             return Ok(fetched);
         };
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
@@ -726,7 +726,7 @@ impl Core {
             }
         }
         .map_err(|error| self.read_failed(session, error))?;
-        self.await_keys(&page.messages, session).await;
+        self.await_keys(&page.messages, session, &mut None).await;
         Ok(Fetched::Around(page))
     }
 
@@ -776,7 +776,7 @@ impl Core {
             .await;
         let failure = probe.take_probed_failure();
         if let Ok(read) = &fetched {
-            self.await_keys(&read.rows, session).await;
+            self.await_keys(&read.rows, session, &mut None).await;
         }
         // Enough missed by a reader at the newest to take them to the first of it, which the counts
         // say. A client that follows its newest row would show, and read, only the end.
@@ -810,6 +810,8 @@ impl Core {
                 state.take_rows(&read.rows);
             }
             let (mut added, mut replaced) = (false, false);
+            // Rows the server no longer has.
+            let mut deleted: Vec<String> = Vec::new();
             let current;
             let unbridged = {
                 let Some(window) = state
@@ -845,6 +847,8 @@ impl Core {
                             !window.at_end && !matches!(conversation, Conversation::Thread { .. });
                         window.apply_resync(read.rows.clone(), read.token.is_none(), stays)
                     };
+                    let gone = before.iter().filter(|id| window.is_tombstoned(id));
+                    deleted.extend(gone.cloned());
                     match outcome {
                         ResyncOutcome::Merged => {
                             log::debug!("resync window outcome=merged rows={}", read.rows.len());
@@ -874,6 +878,11 @@ impl Core {
                     false
                 }
             };
+            if let Conversation::DirectMessage { id: chat } = &conversation {
+                for id in &deleted {
+                    state.forget_sealed(chat, id);
+                }
+            }
             if unbridged {
                 state.reset_unbridged(&conversation);
             }

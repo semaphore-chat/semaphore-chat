@@ -1386,16 +1386,17 @@ impl Window {
             .map(|row| (row.seq, row.revision))
             .collect();
         let reset = std::mem::take(&mut self.send_reset);
-        let shown = self.shown.replace(current.clone()).unwrap_or_default();
+        // Most writes change nothing of most windows.
+        if !reset && self.shown.as_ref() == Some(&current) {
+            return Vec::new();
+        }
+        let shown = self.shown.take().unwrap_or_default();
         let this = &*self;
         let mut project = |row: &Row| project(row, this);
         if reset {
-            return vec![ListOp::Reset {
-                rows: this.rows.iter().map(&mut project).collect(),
-            }];
-        }
-        if shown == current {
-            return Vec::new();
+            let rows = this.rows.iter().map(&mut project).collect();
+            self.shown = Some(current);
+            return vec![ListOp::Reset { rows }];
         }
         let mut ops = Vec::new();
         let (mut old, mut new) = (0, 0);
@@ -1437,6 +1438,7 @@ impl Window {
                 });
             }
         }
+        self.shown = Some(current);
         ops
     }
 }
