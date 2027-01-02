@@ -15,6 +15,7 @@ import {
   fakeLocks,
   FakeServer,
   listed,
+  makeKeys,
   OTHER_USER,
   pairOf,
   removal,
@@ -50,39 +51,6 @@ afterEach(async () => {
 });
 
 const pair = () => pairOf(browser, server);
-
-/** `count` sending keys written by the first browser's device, newest first on the server. */
-async function makeKeys(writer: Browser, count: number): Promise<string[]> {
-  const keys = (await stored(writer)).keys!;
-  const list = server.newest()!;
-  const user = e2ee.uuidToBytes(USER) as e2ee.UserId;
-  const other = e2ee.uuidToBytes(OTHER_USER) as e2ee.UserId;
-  const made: FakeServer['keys'] = [];
-  for (let i = 0; i < count; i++) {
-    const header = await crypto.createHeader(keys.sign, {
-      user,
-      chat: crypto.drawBytes(undefined, 16) as e2ee.ChatId,
-      record: { number: 1, hash: new Uint8Array(32) as e2ee.Hash },
-      members: [
-        { user, head: list.head },
-        { user: other, head: list.head },
-      ],
-      extension: new Uint8Array(),
-    });
-    if (!header.ok) throw new Error(header.error);
-    const read = await e2ee.readHeaderOuter(header.value.header);
-    if ('outcome' in read) throw new Error(read.reason);
-    const sealed = await crypto.sealKey(read, header.value.key, list, keys.sign.deviceId);
-    if (!sealed.ok) throw new Error(sealed.error);
-    made.push({
-      ref: b64(read.keyRef),
-      header: b64(header.value.header),
-      seals: new Map([[e2ee.bytesToUuid(keys.sign.deviceId)!, b64(sealed.value)]]),
-    });
-  }
-  server.keys.push(...made);
-  return made.map((key) => key.ref);
-}
 
 const sealedTo = (device: string) => server.keys.filter((key) => key.seals.has(device)).length;
 

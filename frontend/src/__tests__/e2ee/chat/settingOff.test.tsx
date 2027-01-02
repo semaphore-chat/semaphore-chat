@@ -7,7 +7,8 @@ import { renderHook, waitFor } from '@testing-library/react';
 import type { Socket } from 'socket.io-client';
 import { IDBFactory } from 'fake-indexeddb';
 import { getE2eeNeed, setE2eeNeedDefault } from '../../../e2ee/device/need';
-import { getE2eeSnapshot } from '../../../e2ee/device';
+import { e2eeHeaders, getE2eeSnapshot } from '../../../e2ee/device';
+import { DeviceEngine } from '../../../e2ee/device/engine';
 import { DeviceStore } from '../../../e2ee/device/store';
 import { useE2eeEngine } from '../../../hooks/useE2eeEngine';
 import { clearDmSends, configureDmSend, editDm, guardDm, sendDm } from '../../../data/chat/dmSend';
@@ -97,6 +98,8 @@ describe.each(SETTINGS)('setting off: %s', (_name, setting) => {
     if (setting.before !== undefined) heard(setting.before);
     h.settings = setting.now;
     vi.stubGlobal('indexedDB', make());
+    const started = vi.spyOn(DeviceEngine.prototype, 'start');
+    const took = vi.spyOn(DeviceEngine.prototype, 'headers');
     const hook = renderHook(() => useE2eeEngine());
 
     // A send written before the look is done
@@ -117,6 +120,10 @@ describe.each(SETTINGS)('setting off: %s', (_name, setting) => {
       signal: undefined,
     });
     expect(h.records).not.toHaveBeenCalled();
+    // A header some screen read goes nowhere: nothing holds it
+    e2eeHeaders('c', 'them', ['header']);
+    expect(started).not.toHaveBeenCalled();
+    expect(took).not.toHaveBeenCalled();
     hook.unmount();
   }, 20_000);
 });

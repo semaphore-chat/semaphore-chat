@@ -9,7 +9,7 @@ import type {
   EeDeviceDto,
   RegisterEeDeviceDto,
 } from '../../../api-client/types.gen';
-import { writeEntry } from '../../../e2ee/crypto';
+import { createHeader, drawBytes, sealKey, writeEntry } from '../../../e2ee/crypto';
 import type { DeviceApi, Reply } from '../../../e2ee/device/api';
 import { DeviceEngine, type EngineDeps } from '../../../e2ee/device/engine';
 import type { E2eeSnapshot } from '../../../e2ee/device/snapshot';
@@ -42,6 +42,8 @@ export class FakeServer {
   /** What a list that replaces one needs. */
   password = 'right';
   calls: string[] = [];
+  /** The device of each request for missing keys. */
+  asked: string[] = [];
   /** Answers given instead of the server's own, one per call of that name. */
   faults = new Map<string, Reply<never>[]>();
   /** Run after the server did the work of a call and before it answers. */
@@ -123,7 +125,8 @@ export class FakeServer {
           this.apply(user, list);
           return ok({});
         }),
-      missingKeys: (device, before, limit) =>
+      missingKeys: (device, before, limit) => (
+        this.asked.push(device),
         call('missingKeys', async (user) => {
           const active = new Set(
             await Promise.all(
@@ -143,7 +146,7 @@ export class FakeServer {
               .slice(0, limit)
               .map(({ ref, header }) => ({ ref, header })),
           );
-        }),
+        })),
       keys: (refs) =>
         call('keys', async () =>
           ok(
@@ -275,10 +278,12 @@ export class FakeServer {
     }
     const id = e2ee.bytesToUuid(await e2ee.deviceId(sign))!;
     const list = this.newest(user);
-    const active = list?.active.some((one) => e2ee.equal(one.sign, sign)) ?? false;
-    const was = list?.entries.some((entry) => e2ee.equal(entry.subject, sign)) ?? false;
-    const status = active ? 'listed' : was ? 'removed' : 'waiting';
-    if (list && status === 'waiting') {
+    const statusNow = () => {
+      const now = this.newest(user);
+      if (now?.active.some((one) => e2ee.equal(one.sign, sign))) return 'listed';
+      return now?.entries.some((entry) => e2ee.equal(entry.subject, sign)) ? 'removed' : 'waiting';
+    };
+    if (list && statusNow() === 'waiting') {
       if (body.consent === undefined) return no(400);
       const signed = e2ee.concat(userBytes(user), list.identity, new Uint8Array([1, 1]), sign, seal);
       if (!(await e2ee.verifySignature(sign, 'join', signed, bytes(body.consent))).ok) {
@@ -295,7 +300,8 @@ export class FakeServer {
       signKey: body.signKey,
       sealKey: body.sealKey,
       consent: body.consent ?? this.devices.get(id)?.consent ?? null,
-      status,
+      // As of now: the list may have grown while the signatures were checked
+      status: statusNow(),
       sessionId: session,
       lastUsedAt: null,
     };
@@ -501,3 +507,37 @@ export const yes = (engine: DeviceEngine, device: string, history: boolean) =>
     engine.getSnapshot().waiting.find((item) => item.id === device)?.consent ?? '',
     history,
   );
+
+/** `count` sending keys written by the first browser's device, newest first on the server. */
+export async function makeKeys(writer: Browser, count: number): Promise<string[]> {
+  const keys = (await stored(writer)).keys!;
+  const { server } = writer;
+  const list = server.newest()!;
+  const user = e2ee.uuidToBytes(USER) as e2ee.UserId;
+  const other = e2ee.uuidToBytes(OTHER_USER) as e2ee.UserId;
+  const made: FakeServer['keys'] = [];
+  for (let i = 0; i < count; i++) {
+    const header = await createHeader(keys.sign, {
+      user,
+      chat: drawBytes(undefined, 16) as e2ee.ChatId,
+      record: { number: 1, hash: new Uint8Array(32) as e2ee.Hash },
+      members: [
+        { user, head: list.head },
+        { user: other, head: list.head },
+      ],
+      extension: new Uint8Array(),
+    });
+    if (!header.ok) throw new Error(header.error);
+    const read = await e2ee.readHeaderOuter(header.value.header);
+    if ('outcome' in read) throw new Error(read.reason);
+    const sealed = await sealKey(read, header.value.key, list, keys.sign.deviceId);
+    if (!sealed.ok) throw new Error(sealed.error);
+    made.push({
+      ref: b64(read.keyRef),
+      header: b64(header.value.header),
+      seals: new Map([[e2ee.bytesToUuid(keys.sign.deviceId)!, b64(sealed.value)]]),
+    });
+  }
+  server.keys.push(...made);
+  return made.map((key) => key.ref);
+}

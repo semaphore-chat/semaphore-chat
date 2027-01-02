@@ -19,6 +19,7 @@ import { logger } from '../../utils/logger';
 import { FILE_CHAT_ENCRYPTED } from '../../data/chat/encryptionWords';
 import { emitSend, type SendResult } from '../../utils/sendAck';
 import { getAccessTokenUserId } from '../../utils/tokenService';
+import { retryAfterMs } from '../device/api';
 import type { ChatView } from '../device/snapshot';
 import type { Release } from '../rules';
 import { ReadableLeave } from './withoutEngine';
@@ -73,19 +74,12 @@ async function rest(
     const { data, error, response } = await send(user === null ? undefined : AbortSignal.timeout(POST_MS));
     if (response?.ok) return { ok: true, message: data as MessageDto };
     const code = (error as { errorCode?: unknown } | undefined)?.errorCode;
-    const after = Number(
-      response?.headers.get('retry-after') ??
-        response?.headers.get('retry-after-short') ??
-        response?.headers.get('retry-after-medium') ??
-        response?.headers.get('retry-after-long') ??
-        NaN,
-    );
     return {
       ok: false,
       status: response?.status ?? null,
       code: typeof code === 'string' ? code : null,
       body: error ?? null,
-      retryAfterMs: Number.isFinite(after) ? after * 1000 : null,
+      retryAfterMs: retryAfterMs(response),
     };
   } catch (error) {
     logger.warn('[e2ee] a message could not be posted', (error as Error)?.name);

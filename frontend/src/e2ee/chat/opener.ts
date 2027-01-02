@@ -32,7 +32,7 @@ export interface OpenerDeps {
   keys(refs: string[]): Promise<readonly EeKeyDto[] | null>;
   /** The other person of a DM as the app knows it, or null. */
   member(dm: string): Promise<string | null>;
-  headers(dm: string, withUser: string, headers: readonly string[]): void;
+  headers(dm: string, withUser: string, headers: readonly string[], waiting: boolean): void;
   badSeal(keyRef: string, seal: string): void;
 }
 
@@ -202,11 +202,6 @@ async function openKey(ref: string, dm: string, other: string, mine: Account): P
   ) {
     return DAMAGED;
   }
-  // The leading tab hears of every header of this chat, also one this tab can't open
-  if (asked === generation && !told.has(ref)) {
-    told.add(ref);
-    deps.headers(dm, other, [row.header]);
-  }
   const header = await e2ee.readHeader(bytes, {
     keyRef: outer.keyRef,
     chat,
@@ -214,6 +209,13 @@ async function openKey(ref: string, dm: string, other: string, mine: Account): P
     me: people[0],
     lists: [...mine.book.of(mine.me), ...mine.book.of(other)],
   });
+  // The leading tab hears of every header of this chat, also one this tab can't open. One that
+  // waits for a list is told each time its key is asked for.
+  const waiting = 'outcome' in header && header.outcome === 'waiting';
+  if (asked === generation && !told.has(ref)) {
+    if (!waiting) told.add(ref);
+    deps.headers(dm, other, [row.header], waiting);
+  }
   if ('outcome' in header) {
     if (header.outcome === 'waiting') return UNKNOWN_AUTHOR;
     return header.outcome === 'tooNew' ? TOO_NEW : DAMAGED;

@@ -51,6 +51,8 @@ const refused = (status: number, errorCode: string, headers: Record<string, stri
 
 let server: FakeServer;
 let browsers: Browser[];
+/** Runs while a send's key is on its way: after the gate, before the last yes. */
+let onPostKey: (() => Promise<void>) | null;
 /** Every body that left: keys and messages. */
 let bodies: unknown[];
 
@@ -61,6 +63,7 @@ beforeEach(() => {
   server.dm(CHAT);
   browsers = [];
   bodies = [];
+  onPostKey = null;
   account.id = USER;
   Object.assign(lastYes, { asked: 0, key: null });
   sdk.messagesControllerCreateDirectMessage.mockReset().mockImplementation(async ({ body }) => (bodies.push(body), stored()));
@@ -81,6 +84,7 @@ function tab(browser: Browser, session: string, user = USER): DeviceEngine {
       ...api,
       postKey: async (body) => {
         bodies.push(body);
+        await onPostKey?.();
         return { ok: true, value: {} as never };
       },
     },
@@ -154,6 +158,42 @@ describe('an encrypted chat', () => {
     expect(posts()[0]).not.toHaveProperty('attachments');
     expectNoWords(bodies);
     expect(bodies).toHaveLength(2); // the key, then the message
+  });
+
+  it('hears a held header before the last yes', async () => {
+    const { a, theirs } = await encryptedChat();
+    const loaded = await theirs.store.load(OTHER_USER);
+    if (loaded.kind !== 'ok') throw new Error(loaded.kind);
+    const head = (user: string) => {
+      const list = server.newest(user)!;
+      return { generation: list.generation, number: list.head.number, hash: list.head.hash };
+    };
+    const bytes = (user: string) => e2ee.uuidToBytes(user) as e2ee.UserId;
+    // It names a list of mine further on than the one here
+    const further = { ...head(USER), number: head(USER).number + 1, hash: new Uint8Array(32).fill(9) as e2ee.Hash };
+    const made = await createHeader(loaded.keys!.sign, {
+      user: bytes(OTHER_USER),
+      chat: e2ee.uuidToBytes(CHAT) as e2ee.ChatId,
+      record: { number: 1, hash: new Uint8Array(32).fill(3) as e2ee.Hash },
+      members: [
+        { user: bytes(OTHER_USER), head: head(OTHER_USER) },
+        { user: bytes(USER), head: further },
+      ],
+      extension: new Uint8Array(),
+    });
+    if (!made.ok) throw new Error(made.error);
+    const header = e2ee.bytesToBase64Url(made.value.header);
+    const { generation, number, hash } = head(OTHER_USER);
+    // Held, with its writer's head known by now
+    onPostKey = async () => {
+      (a as unknown as { heldHeaders: Map<string, unknown> }).heldHeaders.set(header, {
+        told: { chat: CHAT, with: OTHER_USER, header },
+        writer: OTHER_USER,
+        head: { generation, number, hash: e2ee.bytesToBase64Url(hash) },
+      });
+    };
+    expect(await a.send(request())).toMatchObject({ type: 'blocked' });
+    expect(posts()).toEqual([]);
   });
 
   it('sends what a second tab hands over, sealed', async () => {

@@ -33,6 +33,7 @@ import type {
   RegisterEeDeviceDto,
   SessionInfoDto,
 } from '../../api-client/types.gen';
+import { retryAfterMs as longestRetryAfterMs } from '../../utils/retryAfter';
 import { getAccessToken } from '../../utils/tokenService';
 
 export type Reply<T> =
@@ -43,6 +44,8 @@ export type Reply<T> =
       readonly code: string | null;
       /** What the server said with a refusal, parsed; on the chat routes only. */
       readonly body?: unknown;
+      /** How long a 429 asks to wait. */
+      readonly retryAfterMs?: number;
     };
 
 /** What a person shows to start over: the password, or a sign-in at the provider. */
@@ -76,6 +79,11 @@ export interface DeviceApi {
   deleteSeal(keyRef: string, device: string): Promise<Reply<void>>;
 }
 
+/** How long the server asks to be left alone, by the longest of its limits' headers; null if it doesn't. */
+export function retryAfterMs(response: Response | undefined): number | null {
+  return response?.headers ? longestRetryAfterMs(response.headers) : null;
+}
+
 /** The user and session of the access token this tab holds. */
 export function tokenSession(): { user: string; session: string } | null {
   const token = getAccessToken();
@@ -106,11 +114,13 @@ export function deviceApi(userId: string): DeviceApi {
       const { data, error, response } = await send();
       if (response?.ok) return { ok: true, value: data as T };
       const code = (error as { errorCode?: unknown } | undefined)?.errorCode;
+      const after = response?.status === 429 ? retryAfterMs(response) : null;
       return {
         ok: false,
         status: response?.status ?? null,
         code: typeof code === 'string' ? code : null,
         ...(withBody ? { body: error } : {}),
+        ...(after === null ? {} : { retryAfterMs: after }),
       };
     } catch {
       return { ok: false, status: null, code: null };

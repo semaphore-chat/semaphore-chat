@@ -8,6 +8,7 @@ import {
   e2eeReconnected,
   e2eeRecordsChanged,
   e2eeResume,
+  e2eeSocket,
   startE2ee,
   type KeptChats,
 } from '../e2ee/device';
@@ -78,7 +79,9 @@ export function useE2eeEngine(): void {
     window.addEventListener('online', e2eeReconnected);
     document.addEventListener('visibilitychange', looked);
     socket?.on('connect', e2eeReconnected);
+    e2eeSocket(() => (socket?.connected ? (socket.id ?? null) : null));
     return () => {
+      e2eeSocket(() => null);
       window.removeEventListener('online', e2eeReconnected);
       document.removeEventListener('visibilitychange', looked);
       socket?.off('connect', e2eeReconnected);

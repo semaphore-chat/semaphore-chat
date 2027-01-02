@@ -44,10 +44,24 @@ describe('opening', () => {
     expect(theirs.sealedState!.device).toBe(e2ee.bytesToUuid(key.writer.deviceId));
     expect(theirs.sealed).toBeDefined();
     expect(world.deps.headers.mock.calls).toEqual(
-      expect.arrayContaining([[CHAT, OTHER_USER, [world.keys.get(key.ref)!.header]]]),
+      expect.arrayContaining([[CHAT, OTHER_USER, [world.keys.get(key.ref)!.header], false]]),
     );
     await open(await world.row(key, 'again'));
     expect(world.deps.headers).toHaveBeenCalledTimes(2);
+  });
+
+  it('tells a header it can’t check yet each time its key is asked for', async () => {
+    const other = await world.makeKey();
+    const row = await world.row(other, 'x');
+    const loaded = await world.deps.load(USER);
+    if (loaded.kind !== 'ok') throw new Error(loaded.kind);
+    // A browser that has no list of the writer yet
+    const lists = Object.fromEntries(Object.entries(loaded.record.lists ?? {}).filter(([user]) => user !== OTHER_USER));
+    configureOpener({ load: async () => ({ ...loaded, record: { ...loaded.record, lists } }) });
+    const header = [CHAT, OTHER_USER, [world.keys.get(other.ref)!.header], true];
+    expect(state((await open(row))[0])).toBe('waiting');
+    expect(state((await open(row))[0])).toBe('waiting');
+    expect(world.deps.headers.mock.calls).toEqual([header, header]);
   });
 
   it('asks once for the keys of a page of 50 under 3 keys, and shares a request under way', async () => {

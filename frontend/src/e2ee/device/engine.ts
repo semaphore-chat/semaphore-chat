@@ -31,7 +31,9 @@ import {
   chat as chatOf,
   consentFactOf,
   listFactOf,
+  isAppDevice,
   mayHandOver,
+  mayRepair,
   mode,
   nobodyCanRead,
   devicesOffer,
@@ -73,12 +75,15 @@ import {
   handBackRecords,
   refusal,
   signRecord,
+  namedHead,
   takeHeader,
+  type HeadUnknown,
   type ChatHost,
   type Outcome,
   type TabHeader,
 } from './chatTasks';
 import { ListBook, sameLists, type AcceptedPeople } from './lists';
+import { Repair, type RepairHost } from './repair';
 import {
   OFF_SNAPSHOT,
   type ChatView,
@@ -115,8 +120,12 @@ export const SIGN_OUT_SERVER_MS = 3_000;
 export const HISTORY_BATCH = 300;
 const KEY_REFS_PER_READ = 100;
 
+/** The longest a browser's timer holds: a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 /** The most headers and messages of other tabs that wait. */
 const MAX_HEADERS = 500;
+/** The most headers kept until their writer's head is known. */
+export const MAX_HELD_HEADERS = 200;
 const MAX_UNANSWERED = 200;
 /** The most open chats a tab remembers, to have them read again. */
 export const MAX_OPEN_CHATS = 50;
@@ -128,6 +137,8 @@ export interface EngineDeps {
   readonly api: DeviceApi;
   /** The session of the access token, or null when it is not this user's. */
   readonly session: () => string | null;
+  /** The id of the socket's connection, or null while there is none. Without it nothing is repaired. */
+  readonly socket?: () => string | null;
   /** Null where the browser has no Web Locks: the engine does not run then. */
   readonly locks: LockManager | null;
   readonly channel?: () => BroadcastChannel | null;
@@ -218,6 +229,17 @@ const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
   headers: true,
   bad_seal: true,
 };
+
+/** Taps about devices and their keys: repair gives way to them. */
+const DEVICE_TAPS: ReadonlySet<Tap['what']> = new Set<Tap['what']>([
+  'yes',
+  'no',
+  'history',
+  'remove',
+  'sign_out',
+  'start_over',
+  'that_was_me',
+]);
 
 /** The tasks that post to a chat: their pauses are by kind and chat, not by task. */
 const postsTo = (action: Action): string | null =>
@@ -397,6 +419,12 @@ export class DeviceEngine {
   /** The newest generation the server showed of each person. */
   private served = new Map<string, number>();
   private headerQueue: TabHeader[] = [];
+  /** By its bytes, oldest first: headers whose writer's own head is on no list here. In memory only. */
+  private heldHeaders = new Map<string, HeadUnknown & { readonly told: TabHeader }>();
+  /** Headers already worked through, by chat, person and bytes: told again, one waits for its head. */
+  private workedHeaders = new Set<string>();
+  /** Headers this tab read and could not check yet, by their bytes: told again to a new leading tab. */
+  private ownWaiting = new Map<string, { readonly chat: string; readonly with: string }>();
   /** Seals already counted: several tabs see the same one. */
   private badSeals = new Set<string>();
   private readonly tab = crypto.randomUUID();
@@ -408,6 +436,9 @@ export class DeviceEngine {
   private unanswered = false;
 
   private readonly outbox: Outbox;
+  private readonly repair: Repair;
+  /** The connection my list was last read on. */
+  private listReadOn: string | null = null;
   /** Sends waiting for a chat's records, or for a new connection. */
   private checkWaiters = new Map<string, Set<() => void>>();
   private connectWaiters = new Set<() => void>();
@@ -436,6 +467,57 @@ export class DeviceEngine {
     this.api = boundedApi(cuttable(deps.api, () => this.cut), deps.callTimeout ?? CHAT_CALL_MS);
     this.host = this.chatHost();
     this.outbox = new Outbox(this.outboxHost());
+    this.repair = new Repair(this.repairHost());
+  }
+
+  private repairHost(): RepairHost {
+    return {
+      api: this.api,
+      page: this.deps.historyBatch ?? HISTORY_BATCH,
+      perRead: KEY_REFS_PER_READ,
+      pauses: this.pauses,
+      connection: () => {
+        const on = this.connectionKey();
+        if (on === null || on !== this.listReadOn || this.needSync || this.state === null) return null;
+        // Older keys a person asked to have sent go first, also while they wait
+        return todo(this.state).some((task) => task.do.type === 'seal_history') ? null : on;
+      },
+      targets: () => this.repairTargets(),
+      head: () => {
+        const list = this.ownList();
+        return list ? b64(list.head.hash) : null;
+      },
+      seal: async (key, target) => {
+        const list = this.ownList();
+        if (!this.keys || !list) return null;
+        return this.sealFor(key, uuidText(this.keys.sign.deviceId), list, target, mayRepair);
+      },
+      wake: () => this.wake(),
+      reread: () => (this.needSync = true),
+    };
+  }
+
+  private connectionKey(): string | null {
+    const socket = this.deps.socket?.() ?? null;
+    const session = this.deps.session();
+    return socket === null || session === null ? null : `${session} ${socket}`;
+  }
+
+  /** My other active app devices that older keys may go to, on a listed device. */
+  private repairTargets(): string[] {
+    const state = this.state;
+    const list = this.ownList();
+    if (state === null || this.keys === null || !list) return [];
+    const mine = own(state);
+    const head: Head = { generation: list.generation, number: list.head.number, hash: b64(list.head.hash) };
+    const devices = new Set((this.newestOwn()?.entries ?? []).map((entry) => entry.device));
+    return [...devices].filter(
+      (device) =>
+        device !== mine.device &&
+        !mine.refused.includes(device) &&
+        isAppDevice(state, this.deps.userId, device) &&
+        mayHandOver(state, head, device),
+    );
   }
 
   private outboxHost(): OutboxHost {
@@ -455,6 +537,7 @@ export class DeviceEngine {
         this.needSync = true;
       },
       whenChecked: (chat, withUser, ms) => this.whenChecked(chat, withUser, ms),
+      hearHeldHeaders: () => this.hearHeldHeaders(),
       reconnected: (ms) => this.nextConnection(ms),
     };
   }
@@ -582,6 +665,10 @@ export class DeviceEngine {
     this.channel?.postMessage({ type: 'halt' } satisfies Followed);
     this.halted = true;
     this.ending = true;
+    this.heldHeaders.clear();
+    this.workedHeaders.clear();
+    this.ownWaiting.clear();
+    this.repair.drop();
     this.interrupt();
     if (this.leading) this.publishAs({ ...OFF_SNAPSHOT, phase: 'stopped', why: 'removed' });
     this.wake();
@@ -601,6 +688,7 @@ export class DeviceEngine {
   /** Resolves once nothing runs anymore and the lock is free. */
   async stop(): Promise<void> {
     this.stopping.abort();
+    this.repair.drop();
     this.wake();
     for (const answer of this.sent.values()) answer(null);
     await this.running;
@@ -681,7 +769,12 @@ export class DeviceEngine {
     this.wake();
   }
 
-  headers(chat: string, withUser: string, headers: readonly string[]): void {
+  headers(chat: string, withUser: string, headers: readonly string[], waiting = false): void {
+    for (const header of headers) {
+      if (!waiting) this.ownWaiting.delete(header);
+      else this.ownWaiting.set(header, { chat, with: withUser });
+    }
+    while (this.ownWaiting.size > MAX_HELD_HEADERS) this.ownWaiting.delete(this.ownWaiting.keys().next().value!);
     if (headers.length > 0) this.note({ what: 'headers', chat, with: withUser, headers });
   }
 
@@ -727,6 +820,11 @@ export class DeviceEngine {
     for (const [chat, withUser] of [...this.opened]) {
       this.note({ what: 'open_chat', chat, with: withUser });
     }
+    for (const note of this.waitingNotes()) this.note(note);
+  }
+
+  private waitingNotes(): ChatNote[] {
+    return [...this.ownWaiting].map(([header, of]) => ({ what: 'headers', ...of, headers: [header] }));
   }
 
   /** The tab is looked at again: tell the leading tab what it has not heard. */
@@ -789,7 +887,12 @@ export class DeviceEngine {
       });
     } else if (note.what === 'headers') {
       const { chat, with: withUser } = note;
-      this.headerQueue.push(...note.headers.map((header) => ({ chat, with: withUser, header })));
+      for (const header of note.headers) {
+        const queued = this.headerQueue.some(
+          (item) => item.header === header && item.chat === chat && item.with === withUser,
+        );
+        if (!queued) this.headerQueue.push({ chat, with: withUser, header });
+      }
       for (const dropped of this.headerQueue.splice(0, this.headerQueue.length - MAX_HEADERS)) {
         this.retries.delete(`header:${dropped.header}`);
       }
@@ -875,6 +978,7 @@ export class DeviceEngine {
     if (tap.what === 'send' || tap.what === 'react') {
       return this.leading ? this.outbox.send(tap.request, until) : Promise.resolve(null);
     }
+    if (DEVICE_TAPS.has(tap.what)) this.repair.drop();
     const change = (event: Event) => this.change(event, {}, true, until);
     const leaving = tap.what === 'sign_out';
     if (leaving) this.interrupt();
@@ -1233,6 +1337,7 @@ export class DeviceEngine {
       this.publishAs({ ...OFF_SNAPSHOT, phase: 'starting' });
       for (const { note } of this.unheard.values()) this.takeNote(note);
       this.unheard.clear();
+      for (const note of this.waitingNotes()) this.takeNote(note);
       // A copy: each one is remembered anew, at the end
       for (const [chat, withUser] of [...this.opened]) this.takeNote({ what: 'open_chat', chat, with: withUser });
       await this.loop();
@@ -1335,6 +1440,9 @@ export class DeviceEngine {
   /** Taps nothing will take anymore are answered with null. */
   private async dropCommands(): Promise<void> {
     this.state = null;
+    this.heldHeaders.clear();
+    this.workedHeaders.clear();
+    this.ownWaiting.clear();
     for (const command of this.commands.splice(0)) await command().catch(() => {});
   }
 
@@ -1392,7 +1500,7 @@ export class DeviceEngine {
     }
     const task = this.nextTask();
     if (task) await this.runTask(task);
-    else await this.idle();
+    else if (!(await this.repair.step(this.now))) await this.idle();
     return true;
   }
 
@@ -1418,13 +1526,47 @@ export class DeviceEngine {
   /** One without an answer waits by itself; the others go on. */
   private async readHeaderBytes(header: TabHeader): Promise<void> {
     const key = `header:${header.header}`;
-    if ((await takeHeader(this.host, header)) === 'retry') {
-      this.fail(key);
-      return;
+    const worked = `${header.chat} ${header.with} ${header.header}`;
+    // Nothing new to say of it while its writer's head is on no list here
+    const named = this.workedHeaders.has(worked) ? await namedHead(header.header) : null;
+    if (!this.workedHeaders.has(worked) || (named !== null && this.headListed(named))) {
+      const taken = await takeHeader(this.host, header);
+      if (taken === 'retry') {
+        this.fail(key);
+        return;
+      }
+      if (typeof taken === 'object') this.holdHeader(header, taken);
+      else this.heldHeaders.delete(header.header);
+      this.workedHeaders.add(worked);
     }
     const at = this.headerQueue.indexOf(header);
     if (at >= 0) this.headerQueue.splice(at, 1);
     this.retries.delete(key);
+  }
+
+  /** Whether an accepted list of the writer has the head: a look at the state, nothing is checked. */
+  private headListed({ writer, head }: HeadUnknown): boolean {
+    if (this.text === null) return false;
+    return (this.peopleOf(this.text)[writer]?.lists ?? []).some(
+      (list) => list.generation === head.generation && list.entries[head.number - 1]?.hash === head.hash,
+    );
+  }
+
+  private holdHeader(told: TabHeader, unknown: HeadUnknown): void {
+    this.heldHeaders.set(told.header, { ...unknown, told });
+    if (this.heldHeaders.size > MAX_HELD_HEADERS) this.heldHeaders.delete(this.heldHeaders.keys().next().value!);
+  }
+
+  /**
+   * Give held headers (all, or of one writer) to the rules again: one whose writer's head the lists now have counts whole,
+   * the heads it names for the other person too, and is done. The others are not looked at further.
+   */
+  private async hearHeldHeaders(of?: string): Promise<void> {
+    for (const [header, held] of [...this.heldHeaders]) {
+      if ((of !== undefined && held.writer !== of) || !this.headListed(held)) continue;
+      const taken = await takeHeader(this.host, held.told, true);
+      if (taken === 'done' || taken === 'refused') this.heldHeaders.delete(header);
+    }
   }
 
   private due(key: string): boolean {
@@ -1446,12 +1588,14 @@ export class DeviceEngine {
     // The same look at the clock as `due`, so no retry falls between the two
     const now = this.now;
     const next = Math.min(
-      ...[...this.retries.values()].map((retry) => retry.due).filter((due) => due > now),
+      ...[...[...this.retries.values()].map((retry) => retry.due), this.repair.resumes()].filter(
+        (due) => due > now,
+      ),
     );
     let timer: ReturnType<typeof setTimeout> | undefined;
     await new Promise<void>((resolve) => {
       this.wakeUp = resolve;
-      if (Number.isFinite(next)) timer = setTimeout(resolve, next - now);
+      if (Number.isFinite(next)) timer = setTimeout(resolve, Math.min(next - now, MAX_TIMER_MS));
     });
     clearTimeout(timer);
     this.wakeUp = null;
@@ -1659,6 +1803,7 @@ export class DeviceEngine {
   /** Read my lists and devices, and let the rules decide. */
   private async sync(): Promise<boolean> {
     this.needSync = false;
+    const on = this.connectionKey();
     const reply = await this.api.me();
     if (!reply.ok) {
       this.needSync = true;
@@ -1666,6 +1811,7 @@ export class DeviceEngine {
       return false;
     }
     await this.readMe(reply.value);
+    this.listReadOn = on;
     return true;
   }
 
@@ -1688,6 +1834,7 @@ export class DeviceEngine {
         clock: Math.floor(Date.now() / 1000),
       });
       await this.readWaiting(me.devices);
+      await this.hearHeldHeaders(this.deps.userId);
     }
     this.retries.delete('sync');
   }
@@ -1706,6 +1853,7 @@ export class DeviceEngine {
       const clock = Math.floor(Date.now() / 1000);
       const facts = await Promise.all(read.lists.map(listFactOf));
       await this.change({ type: 'lists', user: userId, lists: facts, now: clock, clock });
+      await this.hearHeldHeaders(userId);
     }
     return true;
   }
@@ -2111,6 +2259,7 @@ export class DeviceEngine {
     me: string,
     list: e2ee.DeviceList,
     target: string,
+    may: typeof mayHandOver = mayHandOver,
   ): Promise<string | null> {
     const mine = key.seals.find((seal) => seal.device === me);
     const bytes = e2ee.base64UrlToBytes(key.header);
@@ -2122,7 +2271,7 @@ export class DeviceEngine {
       const head = header.members.find((member) => e2ee.equal(member.user, this.user))?.head;
       if (!head) return null;
       const named: Head = { generation: head.generation, number: head.number, hash: b64(head.hash) };
-      if (!mayHandOver(this.state!, named, target)) return null;
+      if (!may(this.state!, named, target)) return null;
       const opened = await openSeal(sealed, header, this.keys!.sign.deviceId, this.keys!.seal);
       if ('outcome' in opened) return null;
       const again = await sealKey(header, opened, list, uuidBytes(target) as e2ee.DeviceId);
@@ -2340,6 +2489,7 @@ export class DeviceEngine {
     this.registered = null;
     this.lasting = null;
     this.history = {};
+    this.repair.clear();
     this.askedToKeep = false;
     this.text = null;
     this.parsed = null;
@@ -2352,6 +2502,9 @@ export class DeviceEngine {
     this.served.clear();
     this.opened.clear();
     this.headerQueue = [];
+    this.heldHeaders.clear();
+    this.workedHeaders.clear();
+    this.ownWaiting.clear();
     this.lists = [];
     this.waiting = [];
     this.sessionOf.clear();
