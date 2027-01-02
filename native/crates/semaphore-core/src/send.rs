@@ -6,6 +6,7 @@
 //! exported scenarios the fake server runs on use readable ones.
 
 use crate::client::{Core, Effect, State};
+use crate::e2ee::chat::opened::Content;
 use crate::model::{Conversation, ErrorView, MessageDraft};
 use crate::platform::CoreError;
 use crate::realtime::RealtimeError;
@@ -186,7 +187,7 @@ fn optimistic_dto(
 /// The quote a pending row shows for the message it replies to, when that message is loaded: the
 /// same preview the server sends back as `replyTo` once it settles. Without it the quote is absent
 /// until then.
-fn reply_to_preview(parent: &MessageDto) -> ReplyToPreviewDto {
+fn reply_to_preview(parent: &MessageDto, sealed: bool) -> ReplyToPreviewDto {
     ReplyToPreviewDto {
         id: parent.id.clone(),
         author_id: parent.author_id.clone(),
@@ -194,6 +195,10 @@ fn reply_to_preview(parent: &MessageDto) -> ReplyToPreviewDto {
         // A removed message has no words to quote, as the server's `toReplyToPreview` has it.
         spans: if parent.deleted_at.is_some() {
             Vec::new()
+        } else if sealed {
+            // As the server quotes it: the row's quote is drawn from what was opened.
+            let span = json!({ "type": "PLAINTEXT", "text": crate::e2ee::words::UPDATE_TO_READ });
+            serde_json::from_value(span).into_iter().collect()
         } else {
             parent.spans.clone()
         },
@@ -516,7 +521,10 @@ impl Core {
             };
             let mut dto =
                 optimistic_dto(&conversation, &client_id, &nonce, &me, &draft, &spans, now)?;
-            dto.reply_to = reply_parent.as_ref().map(reply_to_preview);
+            dto.reply_to = reply_parent.as_ref().map(|parent| {
+                let sealed = !matches!(state.content_of(parent), Content::Plain(_));
+                reply_to_preview(parent, sealed)
+            });
             dto.pending_attachments = Some(file_count as i64);
             if file_count > 0 {
                 let job = crate::uploads::UploadJob::new(

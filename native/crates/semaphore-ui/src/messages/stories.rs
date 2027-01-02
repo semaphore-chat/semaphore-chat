@@ -1208,6 +1208,7 @@ fn base_stories() -> Vec<Story> {
                 author_name: "sam".into(),
                 text: format!("see {url}"),
                 deleted: false,
+                closed: false,
             });
             let replies = HashMap::from([(
                 2,
@@ -1258,6 +1259,7 @@ fn base_stories() -> Vec<Story> {
                     author_mark: quote_author_mark(Some(name)),
                     text: "Build 42 failed on main".into(),
                     deleted: false,
+                    closed: false,
                 };
                 replies.insert(seq + 1, ReplyPreview::from(&reply_to));
                 reply.reply_to = Some(reply_to);

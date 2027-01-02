@@ -606,10 +606,19 @@ impl State {
         let uploads = self.upload_views();
         let editing = &self.actions.pending_edits;
         let channels = |id: &str| channel_ref(cache, id);
+        let sealed = &self.sealed;
         let mut changes = Vec::new();
         for (conversation, window) in &mut self.windows {
-            let ops = window.take_ops(|row| {
-                let mut view = project(row, &me_id, &mut author, &uploads, &channels);
+            let ops = window.take_ops(|row, window| {
+                let mut view = project(
+                    row,
+                    &me_id,
+                    &mut author,
+                    &uploads,
+                    &channels,
+                    sealed,
+                    Some(window),
+                );
                 view.edit_pending = editing.contains_key(&row.message.dto.id);
                 view
             });

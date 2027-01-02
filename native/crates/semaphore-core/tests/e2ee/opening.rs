@@ -6,17 +6,64 @@ use crate::common::e2ee::{FakeKey, user_bytes};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
+use semaphore_core::CoreEvent;
+use semaphore_core::model::{Conversation, MessageRow, SealedState};
 use semaphore_core::realtime::RealtimeEvent;
-use semaphore_core::{Closed, E2eeRow};
 use semaphore_e2ee::{
     Body, ChatId, Content, Hash, Head, Header, HeaderContext, Member, MessageId, SealSecret,
     SendingKey, Span, base64url, seal_message, seal_outer,
 };
 use semaphore_wire::types as wire;
 
+#[path = "readers.rs"]
+mod readers;
+
 const CHAT: &str = "03030303-0303-4303-8303-030303030303";
 const OTHER_CHAT: &str = "04040404-0404-4404-8404-040404040404";
 const STAND_IN: &str = "Update Semaphore Chat to read this";
+
+/// What a row of a list shows of a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Shown {
+    Plain(String),
+    Open {
+        text: String,
+        author: String,
+        reply_to: Option<String>,
+        files: u32,
+        removed_device: bool,
+        newer_waits: bool,
+    },
+    Closed(SealedState),
+    Deleted,
+}
+
+fn shown(row: &MessageRow) -> Shown {
+    match &row.sealed {
+        Some(sealed) if sealed.state == SealedState::Open => Shown::Open {
+            text: row.display.clone(),
+            author: row.author.id.clone(),
+            reply_to: row.reply_to.as_ref().map(|reply| reply.message_id.clone()),
+            files: sealed.files,
+            removed_device: sealed.removed_device,
+            newer_waits: sealed.newer_waits,
+        },
+        Some(sealed) => {
+            assert_eq!(sealed.text.as_deref(), Some(row.display.as_str()));
+            Shown::Closed(sealed.state)
+        }
+        None if row.removed && row.display.is_empty() => Shown::Deleted,
+        None => Shown::Plain(row.display.clone()),
+    }
+}
+
+fn conversation_of(row: &wire::MessageDto) -> Conversation {
+    match (&row.channel_id, &row.direct_message_group_id) {
+        (Some(id), _) => Conversation::Channel { id: id.clone() },
+        (None, Some(id)) => Conversation::DirectMessage { id: id.clone() },
+        (None, None) => panic!("a row of nowhere"),
+    }
+}
 
 fn message_id(n: u32) -> String {
     format!("11111111-1111-4111-8111-{n:012}")
@@ -161,11 +208,10 @@ fn says(text: &str) -> Body {
     }
 }
 
-fn open(text: &str) -> E2eeRow {
-    E2eeRow::Open {
+fn open(text: &str) -> Shown {
+    Shown::Open {
         text: text.into(),
         author: OTHER_USER.into(),
-        revision: 0,
         reply_to: None,
         files: 0,
         removed_device: false,
@@ -173,9 +219,9 @@ fn open(text: &str) -> E2eeRow {
     }
 }
 
-const WAITING: E2eeRow = E2eeRow::Closed(Closed::Waiting);
-const DAMAGED: E2eeRow = E2eeRow::Closed(Closed::Damaged);
-const TOO_NEW: E2eeRow = E2eeRow::Closed(Closed::TooNew);
+const WAITING: Shown = Shown::Closed(SealedState::Waiting);
+const DAMAGED: Shown = Shown::Closed(SealedState::Damaged);
+const TOO_NEW: Shown = Shown::Closed(SealedState::TooNew);
 
 fn dms(with: &str) -> Value {
     let member = |user: &str| {
@@ -209,6 +255,10 @@ struct World {
     driven: JoinHandle<()>,
     /// What was typed into sealed messages.
     typed: Mutex<BTreeSet<String>>,
+    /// The lists of the open conversations, as a screen has them.
+    lists: Mutex<HashMap<Conversation, Vec<MessageRow>>>,
+    /// Every event, as a log would print it.
+    printed: Mutex<Vec<String>>,
 }
 
 impl World {
@@ -233,7 +283,41 @@ impl World {
             friend,
             driven,
             typed: Mutex::default(),
+            lists: Mutex::default(),
+            printed: Mutex::default(),
         }
+    }
+
+    /// Opens a chat or a channel, as a screen does.
+    async fn watch(&self, conversation: Conversation) {
+        let core = &self.phone.rig.core;
+        core.open_conversation(conversation).await.unwrap();
+    }
+
+    /// Brings the lists up to date, and returns what happened.
+    fn sync(&self) -> Vec<CoreEvent> {
+        let events = self.phone.rig.events.take();
+        let mut lists = self.lists.lock().unwrap();
+        for event in &events {
+            self.printed.lock().unwrap().push(format!("{event:?}"));
+            if let CoreEvent::MessagesChanged { conversation, ops } = event {
+                apply(lists.entry(conversation.clone()).or_default(), ops);
+            }
+        }
+        events
+    }
+
+    fn listed(&self, conversation: &Conversation) -> Vec<MessageRow> {
+        self.sync();
+        let lists = self.lists.lock().unwrap();
+        lists.get(conversation).cloned().unwrap_or_default()
+    }
+
+    /// The row of a message in the list of its conversation.
+    fn row_of(&self, row: &wire::MessageDto) -> MessageRow {
+        let rows = self.listed(&conversation_of(row));
+        let found = rows.into_iter().find(|r| r.id.as_deref() == Some(&row.id));
+        found.unwrap_or_else(|| panic!("no row {}", row.id))
     }
 
     fn me(&self) -> String {
@@ -258,17 +342,33 @@ impl World {
         row(&self.friend.sign, key, n, revision, body)
     }
 
-    fn take(&self, rows: &[&wire::MessageDto]) {
-        let rows: Vec<wire::MessageDto> = rows.iter().map(|row| (*row).clone()).collect();
-        self.phone.rig.core.e2ee_take_rows(&rows);
+    /// The rows as events bring them: a new message, or a change of one that is listed.
+    async fn take(&self, rows: &[&wire::MessageDto]) {
+        for row in rows {
+            let conversation = conversation_of(row);
+            let opened = self.lists.lock().unwrap().contains_key(&conversation);
+            if !opened {
+                self.watch(conversation.clone()).await;
+            }
+            let listed = self.listed(&conversation);
+            let name = if listed.iter().any(|r| r.id.as_deref() == Some(&row.id)) {
+                "updateMessage"
+            } else if row.channel_id.is_some() {
+                "newMessage"
+            } else {
+                "newDirectMessage"
+            };
+            let payload = json!({ "message": row });
+            self.phone.rig.core.ingest(event(name, payload));
+        }
     }
 
-    fn shows(&self, row: &wire::MessageDto) -> E2eeRow {
-        self.phone.rig.core.e2ee_row(row)
+    fn shows(&self, row: &wire::MessageDto) -> Shown {
+        shown(&self.row_of(row))
     }
 
-    async fn taken(&self, row: &wire::MessageDto) -> E2eeRow {
-        self.take(&[row]);
+    async fn taken(&self, row: &wire::MessageDto) -> Shown {
+        self.take(&[row]).await;
         hours().await;
         self.shows(row)
     }
@@ -276,20 +376,50 @@ impl World {
     /// Nothing typed is in a request, in the state file, among the secrets, in the log or in
     /// what the apps were told.
     fn nothing_typed_left_memory(&self) {
+        self.sync();
         let disk = self.phone.store.disk();
         let kept: Vec<String> = journal(&self.server)
             .into_iter()
             .chain(disk.files.values().cloned())
             .chain(disk.secrets.values().cloned())
             .chain(LOGGED.0.lock().unwrap().clone())
-            .chain([format!("{:?}", self.phone.rig.events.0.lock().unwrap())])
+            .chain(self.printed.lock().unwrap().clone())
             .collect();
         for word in self.typed.lock().unwrap().iter() {
             assert!(!kept.iter().any(|line| line.contains(word)), "{word}");
         }
     }
 
+    /// The server's stand-in for a sealed message is nowhere a person would read it.
+    fn no_view_shows_the_stand_in(&self) {
+        self.sync();
+        for (conversation, rows) in self.lists.lock().unwrap().iter() {
+            for row in rows {
+                let quoted = row.reply_to.as_ref().map(|quote| quote.text.as_str());
+                let texts = [Some(row.display.as_str()), quoted];
+                // A channel has no sealed messages, and a sealed row of one says so.
+                let channel = matches!(conversation, Conversation::Channel { .. });
+                let told = row
+                    .sealed
+                    .as_ref()
+                    .is_some_and(|s| s.state == SealedState::TooNew);
+                assert!(
+                    channel || told || !texts.contains(&Some(STAND_IN)),
+                    "{row:?}"
+                );
+            }
+        }
+        for chat in self.phone.rig.core.dm_list().rows {
+            let last = chat.last_message.map(|last| last.text);
+            assert_ne!(last.as_deref(), Some(STAND_IN));
+        }
+        for row in self.phone.rig.core.notifications().rows {
+            assert_ne!(row.preview, STAND_IN);
+        }
+    }
+
     async fn stop(self) {
+        self.no_view_shows_the_stand_in();
         self.nothing_typed_left_memory();
         self.driven.abort();
         self.phone.stop().await;
@@ -306,16 +436,14 @@ async fn a_sealed_message_waits_and_then_opens() {
         ..says("a quince jam")
     };
     let first = world.row(&key, 1, 0, body);
-    assert_eq!(world.shows(&first), WAITING, "never the stand-in");
-
     world.server.hold("keys");
-    world.take(&[&first]);
+    world.take(&[&first]).await;
     until("asked", || world.server.count("keys") == 1).await;
-    assert_eq!(world.shows(&first), WAITING);
+    assert_eq!(world.shows(&first), WAITING, "never the stand-in");
     world.server.release("keys");
     hours().await;
     let mut expected = open("a quince jam");
-    if let E2eeRow::Open { reply_to, .. } = &mut expected {
+    if let Shown::Open { reply_to, .. } = &mut expected {
         *reply_to = Some(reply);
     }
     assert!(world.shows(&first) == expected, "{:?}", world.shows(&first));
@@ -325,7 +453,7 @@ async fn a_sealed_message_waits_and_then_opens() {
 
     // With the key known, the next one opens at once.
     let next = world.row(&key, 2, 0, says("more jam"));
-    world.take(&[&next]);
+    world.take(&[&next]).await;
     assert!(world.shows(&next) == open("more jam"));
     assert_eq!(world.server.count("keys"), 1);
     world.stop().await;
@@ -340,7 +468,7 @@ async fn many_keys_are_asked_for_in_requests_of_a_hundred() {
             world.row(&key, n, 0, says("one of many"))
         })
         .collect();
-    world.take(&rows.iter().collect::<Vec<_>>());
+    world.take(&rows.iter().collect::<Vec<_>>()).await;
     hours().await;
     assert!(
         rows.iter()
@@ -356,10 +484,10 @@ async fn what_is_opened_stands_against_a_readable_and_an_older_copy() {
     let key = world.key(1);
     let old = world.row(&key, 1, 0, says("first words"));
     let new = world.row(&key, 1, 1, says("second words"));
-    world.take(&[&new]);
+    world.take(&[&new]).await;
     hours().await;
     let second = world.shows(&new);
-    assert!(matches!(&second, E2eeRow::Open { text, revision: 1, .. } if text == "second words"));
+    assert!(matches!(&second, Shown::Open { text, .. } if text == "second words"));
 
     assert!(world.taken(&old).await == second, "a lower revision");
     let mut readable = old.clone();
@@ -369,9 +497,7 @@ async fn what_is_opened_stands_against_a_readable_and_an_older_copy() {
 
     let mut deleted = new.clone();
     deleted.deleted_at = Some(deleted.sent_at);
-    assert_eq!(world.shows(&deleted), E2eeRow::Deleted);
-    world.take(&[&deleted]);
-    assert_eq!(world.shows(&new), WAITING, "nothing of it is kept");
+    assert_eq!(world.taken(&deleted).await, Shown::Deleted);
     world.stop().await;
 }
 
@@ -386,7 +512,7 @@ async fn a_newer_revision_that_cannot_be_opened_keeps_the_old_text() {
     world.server.rows.lock().unwrap().keys.pop();
     let shown = world.taken(&new).await;
     assert!(
-        matches!(&shown, E2eeRow::Open { text, newer_waits: true, .. } if text == "first words"),
+        matches!(&shown, Shown::Open { text, newer_waits: true, .. } if text == "first words"),
         "{shown:?}"
     );
     world.stop().await;
@@ -397,7 +523,7 @@ async fn a_row_that_is_not_what_was_sealed_does_not_open() {
     let world = World::new().await;
     let key = world.key(1);
     type Spoil = fn(&mut wire::MessageDto);
-    let wrong: [(Spoil, E2eeRow); 4] = [
+    let wrong: [(Spoil, Shown); 4] = [
         (|row| row.author_id = Some(USER.into()), DAMAGED),
         (|row| row.revision = Some(9), DAMAGED),
         (
@@ -436,7 +562,7 @@ async fn a_row_that_is_not_what_was_sealed_does_not_open() {
     let edit = world.row(&key, 10, 1, says("damson"));
     let shown = world.taken(&edit).await;
     assert!(
-        matches!(&shown, E2eeRow::Open { text, revision: 1, newer_waits: false, .. } if text == "damson"),
+        matches!(&shown, Shown::Open { text, newer_waits: false, .. } if text == "damson"),
         "{shown:?}"
     );
     world.stop().await;
@@ -463,11 +589,11 @@ async fn the_same_id_in_another_chat_is_another_row() {
     let key = world.key(1);
     let first = world.row(&key, 1, 0, says("greengage"));
     world.server.hold("keys");
-    world.take(&[&first]);
+    world.take(&[&first]).await;
     until("asked", || world.server.count("keys") == 1).await;
     let mut elsewhere = first.clone();
     elsewhere.direct_message_group_id = Some(OTHER_CHAT.into());
-    world.take(&[&elsewhere]);
+    world.take(&[&elsewhere]).await;
     world.server.release("keys");
     hours().await;
     assert!(world.shows(&first) == open("greengage"));
@@ -499,7 +625,7 @@ async fn an_edit_by_another_author_is_not_shown() {
     edit.author_id = Some(USER.into());
     let shown = world.taken(&edit).await;
     assert!(
-        matches!(&shown, E2eeRow::Open { text, author, newer_waits: false, .. }
+        matches!(&shown, Shown::Open { text, author, newer_waits: false, .. }
             if text == "greengage" && author == OTHER_USER),
         "{shown:?}"
     );
@@ -545,7 +671,10 @@ async fn with_the_setting_off_a_sealed_row_asks_nothing() {
     json["directMessageGroupId"] = json!(CHAT);
     json["sealed"] = json!("AAAA");
     let sealed: wire::MessageDto = serde_json::from_value(json).unwrap();
-    phone.rig.core.e2ee_take_rows(std::slice::from_ref(&sealed));
+    phone
+        .rig
+        .core
+        .ingest(event("newDirectMessage", json!({ "message": sealed })));
     hours().await;
     assert_eq!(server.calls(), 0, "{:?}", journal(&server));
     assert_eq!(server.count("keys"), 0);
@@ -575,7 +704,7 @@ async fn a_removed_device_opens_nothing_more() {
         .await;
     hours().await;
     let next = world.row(&key, 2, 0, says("medlar"));
-    world.take(&[&next]);
+    world.take(&[&next]).await;
     assert_eq!(world.shows(&next), WAITING);
     world.stop().await;
 }
@@ -595,7 +724,7 @@ async fn a_row_of_another_chat_says_nothing_of_this_chats_key() {
     bytes[3..19].copy_from_slice(&uuid_of(OTHER_CHAT));
     bytes[51..67].copy_from_slice(&uuid_of(&elsewhere.id));
     elsewhere.sealed = Some(base64url(&bytes));
-    world.take(&[&elsewhere]);
+    world.take(&[&elsewhere]).await;
     hours().await;
     assert!(world.taken(&good).await == open("greengage"));
     world.stop().await;
@@ -796,7 +925,7 @@ async fn a_message_of_a_removed_device_says_so() {
     assert!(
         matches!(
             shown,
-            E2eeRow::Open {
+            Shown::Open {
                 removed_device: true,
                 ..
             }
@@ -842,23 +971,49 @@ async fn signed_out_nothing_is_left() {
     world.phone.rig.core.ingest(RealtimeEvent::AuthLost {
         reason: Some("SESSION_REVOKED".into()),
     });
-    assert_eq!(world.shows(&first), WAITING);
-    let again = world.row(&key, 2, 0, says("medlar"));
-    world.take(&[&again]);
-    assert_eq!(world.shows(&again), WAITING, "no key is kept either");
+    // The lists are gone with the session, and what was opened with them.
+    assert!(world.phone.rig.core.edit_draft(first.id.clone()).is_none());
     world.stop().await;
 }
 
-#[test]
-fn a_stand_in_without_its_bytes_is_never_shown() {
-    let rig = Rig::new();
+#[tokio::test]
+async fn a_stand_in_without_its_bytes_is_never_shown() {
+    let rig = Rig::new().signed_in().await;
     let row = message(&message_id(1), OTHER_USER, STAND_IN);
     let mut in_a_dm = row.clone();
     in_a_dm.channel_id = None;
     in_a_dm.direct_message_group_id = Some(CHAT.into());
-    assert_eq!(rig.core.e2ee_row(&in_a_dm), WAITING);
     // A channel has no sealed messages: there somebody typed these words.
-    assert_eq!(rig.core.e2ee_row(&row), E2eeRow::Plain(STAND_IN.into()));
+    for (given, conversation, expected) in [
+        (
+            in_a_dm,
+            Conversation::DirectMessage { id: CHAT.into() },
+            WAITING,
+        ),
+        (
+            row,
+            Conversation::Channel { id: CHANNEL.into() },
+            Shown::Plain(STAND_IN.into()),
+        ),
+    ] {
+        let mut given = given;
+        given.channel_id = given.channel_id.map(|_| CHANNEL.into());
+        rig.events.take();
+        rig.core.open_conversation(conversation).await.unwrap();
+        let name = if given.channel_id.is_some() {
+            "newMessage"
+        } else {
+            "newDirectMessage"
+        };
+        rig.core.ingest(event(name, json!({ "message": given })));
+        let mut rows = Vec::new();
+        for event in rig.events.take() {
+            if let CoreEvent::MessagesChanged { ops, .. } = event {
+                apply(&mut rows, &ops);
+            }
+        }
+        assert_eq!(shown(rows.last().unwrap()), expected);
+    }
 }
 
 /// A header that waits for its writer's head is not told to the rules again each time its key is

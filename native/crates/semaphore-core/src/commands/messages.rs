@@ -175,8 +175,17 @@ impl Core {
             let Some((epoch, gaps, cursor)) = begun else {
                 return Ok(());
             };
+            let session = self.read(|state| state.session_epoch);
             let page = self.fetch_page(&conversation, cursor.clone()).await;
+            if let Ok((rows, _)) = &page {
+                self.await_keys(rows, session).await;
+            }
             let again = self.write(|state, _| {
+                if let Ok((rows, _)) = &page
+                    && state.session_epoch == session
+                {
+                    state.take_rows(rows);
+                }
                 let Some(window) = state
                     .windows
                     .get_mut(&conversation)
@@ -231,6 +240,7 @@ impl Core {
             let Some((epoch, gaps, cursor)) = begun else {
                 return Ok(());
             };
+            let session = self.read(|state| state.session_epoch);
             let page = self
                 .fetch_page_toward(
                     &conversation,
@@ -238,7 +248,15 @@ impl Core {
                     Some(MessagePageDirection::Newer),
                 )
                 .await;
+            if let Ok((rows, _)) = &page {
+                self.await_keys(rows, session).await;
+            }
             let again = self.write(|state, _| {
+                if let Ok((rows, _)) = &page
+                    && state.session_epoch == session
+                {
+                    state.take_rows(rows);
+                }
                 let mut out_of_room = false;
                 let mut again = false;
                 let mut behind = false;

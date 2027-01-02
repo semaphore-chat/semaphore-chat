@@ -106,6 +106,7 @@ fn reply_to_view(
                 .collect()
         },
         deleted,
+        closed: false,
     })
 }
 
@@ -394,6 +395,7 @@ fn message_row(
         pending_attachments: 0,
         uploads: Vec::new(),
         revision: 0,
+        sealed: None,
     })
 }
 

@@ -54,6 +54,5 @@ pub mod wording;
 
 pub use cache::{CacheEntry, QueryCache, QueryKey};
 pub use client::{Core, Services};
-pub use e2ee::{Closed, E2eeRow};
 pub use lifecycle::{ConnectionState, NetworkState, ResyncPlan};
 pub use platform::{CoreError, CoreEvent, EventSink, ReadMark};

@@ -2,20 +2,25 @@
 //! [`State::content_of`] is the only way to read a message's text.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
 
 use semaphore_e2ee::{
     Content as Sealed, Expected, FileRef, Outcome, ReadError, SealedKind, base64url,
     from_base64url, read_message,
 };
 use semaphore_wire::types::{MessageDto, SpanDto};
+use tokio::sync::Notify;
 
 use super::keys::{KeyCache, KeyState, chat_id, user_id, user_text};
 use crate::Core;
 use crate::cache::keys;
 use crate::client::State;
+use crate::e2ee::words;
+use crate::model::ViewKey;
 
-/// What the server writes where a sealed message's text would be.
-const STAND_IN: &str = "Update Semaphore Chat to read this";
+/// The longest a page waits for the keys of its sealed rows before it is shown without them.
+const OPEN_WAIT: Duration = Duration::from_millis(1500);
 /// The most messages kept open, and the most kept as not open.
 const MAX_OPENED: usize = 5000;
 
@@ -75,14 +80,28 @@ struct ClosedRow {
 
 /// What the screens may read of a message.
 pub(crate) enum Content<'a> {
+    /// A readable message, removed or not.
     Plain(&'a [SpanDto]),
     Open(&'a Opened),
+    /// Sealed, and not open here. `retry`: asking for its key again may help.
     Closed {
         state: Closed,
-        #[expect(dead_code, reason = "read by the views")]
-        revision: i64,
+        retry: bool,
     },
+    /// A sealed message that was deleted: nobody reads it.
     Deleted,
+}
+
+/// Whether the spans are what the server writes where a sealed message's text would be, or what
+/// it says of one in a notification. In a channel the same words are somebody's own.
+pub(crate) fn is_stand_in(spans: &[SpanDto]) -> bool {
+    matches!(
+        spans,
+        [span] if matches!(
+            span.text.as_deref(),
+            Some(words::UPDATE_TO_READ | words::SEALED_NOTIFICATION_TEXT)
+        )
+    )
 }
 
 /// A row's name: the chat and the message id. The same id in another chat is another row.
@@ -100,6 +119,8 @@ pub(crate) struct Chats {
     removed: HashSet<(String, String)>,
     /// This device may not open anything now, whatever keys it holds.
     locked: bool,
+    /// Told each time something is known of a key.
+    settled: Arc<Notify>,
 }
 
 /// Opens a row with a key; `shown` is the author its id was shown under before.
@@ -284,6 +305,96 @@ impl Chats {
     pub(crate) fn is_removed(&self, user: &str, device: &str) -> bool {
         self.removed.contains(&(user.to_owned(), device.to_owned()))
     }
+
+    /// Whether nothing sealed was seen.
+    fn is_empty(&self) -> bool {
+        self.opened.is_empty() && self.closed.is_empty()
+    }
+
+    /// What a message says. Never the server's stand-in for a sealed one.
+    pub(crate) fn content_of<'a>(&'a self, dto: &'a MessageDto) -> Content<'a> {
+        // Channels have no sealed messages.
+        let chat = dto.direct_message_group_id.as_ref();
+        let chat = chat.filter(|_| dto.channel_id.is_none());
+        let stands_in = chat.is_some() && is_stand_in(&dto.spans);
+        if dto.deleted_at.is_some() {
+            return if dto.sealed.is_some() || stands_in {
+                Content::Deleted
+            } else {
+                Content::Plain(&dto.spans)
+            };
+        }
+        let name = chat
+            .filter(|_| !self.is_empty())
+            .map(|chat| (chat.clone(), dto.id.clone()));
+        // What was opened stands, also against a readable or an older copy.
+        if let Some(opened) = name.as_ref().and_then(|name| self.opened.get(name)) {
+            return Content::Open(opened);
+        }
+        // A row seen sealed stays so, whatever a readable copy of it says.
+        let row = name.as_ref().and_then(|name| self.closed.get(name));
+        if dto.sealed.is_none() && !stands_in && row.is_none() {
+            return Content::Plain(&dto.spans);
+        }
+        let state = if dto.channel_id.is_some() {
+            Closed::Damaged
+        } else {
+            row.map_or(Closed::Waiting, |row| row.state)
+        };
+        let retry = state == Closed::Damaged
+            && row.is_some_and(|row| {
+                let key = row.key_ref.clone().map(|key| (row.chat.clone(), key));
+                key.is_some_and(|key| !matches!(self.keys.get(&key), Some(KeyState::Open(_))))
+            });
+        Content::Closed { state, retry }
+    }
+
+    /// The opened message of this id in this chat.
+    pub(crate) fn opened_in(&self, chat: &str, id: &str) -> Option<&Opened> {
+        if self.opened.is_empty() {
+            return None;
+        }
+        self.opened.get(&(chat.to_owned(), id.to_owned()))
+    }
+
+    /// Whether this id of this chat was seen sealed.
+    pub(crate) fn is_sealed(&self, chat: &str, id: &str) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let name = (chat.to_owned(), id.to_owned());
+        self.opened.contains_key(&name) || self.closed.contains_key(&name)
+    }
+
+    /// The message this row quotes by its sealed content, or by a quote of a sealed one.
+    pub(crate) fn quoted_by<'a>(&'a self, dto: &'a MessageDto) -> Option<&'a str> {
+        let chat = dto.direct_message_group_id.as_deref()?;
+        if dto.channel_id.is_some() {
+            return None;
+        }
+        match self.content_of(dto) {
+            Content::Open(opened) => opened.reply_to.as_deref(),
+            Content::Plain(_) => {
+                let reply = dto.reply_to.as_ref()?;
+                (is_stand_in(&reply.spans) || self.is_sealed(chat, &reply.id))
+                    .then_some(reply.id.as_str())
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the key of one of these rows is still asked for.
+    fn waits(&self, rows: &[MessageDto]) -> bool {
+        !self.wanted.is_empty()
+            && rows.iter().any(|dto| {
+                let Some(chat) = &dto.direct_message_group_id else {
+                    return false;
+                };
+                let row = self.closed.get(&(chat.clone(), dto.id.clone()));
+                row.and_then(|row| Some((row.chat.clone(), row.key_ref.clone()?)))
+                    .is_some_and(|key| self.wanted.contains(&key))
+            })
+    }
 }
 
 impl State {
@@ -301,57 +412,101 @@ impl State {
         else {
             return;
         };
+        self.take_bytes(chat, &dto.id, dto.author_id.as_ref(), dto.revision, sealed);
+    }
+
+    /// [`State::take_sealed`] for each row. Rows on screen that quote one of them are drawn again
+    /// with what is known of it now: called in the write that puts the rows in their window.
+    pub(crate) fn take_rows(&mut self, rows: &[MessageDto]) {
+        for dto in rows {
+            self.take_sealed(dto);
+        }
+        if self.sealed.is_empty() {
+            return;
+        }
+        let direct = rows.iter().filter(|dto| dto.channel_id.is_none());
+        let direct = direct.filter(|dto| dto.direct_message_group_id.is_some());
+        let ids: HashSet<&str> = direct.map(|dto| dto.id.as_str()).collect();
+        self.touch_quoting(&ids);
+    }
+
+    fn touch_quoting(&mut self, ids: &HashSet<&str>) {
+        if ids.is_empty() {
+            return;
+        }
+        for window in self.windows.values_mut() {
+            window.touch_quoting(ids, &self.sealed);
+        }
+    }
+
+    fn take_bytes(
+        &mut self,
+        chat: &str,
+        id: &str,
+        author: Option<&String>,
+        revision: Option<i64>,
+        sealed: &str,
+    ) {
         let row = ClosedRow {
-            chat: chat.clone(),
-            author: dto.author_id.clone(),
-            revision: dto.revision.unwrap_or(0),
-            sealed: sealed.clone(),
+            chat: chat.to_owned(),
+            author: author.cloned(),
+            revision: revision.unwrap_or(0),
+            sealed: sealed.to_owned(),
             key_ref: None,
             state: Closed::Waiting,
         };
-        if self.sealed.is_full(&(chat.clone(), dto.id.clone())) {
+        if self.sealed.is_full(&(chat.to_owned(), id.to_owned())) {
             let named = self.named_messages();
             self.sealed.make_room(&named);
         }
-        if self.sealed.take(&dto.id, row) {
+        if self.sealed.take(id, row) {
             self.e2ee.wake();
         }
     }
 
-    /// What a message says. Never the server's stand-in for a sealed one.
-    pub(crate) fn content_of<'a>(&'a self, dto: &'a MessageDto) -> Content<'a> {
-        if dto.deleted_at.is_some() {
-            return Content::Deleted;
-        }
-        // Channels have no sealed messages.
-        let name = dto.direct_message_group_id.as_ref();
-        let name = name
-            .filter(|_| dto.channel_id.is_none())
-            .map(|chat| (chat.clone(), dto.id.clone()));
-        // What was opened stands, also against a readable or an older copy.
-        if let Some(opened) = name.as_ref().and_then(|name| self.sealed.opened.get(name)) {
-            return Content::Open(opened);
-        }
-        // There the words are somebody's own.
-        let stands_in = dto.channel_id.is_none()
-            && matches!(
-                dto.spans.as_slice(),
-                [span] if span.text.as_deref() == Some(STAND_IN)
+    /// The last messages of the chat list that are sealed.
+    pub(crate) fn take_previews(&mut self) {
+        let groups = self.cache.dm_groups(&keys::op(keys::DMS));
+        let sealed: Vec<_> = groups
+            .into_iter()
+            .flatten()
+            .filter_map(|group| {
+                let last = group.last_message.as_ref()?;
+                let bytes = last.sealed.clone()?;
+                Some((group.id.clone(), last.clone(), bytes))
+            })
+            .collect();
+        for (chat, last, bytes) in sealed {
+            self.take_bytes(
+                &chat,
+                &last.id,
+                last.author_id.as_ref(),
+                last.revision,
+                &bytes,
             );
-        // A row seen sealed stays so, whatever a readable copy of it says.
-        let row = name.as_ref().and_then(|name| self.sealed.closed.get(name));
-        if dto.sealed.is_none() && !stands_in && row.is_none() {
-            return Content::Plain(&dto.spans);
         }
-        let state = if dto.channel_id.is_some() {
-            Closed::Damaged
-        } else {
-            row.map_or(Closed::Waiting, |row| row.state)
-        };
-        Content::Closed {
-            state,
-            revision: dto.revision.unwrap_or(0),
-        }
+    }
+
+    /// [`Chats::content_of`].
+    pub(crate) fn content_of<'a>(&'a self, dto: &'a MessageDto) -> Content<'a> {
+        self.sealed.content_of(dto)
+    }
+
+    /// A deleted message: nothing of it is kept.
+    pub(crate) fn forget_sealed(&mut self, chat: &str, id: &str) {
+        self.sealed.forget(&(chat.to_owned(), id.to_owned()));
+    }
+
+    /// Whether a notification or its list row is about a sealed message.
+    pub(crate) fn is_sealed_notice(
+        &self,
+        chat: Option<&str>,
+        channel: Option<&str>,
+        id: &str,
+        spans: &[SpanDto],
+    ) -> bool {
+        channel.is_none()
+            && chat.is_some_and(|chat| is_stand_in(spans) || self.sealed.is_sealed(chat, id))
     }
 
     /// The messages something shown names: the rows of the windows and what they quote, and the
@@ -383,6 +538,7 @@ impl State {
         let rows = self.sealed.rows_of(&name);
         self.sealed.keys.insert(name, key);
         self.open_rows(&rows);
+        self.sealed.settled.notify_waiters();
     }
 
     fn open_rows(&mut self, rows: &[RowName]) {
@@ -436,83 +592,77 @@ impl State {
         self.redraw(&rows);
     }
 
+    /// Draws again all that shows one of these messages: their rows, the rows that quote them,
+    /// the chat list and search results.
     fn redraw(&mut self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
         for window in self.windows.values_mut() {
             for id in ids {
                 window.edit(id, |_| {});
             }
         }
-    }
-}
-
-/// [`State::content_of`], owned, for tests until the views read it.
-#[doc(hidden)]
-#[derive(Clone, PartialEq, Eq)]
-pub enum E2eeRow {
-    Plain(String),
-    Open {
-        text: String,
-        author: String,
-        revision: u32,
-        reply_to: Option<String>,
-        files: usize,
-        removed_device: bool,
-        newer_waits: bool,
-    },
-    Closed(Closed),
-    Deleted,
-}
-
-// The text is never printed.
-impl std::fmt::Debug for E2eeRow {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Plain(_) => f.write_str("Plain(..)"),
-            Self::Open {
-                revision,
-                newer_waits,
-                removed_device,
-                ..
-            } => write!(
-                f,
-                "Open(revision {revision}, newer waits {newer_waits}, removed {removed_device})"
-            ),
-            Self::Closed(state) => write!(f, "{state:?}"),
-            Self::Deleted => f.write_str("Deleted"),
+        let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        self.touch_quoting(&ids);
+        let groups = self.cache.dm_groups(&keys::op(keys::DMS));
+        let listed = groups.into_iter().flatten().any(|group| {
+            let last = group.last_message.as_ref();
+            last.is_some_and(|last| ids.contains(last.id.as_str()))
+        });
+        if listed {
+            self.view_changed(ViewKey::DirectMessages);
+        }
+        // A hit is drawn when its page is read, so one of these is read again.
+        let stale: Vec<_> = self
+            .cache
+            .keys_with_op(keys::SEARCH_DM)
+            .into_iter()
+            .filter(|key| {
+                let hits = self.cache.search(key);
+                hits.is_some_and(|pages| {
+                    pages.hits.iter().any(|hit| {
+                        hit.row.sealed.is_some()
+                            && hit.row.id.as_deref().is_some_and(|id| ids.contains(id))
+                    })
+                })
+            })
+            .collect();
+        for key in stale {
+            self.invalidate(&key);
         }
     }
 }
 
-fn text_of(spans: &[SpanDto]) -> String {
-    spans
-        .iter()
-        .filter_map(|span| span.text.as_deref())
-        .collect()
-}
-
 impl Core {
-    /// [`State::take_sealed`] for tests, until the pages and events call it.
-    #[doc(hidden)]
-    pub fn e2ee_take_rows(&self, rows: &[MessageDto]) {
-        self.write(|state, _| rows.iter().for_each(|row| state.take_sealed(row)));
-    }
-
-    #[doc(hidden)]
-    pub fn e2ee_row(&self, dto: &MessageDto) -> E2eeRow {
-        self.read(|state| match state.content_of(dto) {
-            Content::Plain(spans) => E2eeRow::Plain(text_of(spans)),
-            Content::Open(opened) => E2eeRow::Open {
-                text: text_of(&opened.spans),
-                author: opened.author.clone(),
-                revision: opened.revision,
-                reply_to: opened.reply_to.clone(),
-                files: opened.files.len(),
-                removed_device: state.sealed.is_removed(&opened.author, &opened.device),
-                newer_waits: opened.newer_waits,
-            },
-            Content::Closed { state, .. } => E2eeRow::Closed(state),
-            Content::Deleted => E2eeRow::Deleted,
-        })
+    /// Waits for the keys of a page's sealed rows, so that a chat doesn't open as a wall of
+    /// unopened messages: at most [`OPEN_WAIT`].
+    pub(crate) async fn await_keys(&self, rows: &[MessageDto], session: u64) {
+        if rows.iter().all(|dto| dto.sealed.is_none()) {
+            return;
+        }
+        let waiting = |state: &State| state.session_epoch == session && state.sealed.waits(rows);
+        let settled = self.write(|state, _| {
+            if state.session_epoch == session {
+                rows.iter().for_each(|dto| state.take_sealed(dto));
+            }
+            waiting(state).then(|| state.sealed.settled.clone())
+        });
+        let Some(settled) = settled else {
+            return;
+        };
+        let all = async {
+            loop {
+                let told = settled.notified();
+                let mut told = std::pin::pin!(told);
+                told.as_mut().enable();
+                if !self.read(waiting) {
+                    break;
+                }
+                told.await;
+            }
+        };
+        let _ = tokio::time::timeout(OPEN_WAIT, all).await;
     }
 
     /// "Try again" on a message that is not open: its key is asked for anew.
@@ -536,8 +686,6 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use semaphore_e2ee::{ChatId, Hash, Header, HeaderContext, List, SendingKey, UserId};
     use serde_json::Value;
 
@@ -646,7 +794,12 @@ mod tests {
                     if let Some(spans) = case["out"]["content"]["spans"].as_array() {
                         let words = |span: &Value| span["text"].as_str().map(str::to_owned);
                         let expected: String = spans.iter().filter_map(words).collect();
-                        assert_eq!(text_of(&read.spans), expected, "{name}");
+                        let read: String = read
+                            .spans
+                            .iter()
+                            .filter_map(|s| s.text.as_deref())
+                            .collect();
+                        assert_eq!(read, expected, "{name}");
                     }
                     opened += 1;
                 } else {
@@ -726,6 +879,20 @@ mod tests {
             device: "device".into(),
             newer_waits: false,
         }
+    }
+
+    #[test]
+    fn a_deleted_message_and_a_session_that_ends_leave_nothing() {
+        let core = Core::new(Arc::new(Quiet), Arc::new(Quiet));
+        core.write(|state, _| {
+            state.sealed.opened.insert(name(1), opened(None));
+            state.sealed.opened.insert(name(2), opened(None));
+            state.sealed.closed.insert(name(3), waiting("key"));
+            state.forget_sealed("chat", "1");
+            assert!(!state.sealed.is_sealed("chat", "1") && state.sealed.is_sealed("chat", "2"));
+            state.end_session(crate::model::SignOutReason::SignedOut);
+            assert!(state.sealed.is_empty() && state.sealed.wanted.is_empty());
+        });
     }
 
     #[test]

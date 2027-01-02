@@ -16,8 +16,6 @@ pub mod store;
 mod tap;
 pub mod words;
 
-pub use chat::opened::{Closed, E2eeRow};
-
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 

@@ -14,6 +14,7 @@
 
 use crate::cache::{CacheValue, NotificationPages, QueryKey, keys};
 use crate::client::{Core, Effect, State};
+use crate::e2ee::words;
 use crate::inbox::{compact_name, shown_name};
 use crate::model::{
     ChannelNotifyLevelView, Conversation, FriendRequestAlert, LoadState, MessageLink,
@@ -664,10 +665,23 @@ impl State {
                 .as_deref()
                 .and_then(|id| self.channel_name(id))
         });
+        // Of an encrypted message a notification never says more, also when it is open here.
         let text = event
             .message
             .as_ref()
-            .map(|message| spans_text(&self.cache, &message.spans))
+            .map(|message| {
+                let sealed = self.is_sealed_notice(
+                    message.direct_message_group_id.as_deref(),
+                    message.channel_id.as_deref(),
+                    &message.id,
+                    &message.spans,
+                );
+                if sealed {
+                    words::SEALED_NOTIFICATION_TEXT.to_owned()
+                } else {
+                    spans_text(&self.cache, &message.spans)
+                }
+            })
             .unwrap_or_default();
         let in_channel = channel_name
             .as_ref()
@@ -1071,7 +1085,19 @@ impl State {
                     preview: row
                         .message
                         .as_ref()
-                        .map(|message| spans_text(&self.cache, &message.spans))
+                        .map(|message| {
+                            let sealed = self.is_sealed_notice(
+                                message.direct_message_group_id.as_deref(),
+                                message.channel_id.as_deref(),
+                                &message.id,
+                                &message.spans,
+                            );
+                            if sealed {
+                                words::ENCRYPTED_MESSAGE.to_owned()
+                            } else {
+                                spans_text(&self.cache, &message.spans)
+                            }
+                        })
                         .unwrap_or_default(),
                     created_at_ms: row.created_at.as_millisecond(),
                     read: self.notification_read_shown(row),

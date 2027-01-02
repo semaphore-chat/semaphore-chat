@@ -5,6 +5,18 @@
 use crate::model::{E2eeAnswer, E2eePhase, E2eeStopped, E2eeUnavailable};
 
 pub const QUESTION_TITLE: &str = "New sign-in. Is this you?";
+// Messages of an encrypted chat (the web's `data/chat/encryptionWords.ts`)
+/// A message that isn't open here.
+pub const ENCRYPTED_MESSAGE: &str = "Encrypted message";
+pub const CANT_OPEN_MESSAGE: &str = "Can't open this message on this device";
+/// Also what the server writes where a sealed message's text would be.
+pub const UPDATE_TO_READ: &str = "Update Semaphore Chat to read this";
+pub const ATTACHMENT: &str = "Attachment";
+/// In the chat list, of a message with files and no words.
+pub const SENT_AN_ATTACHMENT: &str = "Sent an attachment";
+/// All a notification says about an encrypted message.
+pub const SEALED_NOTIFICATION_TEXT: &str = "New encrypted message";
+
 // Older messages
 pub const OLDER_LABEL: &str = "Show older messages too";
 pub const OLDER_HINT: &str = "Your encrypted messages from before today";

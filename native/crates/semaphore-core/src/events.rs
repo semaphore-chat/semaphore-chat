@@ -613,6 +613,7 @@ impl State {
             .windows
             .get(&conversation)
             .is_some_and(Window::is_detached_from_live_edge);
+        self.take_rows(std::slice::from_ref(&dto));
         let is_mine = !self.me_id().is_empty() && dto.author_id.as_deref() == Some(self.me_id());
         if is_mine && let Some(nonce) = &dto.client_nonce {
             // The echo can beat the ack: either one means the message exists to upload against.
@@ -666,6 +667,7 @@ impl State {
     /// loaded removed row is read again over REST instead, which answers them in full.
     fn on_update_message(&mut self, mut dto: MessageDto) {
         let id = dto.id.clone();
+        self.take_rows(std::slice::from_ref(&dto));
         if dto.deleted_at.is_some() {
             let may_see = dto
                 .channel_id
@@ -721,6 +723,9 @@ impl State {
             payload.direct_message_group_id.as_deref(),
             &payload.message_id,
         );
+        if let Some(chat) = &payload.direct_message_group_id {
+            self.forget_sealed(chat, &payload.message_id);
+        }
         let thread = Conversation::Thread {
             parent_message_id: payload.message_id.clone(),
         };
@@ -986,6 +991,7 @@ impl State {
                 if is_mine && let Conversation::Thread { parent_message_id } = &conversation {
                     self.reading_my_reply(parent_message_id);
                 }
+                self.take_rows(std::slice::from_ref(&event.reply));
                 if let Some(window) = self.windows.get_mut(&conversation) {
                     window.note_upsert(&event.reply.id, Some(event.reply.clone()));
                     window.reconcile_echo(event.reply);

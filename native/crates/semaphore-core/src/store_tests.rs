@@ -4,6 +4,7 @@
 //! Ids are `m000`, `m001`, ...: the server's order is their number.
 
 use super::*;
+use crate::e2ee::chat::opened::Chats;
 use serde_json::json;
 
 fn id(n: u32) -> String {
@@ -97,7 +98,16 @@ fn assert_in_server_order(window: &Window) {
 }
 
 fn project_row(row: &Row) -> MessageRow {
-    project(row, "me", &mut |_| None, &HashMap::new(), &|_| None)
+    let chats = Chats::default();
+    project(
+        row,
+        "me",
+        &mut |_| None,
+        &HashMap::new(),
+        &|_| None,
+        &chats,
+        None,
+    )
 }
 
 /// The list a UI holds, kept up to date only through the ops it is sent.
@@ -106,7 +116,7 @@ struct Ui(Vec<MessageRow>);
 
 impl Ui {
     fn sync(&mut self, window: &mut Window) {
-        for op in window.take_ops(project_row) {
+        for op in window.take_ops(|row, _| project_row(row)) {
             match op {
                 ListOp::Reset { rows } => self.0 = rows,
                 ListOp::Insert { index, rows } => {
@@ -412,7 +422,7 @@ fn ops_take_a_ui_from_what_it_has_to_what_is_there() {
     ui.sync(&mut window);
 
     // Nothing changed: nothing is sent.
-    assert!(window.take_ops(project_row).is_empty());
+    assert!(window.take_ops(|row, _| project_row(row)).is_empty());
 }
 
 #[test]
@@ -423,21 +433,24 @@ fn a_row_added_and_removed_in_one_batch_is_no_op() {
     ui.sync(&mut window);
     window.reconcile_echo(dto(4));
     window.delete(&id(4));
-    assert!(window.take_ops(project_row).is_empty());
+    assert!(window.take_ops(|row, _| project_row(row)).is_empty());
 }
 
 #[test]
 fn a_hidden_window_sends_nothing_and_shows_again_from_a_reset() {
     let mut window = window(1, 3);
-    assert!(window.take_ops(project_row).is_empty(), "never shown");
+    assert!(
+        window.take_ops(|row, _| project_row(row)).is_empty(),
+        "never shown"
+    );
     window.show();
     let mut ui = Ui::default();
     ui.sync(&mut window);
     window.hide();
     window.reconcile_echo(dto(4));
-    assert!(window.take_ops(project_row).is_empty());
+    assert!(window.take_ops(|row, _| project_row(row)).is_empty());
     window.show();
-    let ops = window.take_ops(project_row);
+    let ops = window.take_ops(|row, _| project_row(row));
     assert!(matches!(ops.as_slice(), [ListOp::Reset { rows }] if rows.len() == 4));
 }
 
@@ -448,7 +461,7 @@ fn replacing_the_rows_while_shown_resets_the_ui() {
     let mut ui = Ui::default();
     ui.sync(&mut window);
     window.apply_live_page(page(&[9, 8]), Some(id(8)));
-    let ops = window.take_ops(project_row);
+    let ops = window.take_ops(|row, _| project_row(row));
     assert!(matches!(ops.as_slice(), [ListOp::Reset { rows }] if rows.len() == 2));
 }
 
@@ -600,7 +613,7 @@ impl Model {
         if self.shown {
             self.ui.sync(&mut self.window);
         } else {
-            assert!(self.window.take_ops(project_row).is_empty());
+            assert!(self.window.take_ops(|row, _| project_row(row)).is_empty());
             self.ui = Ui::default();
         }
     }

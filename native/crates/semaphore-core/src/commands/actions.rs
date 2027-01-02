@@ -16,6 +16,7 @@
 
 use crate::cache::keys;
 use crate::client::{Core, State, user_view};
+use crate::e2ee::chat::opened::Content;
 use crate::model::{
     ChannelModeration, ChannelModerationView, Conversation, LoadState, MentionKind, MessageDraft,
     PinnedList, PinnedRow, ReactionUsers, UserView, ViewKey,
@@ -444,6 +445,7 @@ impl State {
 
     /// Replaces a message wherever it's loaded, with what the server sent.
     pub(crate) fn replace_everywhere(&mut self, dto: &MessageDto) {
+        self.take_rows(std::slice::from_ref(dto));
         let mut dto = dto.clone();
         self.adopt_whole_message(&mut dto);
         let dto = &dto;
@@ -977,11 +979,16 @@ impl Core {
             let dto = state.find_message(&message_id)?;
             let channel_name =
                 |id: &str| -> Option<String> { channel_ref(&state.cache, id).map(|c| c.name) };
+            let (spans, reply_to) = match state.content_of(&dto) {
+                Content::Plain(spans) => (spans, dto.reply_to_id.clone()),
+                Content::Open(opened) => (opened.spans.as_slice(), opened.reply_to.clone()),
+                Content::Closed { .. } | Content::Deleted => return None,
+            };
             let mut draft = MessageDraft {
-                reply_to_message_id: dto.reply_to_id.clone(),
+                reply_to_message_id: reply_to,
                 ..MessageDraft::default()
             };
-            for span in &dto.spans {
+            for span in spans {
                 let input = span_input(span);
                 let label = spans_to_text(std::slice::from_ref(&input), Some(&channel_name));
                 let id = match input.kind.as_str() {
@@ -1069,6 +1076,10 @@ impl Core {
             }
             if current.deleted_at.is_some() {
                 return Err(failed("this message was removed"));
+            }
+            // A readable edit of an encrypted message would send its text unsealed.
+            if !matches!(state.content_of(&current), Content::Plain(_)) {
+                return Err(failed(crate::e2ee::words::FAILED));
             }
             let mut shown = current.clone();
             shown.spans = shown_spans.clone();
@@ -1524,7 +1535,15 @@ impl Core {
                             message: StoredMessage::from_server(dto),
                         };
                         PinnedRow {
-                            row: project(&row, &me_id, &mut author, &uploads, &channels),
+                            row: project(
+                                &row,
+                                &me_id,
+                                &mut author,
+                                &uploads,
+                                &channels,
+                                &state.sealed,
+                                None,
+                            ),
                             parent_message_id,
                         }
                     })

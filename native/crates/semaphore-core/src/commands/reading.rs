@@ -1087,6 +1087,8 @@ fn project_hits(
     scope: &SearchScope,
 ) -> Vec<SearchHit> {
     let mut missing = Vec::new();
+    let rows: Vec<wire::MessageDto> = found.iter().map(|(dto, _)| dto.clone()).collect();
+    state.take_rows(&rows);
     let hits = found
         .into_iter()
         .filter_map(|(dto, channel_name)| {
@@ -1119,6 +1121,8 @@ fn project_hits(
                 },
                 &HashMap::new(),
                 &channels,
+                &state.sealed,
+                None,
             );
             Some(SearchHit {
                 row,

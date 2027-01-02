@@ -4,12 +4,22 @@
 use super::{LoadState, UserView};
 
 /// The newest message of a DM, for its list row.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct DmPreview {
     pub author_id: String,
     /// Plain text of its spans, as a row shows it.
     pub text: String,
     pub sent_at_ms: i64,
+}
+
+/// The text can be that of an encrypted message, so it is never printed.
+impl std::fmt::Debug for DmPreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DmPreview")
+            .field("author_id", &self.author_id)
+            .field("sent_at_ms", &self.sent_at_ms)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One direct message or group.

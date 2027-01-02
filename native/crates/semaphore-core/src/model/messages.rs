@@ -96,7 +96,7 @@ pub struct ReactionView {
 }
 
 /// What a reply shows of the message it answers.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ReplyToView {
     pub message_id: String,
     pub author: UserView,
@@ -107,6 +107,19 @@ pub struct ReplyToView {
     /// Plain text. Blank when the message was removed.
     pub text: String,
     pub deleted: bool,
+    /// The quoted message is encrypted and not open here: `text` says so.
+    pub closed: bool,
+}
+
+/// The text can be that of an encrypted message, so it is never printed.
+impl std::fmt::Debug for ReplyToView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReplyToView")
+            .field("message_id", &self.message_id)
+            .field("deleted", &self.deleted)
+            .field("closed", &self.closed)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Who posted a message that came through a webhook. Such a message has no author.
@@ -165,8 +178,36 @@ pub enum SendState {
     },
 }
 
-/// One row of a message list. Rows are values: to change one, core sends a replacement.
+/// How far an encrypted message is open on this device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SealedState {
+    #[default]
+    Open,
+    /// Its key, or what that is checked against, is not here yet.
+    Waiting,
+    /// This app is too old for it.
+    TooNew,
+    Damaged,
+}
+
+/// What a row says of an encrypted message.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SealedRow {
+    pub state: SealedState,
+    /// What stands where the text would be. The row's `display` and `segs` hold it too.
+    pub text: Option<String>,
+    /// `Core::e2ee_open_again` may help.
+    pub can_try_again: bool,
+    /// It was edited, and the new text isn't open here yet: the row shows the old one.
+    pub newer_waits: bool,
+    /// Written by a device its owner has removed since.
+    pub removed_device: bool,
+    /// How many files it has.
+    pub files: u32,
+}
+
+/// One row of a message list. Rows are values: to change one, core sends a replacement.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct MessageRow {
     /// Order within its conversation, and a row's identity for selection. Assigned by core,
     /// never reused, and unchanged when an ack turns a pending row into a real message. Message
@@ -216,6 +257,95 @@ pub struct MessageRow {
     pub author_name: String,
     /// It addresses the signed-in user (`mentions_user`).
     pub mentions_me: bool,
+    /// `None`: a readable message. Of an encrypted one, `author`, `display`, `segs` and
+    /// `reply_to` come from what was opened, and nothing the server says of files, links or
+    /// webhooks is shown.
+    pub sealed: Option<SealedRow>,
+}
+
+/// Of an encrypted message only the id is printed, never what was opened.
+impl std::fmt::Debug for MessageRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.sealed.is_some() {
+            return f
+                .debug_struct("MessageRow")
+                .field("seq", &self.seq)
+                .field("id", &self.id)
+                .field("sealed", &self.sealed)
+                .finish_non_exhaustive();
+        }
+        // Taken apart, so that a new field is not left out.
+        let Self {
+            seq,
+            id,
+            client_nonce,
+            author,
+            sent_at_ms,
+            edited,
+            mine,
+            edit_pending,
+            removed,
+            removed_by,
+            removed_reason,
+            display,
+            segs,
+            attachments,
+            reactions,
+            reply_count,
+            last_reply_at_ms,
+            reply_to,
+            link_previews,
+            gif,
+            pinned,
+            pinned_by,
+            pinned_at_ms,
+            webhook,
+            send_state,
+            pending_attachments,
+            uploads,
+            revision,
+            author_name,
+            mentions_me,
+            sealed: _,
+        } = self;
+        macro_rules! all {
+            ($($field:ident),*) => {
+                f.debug_struct("MessageRow")$(.field(stringify!($field), $field))*.finish()
+            };
+        }
+        all!(
+            seq,
+            id,
+            client_nonce,
+            author,
+            sent_at_ms,
+            edited,
+            mine,
+            edit_pending,
+            removed,
+            removed_by,
+            removed_reason,
+            display,
+            segs,
+            attachments,
+            reactions,
+            reply_count,
+            last_reply_at_ms,
+            reply_to,
+            link_previews,
+            gif,
+            pinned,
+            pinned_by,
+            pinned_at_ms,
+            webhook,
+            send_state,
+            pending_attachments,
+            uploads,
+            revision,
+            author_name,
+            mentions_me
+        )
+    }
 }
 
 /// How a conversation's rows changed. Indices are into the list after the earlier ops.
@@ -288,7 +418,7 @@ pub struct DraftLength {
 }
 
 /// What the user typed, ready to send or save.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct MessageDraft {
     pub text: String,
     pub mentions: Vec<DraftMention>,
@@ -296,6 +426,16 @@ pub struct MessageDraft {
     /// Sent after the message, as the web does: the message goes with `pendingAttachments` set to
     /// how many, then each file uploads against it. Core holds the bytes only until each one has.
     pub files: Vec<OutgoingFile>,
+}
+
+/// An edit's draft can be the text of an encrypted message, so it is never printed.
+impl std::fmt::Debug for MessageDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MessageDraft")
+            .field("reply_to_message_id", &self.reply_to_message_id)
+            .field("files", &self.files.len())
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]

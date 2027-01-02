@@ -1737,6 +1737,7 @@ fn clicking_a_quote_opens_the_message_it_answers(cx: &mut TestAppContext) {
         author: rows[0].author.clone(),
         text: "the question".into(),
         deleted: false,
+        closed: false,
     });
     let replies = HashMap::from([(
         2,
@@ -1778,6 +1779,7 @@ fn a_quote_shows_a_link_as_its_checked_label(cx: &mut TestAppContext) {
         author: sam.clone(),
         text: format!("see {url}"),
         deleted: false,
+        closed: false,
     });
     let replies = HashMap::from([(
         2,
@@ -1808,6 +1810,7 @@ fn a_quote_whose_message_is_not_loaded_shows_a_link_as_its_checked_label(cx: &mu
         author: sam.clone(),
         text: format!("see {url}"),
         deleted: false,
+        closed: false,
     });
     let replies = HashMap::from([(
         2,
@@ -1846,6 +1849,7 @@ fn a_quote_of_a_removed_message_does_not_show_its_words(cx: &mut TestAppContext)
         // What the server sends a reader who may not see a removed message.
         text: String::new(),
         deleted: false,
+        closed: false,
     });
     let replies = HashMap::from([(
         2,
@@ -3619,6 +3623,7 @@ fn a_role_colour_change_redraws_names_without_rebuilding_rows(cx: &mut TestAppCo
             author: ava.clone(),
             text: "first".into(),
             deleted: false,
+            closed: false,
         });
         row
     };
