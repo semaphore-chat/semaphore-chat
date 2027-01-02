@@ -217,10 +217,15 @@ export function e2eeRecordsChanged(chat: string): void {
 
 /**
  * Bytes of headers a tab read in this chat with `withUser`; the leading tab checks them itself and
- * drops those of another chat or other people.
+ * drops those of another chat or other people. `waiting`: this tab can't check them yet.
  */
-export function e2eeHeaders(chat: string, withUser: string, headers: readonly string[]): void {
-  engine?.headers(chat, withUser, headers);
+export function e2eeHeaders(
+  chat: string,
+  withUser: string,
+  headers: readonly string[],
+  waiting = false,
+): void {
+  engine?.headers(chat, withUser, headers, waiting);
 }
 
 /** The seal of a key made for this device does not open; `seal` are its bytes. */

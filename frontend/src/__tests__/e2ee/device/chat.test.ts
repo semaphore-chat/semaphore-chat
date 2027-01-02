@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { e2ee } from '@semaphore-chat/shared';
 import { createHeader } from '../../../e2ee/crypto';
+import * as chatTasks from '../../../e2ee/device/chatTasks';
 import { MAX_HELD_HEADERS, type DeviceEngine, type EngineDeps } from '../../../e2ee/device/engine';
 import type { E2eeSnapshot } from '../../../e2ee/device/snapshot';
 import { DeviceStore } from '../../../e2ee/device/store';
@@ -497,8 +498,8 @@ describe('a header whose writer’s head is not known yet', () => {
    * The other person added a device, and the server still serves the list from before it. `header` names
    * their newest head, and one of mine that is ahead of my list; `publish` gives the server the new list.
    */
-  async function ahead() {
-    const all = await both();
+  async function ahead(deps: Partial<EngineDeps> = {}) {
+    const all = await both(deps);
     const { a, theirs, engine: b, mine } = all;
     a.headers(CHAT, OTHER_USER, [await headerFrom(theirs, CHAT)]);
     await viewIs(a, (c) => c.mode === 'encrypted');
@@ -572,7 +573,11 @@ describe('a header whose writer’s head is not known yet', () => {
     expect(told()).toBe(2);
   });
 
-  it('is given again before a send, when it could not be stored after the lists', async () => {
+  it.each([
+    ['its own chat', CHAT, OTHER_USER],
+    ['a chat with someone else', CHAT_2, STRANGER],
+  ])('is given again before a send in %s, when it could not be stored after the lists', async (_name, into, to) => {
+    server.dm(CHAT_2, USER, to === STRANGER ? STRANGER : OTHER_USER);
     const { a, header, publish, claims, mine } = await ahead();
     const reads = server.count('lists');
     a.headers(CHAT, OTHER_USER, [await header()]);
@@ -595,8 +600,8 @@ describe('a header whose writer’s head is not known yet', () => {
     expect([await claims(), held(a).length]).toEqual([0, 1]);
 
     await a.send({
-      chat: CHAT,
-      with: OTHER_USER,
+      chat: into,
+      with: to,
       id: '66666666-6666-4666-8666-666666666666',
       spans: [{ type: 'PLAINTEXT' as never, text: 'hello' }],
       replyToId: null,
@@ -606,6 +611,71 @@ describe('a header whose writer’s head is not known yet', () => {
       edit: null,
     });
     expect([await claims(), held(a).length]).toEqual([1, 0]);
+  });
+
+  const queued = (engine: DeviceEngine) => (engine as unknown as { headerQueue: unknown[] }).headerQueue;
+  /** Every header told to `engine` was taken off its queue. */
+  async function taken(engine: DeviceEngine) {
+    await eventually(() => queued(engine).length === 0);
+    await engine.cancelTurn(CHAT_2, STRANGER);
+  }
+
+  it('is not checked in full, told to the rules or stored while their head is unknown', async () => {
+    const { a, header } = await ahead();
+    const one = await header();
+    const reads = server.count('lists');
+    a.headers(CHAT, OTHER_USER, [one], true);
+    await settled(a, reads);
+    const full = vi.spyOn(chatTasks, 'takeHeader');
+    const told = heard(a);
+    const again = server.count('lists');
+    a.listChanged(OTHER_USER);
+    await settled(a, again);
+    // Its key asked for once more
+    a.headers(CHAT, OTHER_USER, [one], true);
+    await taken(a);
+    expect([full.mock.calls.length, told(), held(a).length]).toEqual([0, 0, 1]);
+  });
+
+  it('that was refused is not asked about again when it is told again', async () => {
+    const { a, header } = await ahead();
+    const forged = await header({ forged: true });
+    const reads = server.count('lists');
+    a.headers(CHAT, OTHER_USER, [forged], true);
+    await settled(a, reads);
+    await taken(a);
+    const after = server.count('lists');
+    a.headers(CHAT, OTHER_USER, [forged], true);
+    await taken(a);
+    expect(server.count('lists')).toBe(after);
+  });
+
+  it('is dropped when the second look refuses it', async () => {
+    const { a, header, publish, claims } = await ahead();
+    const one = await header();
+    const reads = server.count('lists');
+    a.headers(CHAT, OTHER_USER, [one]);
+    await settled(a, reads);
+    const entry = (a as unknown as { heldHeaders: Map<string, { told: { header: string } }> }).heldHeaders.get(one)!;
+    entry.told = { ...entry.told, header: await header({ forged: true }) };
+    publish();
+    a.listChanged(OTHER_USER);
+    await eventually(() => held(a).length === 0);
+    expect(await claims()).toBe(0);
+  });
+
+  it('is told to a new leading tab by the tab that read it', async () => {
+    const channel = channelFor('semaphore-e2ee:test-held-leader');
+    const { a, mine, session, header, publish, claims } = await ahead({ channel });
+    const follower = mine.tab(session, { channel });
+    await until(follower, (s) => s.phase === 'follower' && s.leader?.phase === 'listed');
+    follower.headers(CHAT, OTHER_USER, [await header()], true);
+    await eventually(() => held(a).length === 1);
+    await a.stop();
+    await eventually(() => held(follower).length === 1);
+    publish();
+    follower.listChanged(OTHER_USER);
+    await eventually(async () => (await claims()) === 1);
   });
 
   it('of my own other device is given again once my list was read', async () => {

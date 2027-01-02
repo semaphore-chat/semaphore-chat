@@ -73,6 +73,7 @@ import {
   handBackRecords,
   refusal,
   signRecord,
+  namedHead,
   takeHeader,
   type ChatHost,
   type Outcome,
@@ -400,7 +401,11 @@ export class DeviceEngine {
   private served = new Map<string, number>();
   private headerQueue: TabHeader[] = [];
   /** By its bytes, oldest first: headers whose writer's own head is on no list here. In memory only. */
-  private heldHeaders = new Map<string, { readonly told: TabHeader; readonly writer: string }>();
+  private heldHeaders = new Map<string, HeadUnknown & { readonly told: TabHeader }>();
+  /** Headers already worked through, by chat, person and bytes: told again, one waits for its head. */
+  private workedHeaders = new Set<string>();
+  /** Headers this tab read and could not check yet, by their bytes: told again to a new leading tab. */
+  private ownWaiting = new Map<string, { readonly chat: string; readonly with: string }>();
   /** Seals already counted: several tabs see the same one. */
   private badSeals = new Set<string>();
   private readonly tab = crypto.randomUUID();
@@ -459,7 +464,7 @@ export class DeviceEngine {
         this.needSync = true;
       },
       whenChecked: (chat, withUser, ms) => this.whenChecked(chat, withUser, ms),
-      hearHeldHeaders: (chat) => this.hearHeldHeaders((held) => held.told.chat === chat),
+      hearHeldHeaders: () => this.hearHeldHeaders(),
       reconnected: (ms) => this.nextConnection(ms),
     };
   }
@@ -588,6 +593,8 @@ export class DeviceEngine {
     this.halted = true;
     this.ending = true;
     this.heldHeaders.clear();
+    this.workedHeaders.clear();
+    this.ownWaiting.clear();
     this.interrupt();
     if (this.leading) this.publishAs({ ...OFF_SNAPSHOT, phase: 'stopped', why: 'removed' });
     this.wake();
@@ -687,7 +694,12 @@ export class DeviceEngine {
     this.wake();
   }
 
-  headers(chat: string, withUser: string, headers: readonly string[]): void {
+  headers(chat: string, withUser: string, headers: readonly string[], waiting = false): void {
+    for (const header of headers) {
+      if (!waiting) this.ownWaiting.delete(header);
+      else this.ownWaiting.set(header, { chat, with: withUser });
+    }
+    while (this.ownWaiting.size > MAX_HELD_HEADERS) this.ownWaiting.delete(this.ownWaiting.keys().next().value!);
     if (headers.length > 0) this.note({ what: 'headers', chat, with: withUser, headers });
   }
 
@@ -733,6 +745,11 @@ export class DeviceEngine {
     for (const [chat, withUser] of [...this.opened]) {
       this.note({ what: 'open_chat', chat, with: withUser });
     }
+    for (const note of this.waitingNotes()) this.note(note);
+  }
+
+  private waitingNotes(): ChatNote[] {
+    return [...this.ownWaiting].map(([header, of]) => ({ what: 'headers', ...of, headers: [header] }));
   }
 
   /** The tab is looked at again: tell the leading tab what it has not heard. */
@@ -795,7 +812,12 @@ export class DeviceEngine {
       });
     } else if (note.what === 'headers') {
       const { chat, with: withUser } = note;
-      this.headerQueue.push(...note.headers.map((header) => ({ chat, with: withUser, header })));
+      for (const header of note.headers) {
+        const queued = this.headerQueue.some(
+          (item) => item.header === header && item.chat === chat && item.with === withUser,
+        );
+        if (!queued) this.headerQueue.push({ chat, with: withUser, header });
+      }
       for (const dropped of this.headerQueue.splice(0, this.headerQueue.length - MAX_HEADERS)) {
         this.retries.delete(`header:${dropped.header}`);
       }
@@ -1239,6 +1261,7 @@ export class DeviceEngine {
       this.publishAs({ ...OFF_SNAPSHOT, phase: 'starting' });
       for (const { note } of this.unheard.values()) this.takeNote(note);
       this.unheard.clear();
+      for (const note of this.waitingNotes()) this.takeNote(note);
       // A copy: each one is remembered anew, at the end
       for (const [chat, withUser] of [...this.opened]) this.takeNote({ what: 'open_chat', chat, with: withUser });
       await this.loop();
@@ -1342,6 +1365,8 @@ export class DeviceEngine {
   private async dropCommands(): Promise<void> {
     this.state = null;
     this.heldHeaders.clear();
+    this.workedHeaders.clear();
+    this.ownWaiting.clear();
     for (const command of this.commands.splice(0)) await command().catch(() => {});
   }
 
@@ -1425,32 +1450,44 @@ export class DeviceEngine {
   /** One without an answer waits by itself; the others go on. */
   private async readHeaderBytes(header: TabHeader): Promise<void> {
     const key = `header:${header.header}`;
-    const taken = await takeHeader(this.host, header);
-    if (taken === 'retry') {
-      this.fail(key);
-      return;
+    const worked = `${header.chat} ${header.with} ${header.header}`;
+    // Nothing new to say of it while its writer's head is on no list here
+    const named = this.workedHeaders.has(worked) ? await namedHead(header.header) : null;
+    if (!this.workedHeaders.has(worked) || (named !== null && this.headListed(named))) {
+      const taken = await takeHeader(this.host, header);
+      if (taken === 'retry') {
+        this.fail(key);
+        return;
+      }
+      if (typeof taken === 'object') this.holdHeader(header, taken);
+      else this.heldHeaders.delete(header.header);
+      this.workedHeaders.add(worked);
     }
-    if (typeof taken === 'object') this.holdHeader(header, taken.writer);
-    else this.heldHeaders.delete(header.header);
     const at = this.headerQueue.indexOf(header);
     if (at >= 0) this.headerQueue.splice(at, 1);
     this.retries.delete(key);
   }
 
-  private holdHeader(told: TabHeader, writer: string): void {
-    this.heldHeaders.set(told.header, { told, writer });
+  /** Whether an accepted list of the writer has the head: a look at the state, nothing is checked. */
+  private headListed({ writer, head }: HeadUnknown): boolean {
+    if (this.text === null) return false;
+    return (this.peopleOf(this.text)[writer]?.lists ?? []).some(
+      (list) => list.generation === head.generation && list.entries[head.number - 1]?.hash === head.hash,
+    );
+  }
+
+  private holdHeader(told: TabHeader, unknown: HeadUnknown): void {
+    this.heldHeaders.set(told.header, { ...unknown, told });
     if (this.heldHeaders.size > MAX_HELD_HEADERS) this.heldHeaders.delete(this.heldHeaders.keys().next().value!);
   }
 
   /**
-   * Give held headers to the rules again: one whose writer's head the lists now have counts whole,
-   * the heads it names for the other person too, and is done. One the rules could not take stays.
+   * Give held headers (all, or of one writer) to the rules again: one whose writer's head the lists now have counts whole,
+   * the heads it names for the other person too, and is done. The others are not looked at further.
    */
-  private async hearHeldHeaders(
-    of: (held: { readonly told: TabHeader; readonly writer: string }) => boolean,
-  ): Promise<void> {
+  private async hearHeldHeaders(of?: string): Promise<void> {
     for (const [header, held] of [...this.heldHeaders]) {
-      if (!of(held)) continue;
+      if ((of !== undefined && held.writer !== of) || !this.headListed(held)) continue;
       const taken = await takeHeader(this.host, held.told, true);
       if (taken === 'done' || taken === 'refused') this.heldHeaders.delete(header);
     }
@@ -1717,7 +1754,7 @@ export class DeviceEngine {
         clock: Math.floor(Date.now() / 1000),
       });
       await this.readWaiting(me.devices);
-      await this.hearHeldHeaders((held) => held.writer === this.deps.userId);
+      await this.hearHeldHeaders(this.deps.userId);
     }
     this.retries.delete('sync');
   }
@@ -1736,7 +1773,7 @@ export class DeviceEngine {
       const clock = Math.floor(Date.now() / 1000);
       const facts = await Promise.all(read.lists.map(listFactOf));
       await this.change({ type: 'lists', user: userId, lists: facts, now: clock, clock });
-      await this.hearHeldHeaders((held) => held.writer === userId);
+      await this.hearHeldHeaders(userId);
     }
     return true;
   }
@@ -2384,6 +2421,8 @@ export class DeviceEngine {
     this.opened.clear();
     this.headerQueue = [];
     this.heldHeaders.clear();
+    this.workedHeaders.clear();
+    this.ownWaiting.clear();
     this.lists = [];
     this.waiting = [];
     this.sessionOf.clear();

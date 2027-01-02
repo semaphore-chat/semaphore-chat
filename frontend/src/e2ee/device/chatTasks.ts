@@ -368,6 +368,24 @@ async function checking<T>(work: () => Promise<T>): Promise<T | null> {
 /** The rules have heard a header up to its writer's own head, which is on no list here yet. */
 export interface HeadUnknown {
   readonly writer: string;
+  /** The writer's own head as the header names it, as the stored state writes heads. */
+  readonly head: { readonly generation: number; readonly number: number; readonly hash: string };
+}
+
+function headUnknownOf(outer: e2ee.HeaderOuter, writer: string): HeadUnknown | null {
+  const head = outer.members.find((member) => e2ee.equal(member.user, outer.user))?.head;
+  if (head === undefined) return null;
+  const { generation, number, hash } = head;
+  return { writer, head: { generation, number, hash: e2ee.bytesToBase64Url(hash) } };
+}
+
+/** What a header's bytes name as their writer and that head, unchecked. Null for what can't be read. */
+export async function namedHead(header: string): Promise<HeadUnknown | null> {
+  const bytes = e2ee.base64UrlToBytes(header);
+  if (bytes === null) return null;
+  const outer = await checking(() => e2ee.readHeaderOuter(bytes));
+  if (outer === null || 'outcome' in outer) return null;
+  return headUnknownOf(outer, e2ee.bytesToUuid(outer.user)!);
 }
 
 /**
@@ -415,8 +433,8 @@ export async function takeHeader(
     if (header === null) return 'refused';
   }
   const unknown = header.headUnknown === true;
-  if (again && unknown) return { writer };
+  if (again && unknown) return headUnknownOf(outer, writer)!;
   const fact = headerFactOf(header, other as e2ee.UserId);
   if ((await host.change({ type: 'header', header: fact })) === null) return 'retry';
-  return unknown ? { writer } : 'done';
+  return unknown ? headUnknownOf(outer, writer)! : 'done';
 }
