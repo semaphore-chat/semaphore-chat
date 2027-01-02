@@ -112,7 +112,8 @@ class E2eeViewCoreJvmTest {
                 until("the question", detail) { model.signOut.phase.value is SignOutPhase.Keys }
                 model.signOut.choose(choice)
                 until("signed out", detail) { model.signIn.value != null }
-                assertEquals(SignOutPhase.Idle, model.signOut.phase.value)
+                // Core's answer can come just after its session ended.
+                until("the question to close", detail) { model.signOut.phase.value == SignOutPhase.Idle }
                 val kept = secrets.values.keys.any { it.startsWith("e2ee:") }
                 assertEquals(kept, e2eeKeysKept(directory, url, me))
                 check(model, kept)
