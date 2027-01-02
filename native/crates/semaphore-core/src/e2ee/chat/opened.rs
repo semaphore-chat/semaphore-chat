@@ -92,16 +92,15 @@ pub(crate) enum Content<'a> {
     Deleted,
 }
 
-/// Whether the spans are what the server writes where a sealed message's text would be, or what
-/// it says of one in a notification. In a channel the same words are somebody's own.
+/// Whether the spans are this one text and nothing else.
+fn is_only(spans: &[SpanDto], words: &str) -> bool {
+    matches!(spans, [span] if span.text.as_deref() == Some(words))
+}
+
+/// Whether the spans are what the server writes where a sealed message's text would be. In a
+/// channel the same words are somebody's own.
 pub(crate) fn is_stand_in(spans: &[SpanDto]) -> bool {
-    matches!(
-        spans,
-        [span] if matches!(
-            span.text.as_deref(),
-            Some(words::UPDATE_TO_READ | words::SEALED_NOTIFICATION_TEXT)
-        )
-    )
+    is_only(spans, words::UPDATE_TO_READ)
 }
 
 /// A row's name: the chat and the message id. The same id in another chat is another row.
@@ -506,7 +505,11 @@ impl State {
         spans: &[SpanDto],
     ) -> bool {
         channel.is_none()
-            && chat.is_some_and(|chat| is_stand_in(spans) || self.sealed.is_sealed(chat, id))
+            && chat.is_some_and(|chat| {
+                is_stand_in(spans)
+                    || is_only(spans, words::SEALED_NOTIFICATION_TEXT)
+                    || self.sealed.is_sealed(chat, id)
+            })
     }
 
     /// The messages something shown names: the rows of the windows and what they quote, and the
@@ -915,6 +918,22 @@ mod tests {
         for readable in [row(None, None), row(Some("channel"), None)] {
             assert!(matches!(chats.content_of(&readable), Content::Plain(_)));
         }
+    }
+
+    /// What a notification says of a sealed message is an ordinary sentence in a message.
+    #[test]
+    fn the_notification_text_as_a_message_is_readable() {
+        let dto: MessageDto = serde_json::from_value(serde_json::json!({
+            "id": "m", "authorId": "them", "channelId": null, "directMessageGroupId": "chat",
+            "sentAt": "2026-09-22T18:00:00.000Z",
+            "spans": [{ "type": "PLAINTEXT", "text": words::SEALED_NOTIFICATION_TEXT }],
+            "attachments": [], "reactions": [], "replyCount": 0, "pinned": false,
+        }))
+        .unwrap();
+        assert!(matches!(
+            Chats::default().content_of(&dto),
+            Content::Plain(_)
+        ));
     }
 
     #[test]
