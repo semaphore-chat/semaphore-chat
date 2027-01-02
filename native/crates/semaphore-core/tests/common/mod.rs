@@ -1005,6 +1005,10 @@ impl MessagesBackend for FakeBackend {
         &self,
         body: wire::AddReactionDto,
     ) -> BackendResult<wire::MessageReactionsDto> {
+        let emoji = String::from(body.emoji.clone());
+        let carried = format!("{} {emoji}", body.message_id);
+        self.e2ee.sent("add_reaction", carried);
+        self.e2ee.takes_content(&body.message_id.to_string())?;
         self.fake_react(
             "add_reaction",
             body.message_id.to_string(),
@@ -1033,7 +1037,10 @@ impl MessagesBackend for FakeBackend {
         id: String,
         body: wire::UpdateMessageDto,
     ) -> BackendResult<MessageDto> {
-        self.fake_update(id, body).await
+        match self.e2ee.readable_edit(&id, &body) {
+            Some(answer) => answer,
+            None => self.fake_update(id, body).await,
+        }
     }
 
     async fn messages_controller_remove(&self, id: String) -> BackendResult<()> {
@@ -1311,6 +1318,7 @@ impl FilesBackend for FakeBackend {
                 std::fs::metadata(&local.path).map_or(0, |meta| meta.len() as usize)
             }
         };
+        self.e2ee.sent("upload", file.filename.clone());
         *self.upload_progress.lock().unwrap() = Some(progress.clone());
         self.uploads
             .lock()
@@ -1354,6 +1362,11 @@ impl FilesBackend for FakeBackend {
         id: String,
         body: wire::AddAttachmentDto,
     ) -> BackendResult<wire::MessageDto> {
+        let carried = format!("{id} {:?}", body.file_id);
+        self.e2ee.sent("add_attachment", carried);
+        if body.file_id.is_some() {
+            self.e2ee.takes_file(&id)?;
+        }
         self.attaches
             .lock()
             .unwrap()
@@ -1438,6 +1451,9 @@ pub struct FakeRealtime {
     /// Every `emit` fails while set.
     pub emit_fails: Mutex<bool>,
     pub calls: Mutex<Vec<String>>,
+    /// A server with encrypted chats and who this socket is: it then takes the direct messages
+    /// and answers their acks, ahead of `acks`.
+    pub chats: Mutex<Option<(Arc<e2ee::Server>, String)>>,
 }
 
 impl FakeRealtime {
@@ -1496,6 +1512,10 @@ impl Realtime for FakeRealtime {
         self.call(format!("set_idle({idle})"));
     }
     async fn emit(&self, event: String, payload: Value) -> Result<(), RealtimeError> {
+        let chats = self.chats.lock().unwrap().clone();
+        if let Some((server, _)) = chats {
+            server.note("socket", &format!("{event} {payload}"));
+        }
         self.emitted.lock().unwrap().push((event, payload));
         let gate = self.emit_gate.lock().unwrap().take();
         if let Some(gate) = gate {
@@ -1512,7 +1532,17 @@ impl Realtime for FakeRealtime {
         payload: Value,
         _wait_ms: u64,
     ) -> Result<Vec<Value>, RealtimeError> {
-        self.sent.lock().unwrap().push((event, payload));
+        self.sent
+            .lock()
+            .unwrap()
+            .push((event.clone(), payload.clone()));
+        let chats = self.chats.lock().unwrap().clone();
+        if let Some((server, user)) = chats {
+            if event == "sendDirectMessage" {
+                return server.socket_dm(&user, &payload).await;
+            }
+            server.note("socket", &format!("{event} {payload}"));
+        }
         let ack = self.acks.lock().unwrap().pop_front();
         match ack {
             None => Err(RealtimeError::AckTimedOut),

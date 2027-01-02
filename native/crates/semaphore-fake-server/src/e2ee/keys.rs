@@ -1,13 +1,13 @@
 //! Sending keys and their seals (backend `e2ee-keys.service.ts`'s `getMissingKeys`, `getKeys` and
-//! `postSeals`, with the throttles of `e2ee-keys.controller.ts`).
-//!
-//! The fake takes no new key over HTTP: tests and scenarios store one with
-//! [`crate::FakeServer::put_sending_key`]. Keys are as new as the order they were stored in.
+//! `postSeals`, with the throttles of `e2ee-keys.controller.ts`). A new key is posted through
+//! [`super::chat`]; tests can also put one in with [`crate::FakeServer::put_sending_key`]. Keys
+//! are as new as the order they were stored in.
 
 use super::{
     Refusal, device_id_text, is_base64url, latest_session_device, read_stored_list, user_id_bytes,
     uuid_bytes, uuid_text,
 };
+use crate::chat_rules::Key;
 use crate::{Inner, lock};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::Duration;
 use tokio::time::Instant;
+
+type Seal = (String, String, Vec<u8>);
 
 /// `E2EE_MAX_MISSING_KEYS`.
 const MAX_MISSING_KEYS: usize = 300;
@@ -48,43 +50,24 @@ impl Limit {
     }
 }
 
-/// The controller's throttles of the three routes.
+/// The controllers' throttles.
 #[derive(Clone, Copy)]
 pub(crate) enum Route {
     Missing,
     Keys,
     Seals,
+    Post,
+    Delete,
+    Records,
+    PostRecords,
 }
 
 impl Route {
     fn limits(self) -> &'static [Limit] {
         match self {
-            Self::Missing | Self::Keys => READ_LIMITS,
-            Self::Seals => WRITE_LIMITS,
+            Self::Missing | Self::Keys | Self::Records => READ_LIMITS,
+            Self::Seals | Self::Post | Self::Delete | Self::PostRecords => WRITE_LIMITS,
         }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct KeyRow {
-    key_ref: String,
-    dm: String,
-    header: Vec<u8>,
-    seals: Vec<SealRow>,
-}
-
-#[derive(Clone, Debug)]
-struct SealRow {
-    user: String,
-    device: String,
-    sealed: Vec<u8>,
-}
-
-impl KeyRow {
-    fn seal(&self, user: &str, device: &str) -> Option<&SealRow> {
-        self.seals
-            .iter()
-            .find(|seal| seal.user == user && seal.device == device)
     }
 }
 
@@ -92,7 +75,7 @@ impl KeyRow {
 #[derive(Default)]
 pub(crate) struct Keys {
     /// Oldest first.
-    rows: Vec<KeyRow>,
+    pub rows: Vec<Key>,
     throttled: bool,
     calls: HashMap<(String, u8), VecDeque<Instant>>,
 }
@@ -112,21 +95,27 @@ impl Keys {
     ) -> Option<String> {
         let outer = Header::read_outer(header).ok()?;
         let key_ref = URL_SAFE_NO_PAD.encode(outer.key_ref().0);
-        self.rows.retain(|row| row.key_ref != key_ref);
-        self.rows.push(KeyRow {
+        self.store(Key {
             key_ref: key_ref.clone(),
             dm: dm.to_owned(),
+            user: uuid_text(*outer.user().as_bytes()),
+            device: uuid_text(*outer.device().as_bytes()),
             header: header.to_vec(),
             seals: seals
                 .iter()
-                .map(|(user, device, sealed)| SealRow {
-                    user: (*user).to_owned(),
-                    device: (*device).to_owned(),
-                    sealed: sealed.to_vec(),
+                .map(|(user, device, sealed)| {
+                    ((*user).to_owned(), (*device).to_owned(), sealed.to_vec())
                 })
                 .collect(),
+            made: 0,
         });
         Some(key_ref)
+    }
+
+    /// Put a key in, as the newest one.
+    pub(crate) fn store(&mut self, key: Key) {
+        self.rows.retain(|row| row.key_ref != key.key_ref);
+        self.rows.push(key);
     }
 
     /// Change a stored seal so that it no longer opens.
@@ -136,8 +125,8 @@ impl Keys {
             .iter_mut()
             .filter(|row| row.key_ref == key_ref)
             .flat_map(|row| &mut row.seals)
-            .find(|seal| seal.device == device);
-        match seal.and_then(|seal| seal.sealed.last_mut()) {
+            .find(|seal| seal.1 == device);
+        match seal.and_then(|seal| seal.2.last_mut()) {
             Some(byte) => {
                 *byte ^= 1;
                 true
@@ -228,7 +217,13 @@ fn active_ids(list: &List) -> Vec<String> {
         .collect()
 }
 
-fn header_json(row: &KeyRow) -> Value {
+fn own_seal<'a>(row: &'a Key, user: &str, device: &str) -> Option<&'a Seal> {
+    row.seals
+        .iter()
+        .find(|seal| seal.0 == user && seal.1 == device)
+}
+
+fn header_json(row: &Key) -> Value {
     json!({ "ref": row.key_ref, "header": URL_SAFE_NO_PAD.encode(&row.header) })
 }
 
@@ -288,8 +283,8 @@ pub(crate) fn missing(
         .iter()
         .rev()
         .filter(|row| dms.contains(&row.dm))
-        .filter(|row| row.seal(user_id, device).is_none())
-        .filter(|row| active.iter().any(|id| row.seal(user_id, id).is_some()))
+        .filter(|row| own_seal(row, user_id, device).is_none())
+        .filter(|row| active.iter().any(|id| own_seal(row, user_id, id).is_some()))
         .take(limit)
         .map(header_json)
         .collect();
@@ -330,13 +325,11 @@ pub(crate) fn get(
                 .find(|row| row.key_ref == key_ref && dms.contains(&row.dm))
         })
         .map(|row| {
-            let mut seals: Vec<&SealRow> = row.seals.iter().filter(|s| s.user == user_id).collect();
-            seals.sort_by(|a, b| a.device.cmp(&b.device));
+            let mut seals: Vec<&Seal> = row.seals.iter().filter(|s| s.0 == user_id).collect();
+            seals.sort_by(|a, b| a.1.cmp(&b.1));
             let seals: Vec<Value> = seals
                 .iter()
-                .map(|seal| {
-                    json!({ "device": seal.device, "sealed": URL_SAFE_NO_PAD.encode(&seal.sealed) })
-                })
+                .map(|seal| json!({ "device": seal.1, "sealed": URL_SAFE_NO_PAD.encode(&seal.2) }))
                 .collect();
             let mut answer = header_json(row);
             answer["seals"] = Value::Array(seals);
@@ -417,13 +410,10 @@ pub(crate) fn post_seals(
                 .find(|row| row.key_ref == key_ref && dms.contains(&row.dm));
             let status = match row {
                 None => "unknown",
-                Some(row) if row.seal(user_id, target).is_some() => "present",
+                Some(row) if own_seal(row, user_id, target).is_some() => "present",
                 Some(row) => {
-                    row.seals.push(SealRow {
-                        user: user_id.to_owned(),
-                        device: target.to_owned(),
-                        sealed,
-                    });
+                    row.seals
+                        .push((user_id.to_owned(), target.to_owned(), sealed));
                     "stored"
                 }
             };

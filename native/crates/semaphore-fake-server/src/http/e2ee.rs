@@ -2,7 +2,7 @@
 //! `e2ee.controller.ts` and `e2ee-keys.controller.ts`).
 
 use super::{bearer_token, json_response};
-use crate::e2ee::{self, Refusal, keys};
+use crate::e2ee::{self, Refusal, chat, keys};
 use crate::{Inner, error_body};
 use axum::Router;
 use axum::body::Bytes;
@@ -10,7 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::header::HeaderName;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,7 +25,12 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
             "/api/e2ee/handover/{deviceId}",
             get(get_handover).put(put_handover),
         )
-        .route("/api/e2ee/keys", get(get_keys))
+        .route("/api/e2ee/keys", get(get_keys).post(post_key))
+        .route("/api/e2ee/keys/seals/{keyRef}", delete(delete_seal))
+        .route(
+            "/api/direct-messages/{id}/encryption",
+            get(get_records).post(post_records),
+        )
         .route("/api/e2ee/keys/missing", get(get_missing_keys))
         .route("/api/e2ee/keys/seals", post(post_seals))
 }
@@ -42,6 +47,10 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("GET", "/api/e2ee/keys") => "E2eeKeysController_getKeys",
         ("GET", "/api/e2ee/keys/missing") => "E2eeKeysController_getMissingKeys",
         ("POST", "/api/e2ee/keys/seals") => "E2eeKeysController_postSeals",
+        ("POST", "/api/e2ee/keys") => "E2eeKeysController_postKeys",
+        ("DELETE", "/api/e2ee/keys/seals/{keyRef}") => "E2eeKeysController_deleteSeal",
+        ("GET", "/api/direct-messages/{id}/encryption") => "E2eeRecordsController_getRecords",
+        ("POST", "/api/direct-messages/{id}/encryption") => "E2eeRecordsController_postRecords",
         _ => return None,
     })
 }
@@ -50,7 +59,7 @@ fn validation(message: &str) -> Refusal {
     Refusal::new(400, "VALIDATION_FAILED", message)
 }
 
-fn refusal_response(_inner: &Inner, refusal: Refusal) -> Response {
+pub(super) fn refusal_response(_inner: &Inner, refusal: Refusal) -> Response {
     let mut body = error_body(refusal.status, refusal.code, refusal.message, false, None);
     if let Some(Value::Object(extra)) = refusal.extra
         && let Some(object) = body.as_object_mut()
@@ -64,8 +73,16 @@ fn refusal_response(_inner: &Inner, refusal: Refusal) -> Response {
 }
 
 fn respond(inner: &Inner, result: Result<Value, Refusal>) -> Response {
+    answer(inner, StatusCode::OK, result)
+}
+
+pub(super) fn answer(
+    inner: &Inner,
+    status: StatusCode,
+    result: Result<Value, Refusal>,
+) -> Response {
     match result {
-        Ok(value) => json_response(StatusCode::OK, value),
+        Ok(value) => json_response(status, value),
         Err(refusal) => refusal_response(inner, refusal),
     }
 }
@@ -464,6 +481,66 @@ async fn post_seals(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: B
     let result = current_session(&inner, &headers).and_then(|session_id| {
         let body = parse_body(&body)?;
         keys::post_seals(&inner, &user_id, &session_id, &body)
+    });
+    respond(&inner, result)
+}
+
+async fn post_key(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes) -> Response {
+    let user_id = match key_caller(&inner, &headers, keys::Route::Post) {
+        Ok(user_id) => user_id,
+        Err(response) => return *response,
+    };
+    let result = current_session(&inner, &headers).and_then(|session_id| {
+        let body = parse_body(&body)?;
+        chat::post_key(&inner, &user_id, &session_id, &body)
+    });
+    respond(&inner, result)
+}
+
+async fn delete_seal(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(key_ref): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let user_id = match key_caller(&inner, &headers, keys::Route::Delete) {
+        Ok(user_id) => user_id,
+        Err(response) => return *response,
+    };
+    let result = current_session(&inner, &headers).and_then(|session_id| {
+        let device = query.get("device").map(String::as_str);
+        chat::delete_seal(&inner, &user_id, &session_id, &key_ref, device)
+    });
+    match result {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(refusal) => refusal_response(&inner, refusal),
+    }
+}
+
+async fn get_records(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    match key_caller(&inner, &headers, keys::Route::Records) {
+        Ok(user_id) => respond(&inner, chat::get_records(&inner, &user_id, &id)),
+        Err(response) => *response,
+    }
+}
+
+async fn post_records(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let user_id = match key_caller(&inner, &headers, keys::Route::PostRecords) {
+        Ok(user_id) => user_id,
+        Err(response) => return *response,
+    };
+    let result = current_session(&inner, &headers).and_then(|session_id| {
+        let body = parse_body(&body)?;
+        chat::post_records(&inner, &user_id, &session_id, &id, &body)
     });
     respond(&inner, result)
 }

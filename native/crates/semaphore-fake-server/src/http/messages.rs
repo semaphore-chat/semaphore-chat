@@ -228,7 +228,11 @@ async fn create_message(
     }
 }
 
-async fn create_direct_message(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
+async fn create_direct_message(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let Ok(send) = typed::<SendBody>(&body) else {
         return invalid("The request body does not match the contract");
     };
@@ -241,9 +245,16 @@ async fn create_direct_message(State(inner): State<Arc<Inner>>, body: Bytes) -> 
         );
     };
     let fault = inner.take_send_fault();
+    let token = super::bearer_token(&headers);
+    let author = inner.user_of(token);
+    if send.sealed.is_some() && fault.is_none() {
+        let session = token.and_then(crate::e2ee::jwt_sid);
+        let result = crate::e2ee::chat::post_sealed(&inner, &author, session.as_deref(), &send);
+        return super::e2ee::answer(&inner, StatusCode::CREATED, result);
+    }
     match messages::send(
         &inner,
-        &inner.scenario.me.id,
+        &author,
         SendTarget::DirectMessage(group_id),
         &send,
         fault,
@@ -282,6 +293,9 @@ async fn add_reaction(State(inner): State<Arc<Inner>>, body: Bytes) -> Response 
             "Custom emoji reactions are only available in communities",
             false,
         );
+    }
+    if let Err(refusal) = crate::e2ee::chat::takes_content(&inner, &id) {
+        return super::e2ee::refusal_response(&inner, refusal);
     }
     match messages::add_reaction(&inner, &id, &emoji) {
         Some(dto) => json_response(

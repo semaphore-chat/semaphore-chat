@@ -67,6 +67,8 @@ semaphore-fake-server = { path = "../semaphore-fake-server" }
 semaphore-wire.workspace = true
 # Its device lists, read as the real server's are (`common/e2ee.rs`).
 semaphore-e2ee = { path = "../semaphore-e2ee" }
+# Its sealed messages' signatures (`common/e2ee/chat.rs`).
+ed25519-dalek = { version = "3", default-features = false }
 semaphore-net = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "net", "io-util", "rt-multi-thread"] }

@@ -8482,6 +8482,7 @@ dependencies = [
  "async-trait",
  "bzip2-rs",
  "directories",
+ "ed25519-dalek",
  "embed-resource",
  "futures-util",
  "gpui-kit",
@@ -8517,6 +8518,7 @@ name = "semaphore-core"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "ed25519-dalek",
  "getrandom 0.4.3",
  "jiff",
  "log",
@@ -8563,6 +8565,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "ed25519-dalek",
  "futures-util",
  "hmac 0.12.1",
  "image",

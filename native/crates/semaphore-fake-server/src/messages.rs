@@ -44,6 +44,9 @@ pub(crate) struct SendBody {
     pub reply_to_id: Option<String>,
     #[serde(rename = "parentMessageId", default)]
     pub parent_message_id: Option<String>,
+    /// An encrypted message, base64url. It comes with no spans.
+    #[serde(default)]
+    pub sealed: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -328,22 +331,35 @@ pub(crate) fn send(
         None => None,
     };
 
+    if body.sealed.is_some() {
+        crate::chat_rules::nothing_readable(!body.spans.is_empty(), false)
+            .map_err(|r| SendFailure::new(r.status, r.code, r.message))?;
+    }
+
     let author = author.to_owned();
     let now = inner.now();
+    let _writes = lock(&inner.chat_writes);
     let mut data = lock(&inner.data);
 
     if let Some(nonce) = nonce
         && let Some(entry) = data.nonces.get(&(author.clone(), nonce.to_owned()))
     {
-        if entry.target.matches(&target) {
-            let existing = find_message(&data, &entry.message_id)
-                .expect("a nonce always points at a stored message");
-            return Ok(existing);
-        }
+        return earlier_send(&data, entry, &target)
+            .map_err(|r| SendFailure::new(r.status, r.code, r.message));
+    }
+
+    // A block comes before what the chat takes.
+    let to_dm = match &target {
+        SendTarget::Channel(_) => None,
+        SendTarget::DirectMessage(id) => Some(id.clone()),
+        SendTarget::Thread(id) => find_message(&data, id).and_then(|m| m.direct_message_group_id),
+    };
+    if to_dm.is_some_and(|dm| crate::e2ee::chat::dm_blocked(&data, &dm)) {
+        let refused = crate::chat_rules::DM_BLOCKED;
         return Err(SendFailure::new(
-            409,
-            "NONCE_CONFLICT",
-            "This clientNonce was used for a different message",
+            refused.status,
+            refused.code,
+            refused.message,
         ));
     }
 
@@ -385,6 +401,17 @@ pub(crate) fn send(
         ),
         None => (channel_id.map(str::to_owned), dm_id.map(str::to_owned)),
     };
+    if dm_id
+        .as_deref()
+        .is_some_and(|dm| crate::e2ee::chat::refuses_readable(inner, dm))
+    {
+        let refused = crate::chat_rules::CHAT_ENCRYPTED;
+        return Err(SendFailure::new(
+            refused.status,
+            refused.code,
+            refused.message,
+        ));
+    }
 
     let message = MessageDto {
         attachments: body
@@ -503,6 +530,157 @@ pub(crate) fn send(
     }
     crate::social::flush(inner, notifications);
     Ok(message)
+}
+
+/// The DM message this author's earlier send of `nonce` made, if any.
+pub(crate) fn sent_before(
+    inner: &Inner,
+    author: &str,
+    dm_id: &str,
+    nonce: &str,
+) -> Result<Option<MessageDto>, crate::e2ee::Refusal> {
+    let data = lock(&inner.data);
+    let Some(entry) = data.nonces.get(&(author.to_owned(), nonce.to_owned())) else {
+        return Ok(None);
+    };
+    let target = SendTarget::DirectMessage(dm_id.to_owned());
+    Ok(Some(earlier_send(&data, entry, &target)?))
+}
+
+/// What a repeat of a send gets, as `findSentMessage`: the message, unless it is gone or the
+/// nonce was used somewhere else.
+fn earlier_send(
+    data: &crate::Data,
+    entry: &crate::NonceEntry,
+    target: &SendTarget,
+) -> Result<MessageDto, crate::chat_rules::Refused> {
+    use crate::chat_rules::refused;
+    let gone = refused(410, "MESSAGE_DELETED", "This message has been deleted");
+    let message = find_message(data, &entry.message_id).ok_or_else(|| gone.clone())?;
+    if !entry.target.matches(target) {
+        return Err(refused(
+            409,
+            "NONCE_CONFLICT",
+            "This clientNonce was used for a different message",
+        ));
+    }
+    if message.deleted_at.is_some() {
+        return Err(gone);
+    }
+    Ok(message)
+}
+
+/// A quoted message must be in the same DM.
+pub(crate) fn check_quote(
+    inner: &Inner,
+    dm_id: &str,
+    reply_to: Option<&str>,
+) -> Result<(), crate::e2ee::Refusal> {
+    let Some(reply_to) = reply_to else {
+        return Ok(());
+    };
+    match find_message(&lock(&inner.data), reply_to) {
+        None => Err(crate::e2ee::Refusal::new(
+            404,
+            "QUOTE_NOT_FOUND",
+            "The message being replied to does not exist",
+        )),
+        Some(quoted) if quoted.direct_message_group_id.as_deref() != Some(dm_id) => {
+            Err(crate::e2ee::Refusal::new(
+                403,
+                "QUOTE_OTHER_CONTEXT",
+                "Cannot quote a message from a different channel",
+            ))
+        }
+        Some(_) => Ok(()),
+    }
+}
+
+/// Store a checked sealed message under its own id and tell the DM's members. Its one span is
+/// the stand-in, as `toMessageDto` gives it.
+pub(crate) fn store_sealed(
+    inner: &Inner,
+    author: &str,
+    dm_id: &str,
+    id: &str,
+    bytes: &[u8],
+    reply_to_id: Option<String>,
+) -> MessageDto {
+    let stand_in = SendSpan {
+        kind: "PLAINTEXT".into(),
+        text: Some(crate::chat_rules::STAND_IN.to_owned()),
+        ..SendSpan::default()
+    };
+    let mut data = lock(&inner.data);
+    let reply_to = reply_to_id
+        .as_deref()
+        .and_then(|id| find_message(&data, id))
+        .map(|quoted| reply_preview(&quoted));
+    let message = MessageDto {
+        attachments: Vec::new(),
+        author_id: Some(author.to_owned()),
+        channel_id: None,
+        client_nonce: Some(id.to_owned()),
+        deleted_at: None,
+        deleted_by: None,
+        deleted_by_reason: None,
+        direct_message_group_id: Some(dm_id.to_owned()),
+        edited_at: None,
+        id: id.to_owned(),
+        last_reply_at: None,
+        link_previews: None,
+        parent_message_id: None,
+        pending_attachments: Some(0),
+        pinned: false,
+        pinned_at: None,
+        pinned_by: None,
+        reactions: Vec::new(),
+        reply_count: 0,
+        reply_to,
+        reply_to_id,
+        revision: Some(0),
+        sealed: Some(semaphore_e2ee::base64url(bytes)),
+        sealed_reactions: Vec::new(),
+        sent_at: inner.now(),
+        spans: vec![span_from(&stand_in)],
+        webhook: None,
+    };
+    let messages = data.dm_messages.entry(dm_id.to_owned()).or_default();
+    messages.push(message.clone());
+    sorted(messages);
+    data.nonces.insert(
+        (author.to_owned(), id.to_owned()),
+        crate::NonceEntry {
+            message_id: id.to_owned(),
+            target: SendTarget::DirectMessage(dm_id.to_owned()),
+        },
+    );
+    let members = crate::social::dm_member_ids(&data, dm_id).unwrap_or_default();
+    let notifications = crate::social::notify_message(inner, &mut data, &message);
+    drop(data);
+    let payload = serde_json::to_value(NewMessagePayloadDto {
+        message: message.clone(),
+    })
+    .expect("a payload serializes");
+    inner.emit_to_users(&members, "newDirectMessage", payload);
+    crate::social::flush(inner, notifications);
+    message
+}
+
+/// The checked next revision of a sealed message.
+pub(crate) fn store_sealed_edit(
+    inner: &Inner,
+    id: &str,
+    bytes: &[u8],
+    revision: u32,
+) -> Option<MessageDto> {
+    let now = inner.now();
+    let mut data = lock(&inner.data);
+    let message = find_message_mut(&mut data, id)?;
+    message.sealed = Some(semaphore_e2ee::base64url(bytes));
+    message.revision = Some(i64::from(revision));
+    message.edited_at = Some(now);
+    Some(message.clone())
 }
 
 /// A channel message from someone other than the signed-in user, as if another client sent it. With

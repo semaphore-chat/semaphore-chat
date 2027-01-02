@@ -586,6 +586,12 @@ async fn add_attachment(
         .get("fileId")
         .and_then(Value::as_str)
         .map(str::to_owned);
+    // Only releasing a pending slot brings nothing readable.
+    if file_id.is_some()
+        && let Err(refusal) = crate::e2ee::chat::takes_file(&inner, &id)
+    {
+        return super::e2ee::refusal_response(&inner, refusal);
+    }
     match messages::add_attachment(&inner, &id, file_id.as_deref()) {
         Some(message) => json_response(
             StatusCode::CREATED,
