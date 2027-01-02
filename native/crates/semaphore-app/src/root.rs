@@ -202,7 +202,8 @@ pub struct AppRoot {
     /// A sign-out that core has a say in (`sign_out.rs`), and how many there were.
     leaving: Option<sign_out::Leaving>,
     leaves: u64,
-    /// The accounts signed out of in this run, which the server list no longer names.
+    /// The accounts signed out of, or asked to be, in this run: the server list no longer names
+    /// one whose session is over.
     signed_out_of: std::collections::HashMap<ServerId, String>,
     /// What a test was asked to answer for core, once set.
     #[cfg(test)]
@@ -2124,11 +2125,7 @@ impl AppRoot {
     }
 
     pub(super) fn sign_out_of(&mut self, id: &ServerId, cx: &mut Context<Self>) {
-        if let Some(core) = self.server_root_of(id, cx).and_then(|s| s.read(cx).core())
-            && let semaphore_core::model::SessionState::SignedIn { me } = core.session()
-        {
-            self.signed_out_of.insert(id.clone(), me.id);
-        }
+        self.remember_account(id, cx);
         let only = self.has_several().then(|| id.clone());
         self.cancel_downloads(only.as_ref(), cx);
         let services = self
