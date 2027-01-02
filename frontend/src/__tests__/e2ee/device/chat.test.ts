@@ -661,7 +661,7 @@ describe('a header whose writer’s head is not known yet', () => {
       headers.push(await header());
     }
     a.headers(CHAT, OTHER_USER, headers);
-    await vi.waitFor(() => expect(held(a).at(-1)).toBe(headers[MAX_HELD_HEADERS]), { timeout: 20_000 });
+    await vi.waitFor(() => expect(held(a)).toContain(headers[MAX_HELD_HEADERS]), { timeout: 20_000 });
     expect(held(a)).toEqual(headers.slice(1));
   }, 30_000);
 });
