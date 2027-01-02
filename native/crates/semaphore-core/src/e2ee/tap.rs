@@ -43,7 +43,7 @@ impl Claim {
     }
 
     /// The caller's: false if the engine has claimed it.
-    fn give_up(&self) -> bool {
+    pub(crate) fn give_up(&self) -> bool {
         self.settle(GIVEN_UP)
     }
 

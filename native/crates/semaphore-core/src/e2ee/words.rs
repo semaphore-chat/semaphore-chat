@@ -16,6 +16,12 @@ pub const ATTACHMENT: &str = "Attachment";
 pub const SENT_AN_ATTACHMENT: &str = "Sent an attachment";
 /// All a notification says about an encrypted message.
 pub const SEALED_NOTIFICATION_TEXT: &str = "New encrypted message";
+/// A message, edit or anything else that did not go.
+pub const COULD_NOT_SEND: &str = "Couldn't send.";
+/// A file, where the chat turned encrypted before it was there.
+pub const FILE_CHAT_ENCRYPTED: &str = "Not sent. This chat is encrypted now.";
+pub const CANT_REACT: &str = "Can't change your reactions here yet.";
+pub const CLIPS_NOT_ENCRYPTED: &str = "Clips can't be shared to encrypted chats yet.";
 
 // Older messages
 pub const OLDER_LABEL: &str = "Show older messages too";
@@ -323,6 +329,17 @@ mod tests {
         }
         let chat = include_str!("../../../../../frontend/src/data/chat/encryptionWords.ts");
         assert!(chat.contains(&format!("'{SEE_DEVICES}'")), "{SEE_DEVICES}");
+        let sends = include_str!("../../../../../frontend/src/data/chat/dmSend.ts");
+        for words in [
+            COULD_NOT_SEND,
+            FILE_CHAT_ENCRYPTED,
+            CANT_REACT,
+            CLIPS_NOT_ENCRYPTED,
+        ] {
+            let quoted = [format!("'{words}'"), format!("\"{words}\"")];
+            let said = |text: &str| quoted.iter().any(|words| text.contains(words));
+            assert!(said(chat) || said(sends), "{words}");
+        }
         // The web builds these two from the sentences above.
         for (made, name) in [
             (send_older_to("${device}"), "SEND_OLDER"),

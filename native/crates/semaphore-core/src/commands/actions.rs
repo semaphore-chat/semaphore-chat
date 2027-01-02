@@ -15,8 +15,11 @@
 //! sends last wins: a response, or an event that arrived meanwhile, replaces the local guess.
 
 use crate::cache::keys;
-use crate::client::{Core, State, user_view};
+use crate::client::{Core, Services, State, user_view};
+use crate::dm_post;
 use crate::e2ee::chat::opened::Content;
+use crate::e2ee::chat::way::{SETTLE, Sending};
+use crate::e2ee::words;
 use crate::model::{
     ChannelModeration, ChannelModerationView, Conversation, LoadState, MentionKind, MessageDraft,
     PinnedList, PinnedRow, ReactionUsers, UserView, ViewKey,
@@ -29,8 +32,9 @@ use crate::text::{draft_to_spans_with, spans_to_text};
 use semaphore_wire::enums::{InstanceRole, MessageRemoval, RbacAction};
 use semaphore_wire::types::{self as wire, MessageDto};
 use serde_json::Value;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Weak};
+use tokio::time::Instant;
 
 /// How many reactors a tooltip names: the web's `ReactionTooltip`.
 pub const REACTION_USERS_SHOWN: usize = 15;
@@ -405,6 +409,39 @@ fn draft_kind(kind: &str) -> Option<MentionKind> {
 }
 
 impl State {
+    /// Where a message is: by the windows and threads it is shown in, then by its own fields.
+    /// Where they disagree it is the DM's.
+    pub(crate) fn home_of(&self, id: &str) -> Option<Conversation> {
+        self.home_within(id, true)
+    }
+
+    /// `threads`: whether a thread it is shown in is followed to its parent.
+    fn home_within(&self, id: &str, threads: bool) -> Option<Conversation> {
+        let shown: Vec<Conversation> = self
+            .windows
+            .iter()
+            .filter(|(_, window)| window.find(id).is_some())
+            .filter_map(|(conversation, _)| match conversation {
+                Conversation::Thread { parent_message_id } => threads
+                    .then(|| self.home_within(parent_message_id, false))
+                    .flatten(),
+                other => Some(other.clone()),
+            })
+            .collect();
+        let dto = self.find_message(id);
+        let dm = |id: String| Conversation::DirectMessage { id };
+        let channel = |id: String| Conversation::Channel { id };
+        let own = dto.as_ref().and_then(|dto| {
+            let by_chat = dto.direct_message_group_id.clone().map(dm);
+            by_chat.or_else(|| dto.channel_id.clone().map(channel))
+        });
+        let mut said = shown.into_iter().chain(own).peekable();
+        let first = said.peek().cloned();
+        said.find(|home| matches!(home, Conversation::DirectMessage { .. }))
+            .or(first)
+            .or_else(|| self.reading.thread_channels.get(id).cloned().map(channel))
+    }
+
     /// A message as loaded anywhere: a window, or a channel's pins.
     pub(crate) fn find_message(&self, id: &str) -> Option<MessageDto> {
         self.windows
@@ -1067,7 +1104,7 @@ impl Core {
                 .map_err(|error| failed(format!("the edit can't be sent: {error}")))?;
         let shown_spans: Vec<wire::SpanDto> = serde_json::from_value(Value::Array(spans))
             .map_err(|error| failed(format!("the edit can't be shown: {error}")))?;
-        let change = self.write(|state, now| {
+        let (session, change, home, drawn) = self.write(|state, now| {
             let current = state
                 .find_message(&message_id)
                 .ok_or_else(|| failed("that message isn't loaded"))?;
@@ -1079,8 +1116,20 @@ impl Core {
             }
             // A readable edit of an encrypted message would send its text unsealed.
             if !matches!(state.content_of(&current), Content::Plain(_)) {
-                return Err(failed(crate::e2ee::words::FAILED));
+                return Err(failed(words::FAILED));
             }
+            // A message that says nothing of where it is has itself read for that.
+            let home = state
+                .home_of(&message_id)
+                .or_else(|| message_conversation(&current))
+                .unwrap_or_else(|| Conversation::Thread {
+                    parent_message_id: message_id.clone(),
+                });
+            let drawn = match state.thread_home(&home).as_ref().unwrap_or(&home) {
+                Conversation::DirectMessage { id } => state.e2ee.drawn(id).cloned(),
+                _ => None,
+            };
+            let session = state.session_epoch;
             let mut shown = current.clone();
             shown.spans = shown_spans.clone();
             shown.edited_at = Some(timestamp(now));
@@ -1103,7 +1152,7 @@ impl Core {
                     shown: edit_fields(&shown),
                 },
             );
-            Ok(change)
+            Ok((session, change, home, drawn))
         })?;
         let body = wire::UpdateMessageDto {
             // Absent leaves the attachments as they are on the server, files that finished
@@ -1116,11 +1165,16 @@ impl Core {
             spans: wire_spans,
             sealed: None,
         };
-        let result = services
-            .backend
-            .messages_controller_update(message_id.clone(), body)
-            .await
-            .map_err(|error| self.backend_refused(error));
+        let restarts = drawn.map(|seen| seen.restarts).unwrap_or_default();
+        let result = self
+            .post_edit(
+                services,
+                &home,
+                (session, restarts),
+                message_id.clone(),
+                body,
+            )
+            .await;
         self.write(|state, _| {
             let Some(pending) = state.actions.pending_edits.get_mut(&message_id) else {
                 return;
@@ -1150,7 +1204,96 @@ impl Core {
                 _ => state.edit_everywhere(&message_id, |_| {}),
             }
         });
+        self.same_session(session)?;
         result.map(|_| ())
+    }
+
+    /// Sends an edit the way it has to go now. The rules give leave for one try of it, under an
+    /// id of its own.
+    async fn post_edit(
+        &self,
+        services: &Services,
+        home: &Conversation,
+        (session, restarts): (u64, BTreeMap<String, u64>),
+        message_id: String,
+        body: wire::UpdateMessageDto,
+    ) -> Result<wire::MessageDto, CoreError> {
+        let try_id = uuid::Uuid::new_v4().to_string();
+        let sending = Sending {
+            id: try_id.clone(),
+            bound: false,
+            restarts,
+            retry: false,
+            session,
+        };
+        let not_sent = || failed(words::COULD_NOT_SEND);
+        let (services, id) = (services.clone(), try_id.clone());
+        let post = Box::new(move |leave| -> dm_post::Pending<_> {
+            Box::pin(async move { dm_post::edit(&services, leave, &id, message_id, body).await })
+        });
+        let until = Instant::now() + SETTLE;
+        let through = self.through(home, sending, until, post);
+        let result = match self.while_session(session, through).await {
+            Some(Ok(request)) => Some(request.await),
+            _ => None,
+        };
+        let encrypted =
+            matches!(&result, Some(Err(error)) if error.code.as_str() == "CHAT_ENCRYPTED");
+        if self.session_is(session) {
+            if encrypted {
+                self.dm_answered(&try_id, true);
+                let thread = self.read(|state| state.thread_home(home));
+                if let Conversation::DirectMessage { id } = thread.as_ref().unwrap_or(home) {
+                    self.dm_refused(id);
+                }
+            }
+            // The try is over, whatever came of it.
+            self.dm_answered(&try_id, false);
+        }
+        let result = result.ok_or_else(not_sent)?;
+        result.map_err(|error| {
+            if encrypted {
+                not_sent()
+            } else {
+                self.backend_refused(error)
+            }
+        })
+    }
+
+    /// [`Core::guard_dm`] for something on a message, which is read if it isn't loaded.
+    async fn guard_message(
+        &self,
+        message_id: &str,
+        words: &str,
+        session: u64,
+    ) -> Result<(), CoreError> {
+        if self.dms_open() {
+            return self.same_session(session);
+        }
+        if let Some(home) = self.read(|state| state.home_of(message_id)) {
+            return self.guard_conversation(&home, words, session).await;
+        }
+        let dto = match self.read(|state| state.find_message(message_id)) {
+            Some(dto) => dto,
+            None => {
+                let services = self.services().ok_or_else(|| unavailable("the backend"))?;
+                let read = services
+                    .backend
+                    .messages_controller_find_one(message_id.to_owned());
+                let read = tokio::time::timeout(SETTLE, read).await;
+                read.map_err(|_| failed(words::COULD_NOT_SEND))?
+                    .map_err(|_| failed(words::COULD_NOT_SEND))?
+            }
+        };
+        match dto
+            .direct_message_group_id
+            .clone()
+            .map(|id| Conversation::DirectMessage { id })
+            .or_else(|| message_conversation(&dto))
+        {
+            Some(conversation) => self.guard_conversation(&conversation, words, session).await,
+            None => Err(failed(words::COULD_NOT_SEND)),
+        }
     }
 
     /// Deletes a message of this user's, loaded or not, begun in the session `session`.
@@ -1663,24 +1806,35 @@ impl Core {
             Some(None) => return Ok(()),
             Some(Some(events)) => events,
         };
-        let result = if add {
-            services
-                .backend
-                .messages_controller_add_reaction(wire::AddReactionDto {
-                    emoji: add_emoji.expect("parsed for this branch"),
-                    message_id: parsed,
-                })
-                .await
-        } else {
-            services
-                .backend
-                .messages_controller_remove_reaction(wire::RemoveReactionDto {
-                    emoji: remove_emoji.expect("parsed for this branch"),
-                    message_id: parsed,
-                })
-                .await
-        }
-        .map_err(|error| self.backend_failed(error));
+        // Taking a reaction back is free whatever the chat is now.
+        let allowed = match add {
+            true => {
+                self.guard_message(&message_id, words::CANT_REACT, epoch)
+                    .await
+            }
+            false => Ok(()),
+        };
+        let result = match allowed {
+            Err(refused) => Err(refused),
+            Ok(()) => if add {
+                services
+                    .backend
+                    .messages_controller_add_reaction(wire::AddReactionDto {
+                        emoji: add_emoji.expect("parsed for this branch"),
+                        message_id: parsed,
+                    })
+                    .await
+            } else {
+                services
+                    .backend
+                    .messages_controller_remove_reaction(wire::RemoveReactionDto {
+                        emoji: remove_emoji.expect("parsed for this branch"),
+                        message_id: parsed,
+                    })
+                    .await
+            }
+            .map_err(|error| self.backend_failed(error)),
+        };
         self.write(|state, _| {
             if state.session_epoch != epoch {
                 return;

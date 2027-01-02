@@ -15,6 +15,8 @@ use semaphore_e2ee::{
 };
 use semaphore_wire::types as wire;
 
+#[path = "gate.rs"]
+mod gate;
 #[path = "readers.rs"]
 mod readers;
 
@@ -248,7 +250,7 @@ pub(super) fn dms(with: &str) -> Value {
 /// The fake backend's signed-in user is "me", which is no DM member the engine knows.
 pub(super) fn without_me(mut chats: Value) -> Value {
     for chat in chats.as_array_mut().unwrap() {
-        chat["members"].as_array_mut().unwrap().remove(1);
+        chat["members"].as_array_mut().unwrap().remove(0);
     }
     chats
 }
@@ -261,6 +263,8 @@ struct World {
     driven: JoinHandle<()>,
     /// What was typed into sealed messages.
     typed: Mutex<BTreeSet<String>>,
+    /// What I wrote and was not to leave. The screen has it in its rows.
+    written: Mutex<BTreeSet<String>>,
     /// The lists of the open conversations, as a screen has them.
     lists: Mutex<HashMap<Conversation, Vec<MessageRow>>>,
     /// Every event, as a log would print it.
@@ -289,6 +293,7 @@ impl World {
             friend,
             driven,
             typed: Mutex::default(),
+            written: Mutex::default(),
             lists: Mutex::default(),
             printed: Mutex::default(),
         }
@@ -393,6 +398,13 @@ impl World {
             .collect();
         for word in self.typed.lock().unwrap().iter() {
             assert!(!kept.iter().any(|line| line.contains(word)), "{word}");
+        }
+        for word in self.written.lock().unwrap().iter() {
+            let shown = |line: &String| {
+                line.starts_with("MessagesChanged") || line.starts_with("OutgoingChanged")
+            };
+            let found = kept.iter().find(|line| line.contains(word) && !shown(line));
+            assert!(found.is_none(), "{word} in {found:?}");
         }
     }
 

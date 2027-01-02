@@ -1553,6 +1553,29 @@ async fn two_sends_reach_the_transport_in_order() {
     assert_eq!(rig.ids(), ["m-0", "r1", "r2"]);
 }
 
+/// What was written while the socket was down goes in the order it was written, in whichever
+/// chat. Repeated, as an order left to chance comes out right now and then.
+#[tokio::test]
+async fn messages_written_offline_leave_in_the_order_they_were_written() {
+    for _ in 0..40 {
+        let rig = Rig::new().signed_in().await;
+        rig.core.ingest(dropped());
+        let mut written = Vec::new();
+        for (n, chat) in ["one", "two", "one", "one", "two"].into_iter().enumerate() {
+            rig.realtime.ack_ok(&format!("r{n}"));
+            let to = Conversation::DirectMessage { id: chat.into() };
+            let draft = draft(&format!("message {n}"));
+            written.push(rig.core.send_message(to, draft).await.unwrap());
+        }
+        rig.core.run_until_idle().await;
+        assert!(rig.realtime.sent_nonces().is_empty());
+        rig.core.ingest(connected());
+        rig.core.ingest(subscribed());
+        rig.core.run_until_idle().await;
+        assert_eq!(rig.realtime.sent_nonces(), written);
+    }
+}
+
 #[tokio::test]
 async fn a_send_that_needs_its_row_is_refused_until_the_window_is_loaded() {
     let mut rig = Rig::new().signed_in().await;

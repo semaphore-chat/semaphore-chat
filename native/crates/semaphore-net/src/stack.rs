@@ -286,9 +286,14 @@ pub fn open_server(
     );
     realtime.attach(core.clone());
     core.set_app_version(shared.app_version.clone());
+    let store = shared.e2ee_store();
+    // Said before anything can be sent: the engine's task may run later than the first send.
+    if store.is_some() {
+        core.expect_e2ee();
+    }
     let driver = core.clone();
     shared.runtime.spawn(async move { driver.drive().await });
-    if let Some(store) = shared.e2ee_store() {
+    if let Some(store) = store {
         let engine = core.clone();
         shared
             .runtime

@@ -819,6 +819,11 @@ impl State {
         self.chats.get(chat)
     }
 
+    /// Everybody this device knows of.
+    pub fn person_ids(&self) -> Vec<Id> {
+        self.people.keys().cloned().collect()
+    }
+
     pub fn person(&self, user: &str) -> Option<&Person> {
         self.people.get(user)
     }

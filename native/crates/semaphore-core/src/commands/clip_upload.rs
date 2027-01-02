@@ -262,8 +262,9 @@ impl Core {
         let Some(services) = self.services().cloned() else {
             return Err(Stop::Gone);
         };
-        let (clip, source, uploaded) = self
+        let (session, clip, source, uploaded) = self
             .write(|state, _| {
+                let session = state.session_epoch;
                 let network = state.network_epoch;
                 let job = state.clip_job(id)?;
                 job.attempt_network = network;
@@ -271,7 +272,7 @@ impl Core {
                 if job.uploaded.is_none() {
                     job.sent = 0;
                 }
-                Some((job.clip.clone(), job.source.clone(), job.uploaded))
+                Some((session, job.clip.clone(), job.source.clone(), job.uploaded))
             })
             .ok_or(Stop::Gone)?;
         let channel = parse(clip.channel_id.as_deref())?;
@@ -304,6 +305,8 @@ impl Core {
                 }
                 let mut busy = 0;
                 let answer = loop {
+                    self.allow_clip_upload(id, &clip.destination, session)
+                        .await?;
                     let upload = FileUpload {
                         filename: UPLOAD_NAME.into(),
                         mime_type: "video/mp4".into(),
@@ -356,6 +359,8 @@ impl Core {
         };
         let mut busy = 0;
         loop {
+            self.allow_clip_upload(id, &clip.destination, session)
+                .await?;
             // Signed out or discarded since the last answer: this would go as someone else.
             // From here the server may act, so the clip can't be cancelled any more.
             self.write(|state, _| {
@@ -436,6 +441,27 @@ impl Core {
                 _ => self.wait_out_busy(id, error, &mut busy).await?,
             }
         }
+    }
+
+    /// [`Core::allow_clip`] for a clip being sent: a refused one can still go to the library.
+    async fn allow_clip_upload(
+        &self,
+        id: u64,
+        destination: &ClipDestination,
+        session: u64,
+    ) -> Result<(), Stop> {
+        let Err(refused) = self.allow_clip(destination, session).await else {
+            return Ok(());
+        };
+        self.write(|state, _| {
+            if let Some(job) = state.clip_job(id) {
+                job.destination_refused = true;
+            }
+        });
+        Err(match refused {
+            CoreError::Failed { message } => stopped_with(&message),
+            _ => Stop::Gone,
+        })
     }
 
     /// Waits for a busy server, a few times; anything else is the attempt's failure.

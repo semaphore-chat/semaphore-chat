@@ -10,6 +10,7 @@
 use crate::backend::{BackendError, FileDownloadError, FileWriter};
 use crate::cache::keys;
 use crate::client::{Core, State};
+use crate::e2ee::words;
 use crate::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, QueuedCapture,
     REPLAY_TRIM_MIN_MS, ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
@@ -658,15 +659,21 @@ impl Core {
             .services()
             .ok_or_else(|| unavailable("capturing a replay"))?;
         let body = self.capture_body(&request)?;
+        let session = self.read(|state| state.session_epoch);
         let clip = match self
-            .replay_request(wait, || {
-                services
+            .replay_request(wait, || async {
+                // Asked at each attempt, the one after a busy wait too.
+                if let Err(refused) = self.allow_clip(&request.destination, session).await {
+                    return Ok(Err(refused));
+                }
+                let capture = services
                     .backend
-                    .livekit_controller_capture_replay(body.clone())
+                    .livekit_controller_capture_replay(body.clone());
+                capture.await.map(Ok)
             })
             .await
         {
-            Ok(clip) => clip,
+            Ok(clip) => clip?,
             // A proxy gave up before the server answered: the clip may still be made.
             Err(ReplayFailure::Request(error)) if matches!(error.status, 502 | 504) => {
                 self.write(|state, _| {
@@ -704,6 +711,7 @@ impl Core {
         let body = self.capture_body(&request)?;
         let session = self.read(|state| state.session_epoch);
         let with_snapshot = body.snapshot_id.is_some();
+        self.allow_clip(&request.destination, session).await?;
         let job = match services
             .backend
             .livekit_controller_capture_replay_async(body)
@@ -902,6 +910,29 @@ impl Core {
         Ok(())
     }
 
+    /// Whether a clip may go where it is to now: none goes into an encrypted chat.
+    pub(crate) async fn allow_clip(
+        &self,
+        destination: &ClipDestination,
+        session: u64,
+    ) -> Result<(), CoreError> {
+        match destination {
+            ClipDestination::Dm { dm_group_id } => {
+                self.guard_dm(dm_group_id, words::CLIPS_NOT_ENCRYPTED, session)
+                    .await
+            }
+            ClipDestination::Library | ClipDestination::Channel { .. } => {
+                if self.session_is(session) {
+                    Ok(())
+                } else {
+                    Err(CoreError::Cancelled {
+                        what: "sharing a clip".into(),
+                    })
+                }
+            }
+        }
+    }
+
     /// Posts a clip to a channel or DM. `ClipDestination::Library` is refused.
     pub async fn share_clip(
         &self,
@@ -911,6 +942,7 @@ impl Core {
         let services = self
             .services()
             .ok_or_else(|| unavailable("sharing a clip"))?;
+        let session = self.read(|state| state.session_epoch);
         let body = match &destination {
             ClipDestination::Library => {
                 return Err(CoreError::Failed {
@@ -928,6 +960,7 @@ impl Core {
                 target_direct_message_group_id: Some(uuid(dm_group_id, "the DM")?),
             },
         };
+        self.allow_clip(&destination, session).await?;
         self.clip_change(
             &clip_id,
             services

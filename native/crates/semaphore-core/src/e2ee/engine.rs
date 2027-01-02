@@ -39,6 +39,8 @@ use tokio::time::{Instant, sleep_until, timeout};
 
 use super::Counts;
 use super::account::{self, Device, Opening, Pair, Plan, Registered, Stop};
+use super::chat::gate::{self, Ask};
+use super::chat::way::Need;
 use super::question::NAME_WAIT;
 use super::store::{Account, E2eeAccountStore, E2eeStore, ExecuteError, StoreError, execute};
 use super::tap::{Tapped, Taps};
@@ -55,6 +57,8 @@ use crate::model::{
 const PAUSES: [u64; 6] = [1, 2, 5, 15, 60, 300];
 /// The longest one call to the server may take.
 const CALL_LIMIT: Duration = Duration::from_secs(45);
+/// For a reading of the server's setting while a DM waits for it.
+const WAITED_CALL_LIMIT: Duration = Duration::from_secs(4);
 /// The longest a sign-out under way is waited for once its session is gone.
 const LEAVE_LIMIT: Duration = Duration::from_secs(30);
 /// How long a removed device's session stays open for its removal from the list.
@@ -75,6 +79,7 @@ use taps::{maybe_taken, session_over};
 use ways::Unreadable;
 
 type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+type Asks = tokio::sync::mpsc::UnboundedReceiver<Ask>;
 
 /// Whose run this is: another session, or another account, ends it.
 #[derive(Clone, PartialEq, Eq)]
@@ -577,6 +582,8 @@ struct Run<'a> {
     off: bool,
     retries: Retries,
     server: Option<Pending<Answered>>,
+    /// The writes that ask the rules (`chat::gate`).
+    asks: &'a mut Asks,
     opening: opening::Opening,
     chats: records::Chats,
     history: history::History,
@@ -590,6 +597,21 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
+    /// Answers a write's question, or keeps it from going where there is no state.
+    async fn asked(&mut self, ask: Ask) {
+        let Some(device) = &self.device else {
+            return gate::no_state(ask);
+        };
+        match gate::serve(self.core, self.key.epoch, &*self.store, device, ask).await {
+            Ok(Some(next)) => {
+                self.device = Some(next);
+                self.retries.done(RetryKey::Open);
+            }
+            Ok(None) => {}
+            Err(error) => self.write_failed(error),
+        }
+    }
+
     async fn run(mut self) {
         while !self.off {
             let began = Instant::now();
@@ -632,6 +654,10 @@ impl Run<'_> {
             self.hold_for_removal();
             self.say_may_open();
             self.say_keys_coming(working);
+            if let Some(device) = &self.device {
+                self.core
+                    .set_drawn(self.key.epoch, gate::drawn(&device.state));
+            }
             let question_due = self.publish();
             if self.off {
                 break;
@@ -648,7 +674,10 @@ impl Run<'_> {
                 .into_iter()
                 .flatten()
                 .min();
+            // While the account is still being opened, writes wait.
+            let answering = self.device.is_some() || self.problem.is_some();
             tokio::select! {
+                Some(ask) = self.asks.recv(), if answering => self.asked(ask).await,
                 brought = finished(&mut self.server) => self.apply_answer(brought).await,
                 brought = finished(&mut self.secret) => self.apply_kept(brought).await,
                 brought = self.opening.call() => self.keys_brought(brought).await,
@@ -1912,6 +1941,7 @@ impl Core {
     /// Runs the encrypted-chat device engine until [`Core::shutdown`]. A host runs at most one
     /// of these per core, beside [`Core::drive`], with where the device keeps its keys.
     pub async fn drive_e2ee(&self, store: Arc<dyn E2eeStore>) {
+        self.expect_e2ee();
         let Some(backend) = self.services().map(|services| services.backend.clone()) else {
             return;
         };
@@ -1933,6 +1963,18 @@ impl Core {
                     }
                     self.publish_e2ee(key.epoch, E2eeView::default());
                 }
+                // Signed in with a session that can't have keys: whether DMs wait for the
+                // engine is still the server's to say.
+                None if self.e2ee_signed_in() => {
+                    let (setting, _read) = watch::channel((0, false));
+                    let epoch = self.read(|state| state.session_epoch);
+                    tokio::select! {
+                        () = self.e2ee_setting(&backend, &store, epoch, setting) => {}
+                        changed = signals.changed() => if changed.is_err() {
+                            return;
+                        },
+                    }
+                }
                 None => {
                     if signals.changed().await.is_err() {
                         return;
@@ -1940,6 +1982,10 @@ impl Core {
                 }
             }
         }
+    }
+
+    fn e2ee_signed_in(&self) -> bool {
+        self.read(|state| matches!(state.session, SessionState::SignedIn { .. }))
     }
 
     fn publish_e2ee(&self, epoch: u64, view: E2eeView) {
@@ -2012,34 +2058,113 @@ impl Core {
         ended: &mut Option<String>,
     ) {
         let (setting, read) = watch::channel((0u64, false));
+        let (asks, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        self.write(|state, _| {
+            if state.session_epoch == key.epoch {
+                state.e2ee.asks = Some(asks);
+            }
+        });
         tokio::select! {
-            () = self.e2ee_setting(backend, setting) => {}
-            () = self.e2ee_account(backend, store, key, ended, read) => {}
+            () = self.e2ee_setting(backend, store, key.epoch, setting) => {}
+            () = self.e2ee_account(backend, store, key, ended, read, &mut asked) => {}
         }
     }
 
+    fn e2ee_need(&self, epoch: u64, need: Need) {
+        self.write(|state, _| {
+            if state.session_epoch == epoch {
+                state.e2ee.set_need(need);
+            }
+        });
+    }
+
     /// Reads whether the server has encrypted chats: at the start and at each reconnect.
-    async fn e2ee_setting(&self, backend: &Arc<dyn Backend>, setting: watch::Sender<(u64, bool)>) {
+    /// Whether DMs go through the engine follows from it, and from what is kept for `kept`.
+    async fn e2ee_setting(
+        &self,
+        backend: &Arc<dyn Backend>,
+        store: &Arc<dyn E2eeStore>,
+        epoch: u64,
+        setting: watch::Sender<(u64, bool)>,
+    ) {
+        // The file is the signed-in user's on this server, with or without a session id.
+        let address = || {
+            let session = backend.e2ee_session();
+            session
+                .map(|session| session.address)
+                .or_else(|| backend.e2ee_address())
+        };
+        // Anything but "no file" is a file. With another account's token, or no name to look
+        // by, there is no telling that nothing is kept.
+        let has_file = async || {
+            let me = self.read(|state| state.me_id().to_owned());
+            let session = backend.e2ee_session();
+            if session.is_some_and(|session| session.user != me) {
+                return true;
+            }
+            let Some(address) = address() else {
+                return false;
+            };
+            let who = Account::new(&address, &me);
+            me.is_empty() || !matches!(store.read_file(&who).await, Ok(None))
+        };
+        let can_look = address().is_some();
+        if matches!(self.dm_need(), Need::Unknown { .. }) {
+            let known = if has_file().await {
+                Need::Engine
+            } else {
+                Need::Unknown { no_file: can_look }
+            };
+            self.e2ee_need(epoch, known);
+        }
+        let mut asked = 0;
         let mut signals = self.read(|state| state.e2ee.wake.subscribe());
         let mut retries = Retries::default();
         let mut read_at = None;
         loop {
             let began = Instant::now();
-            let reconnects = signals.borrow_and_update().reconnects;
+            let counts = *signals.borrow_and_update();
+            let reconnects = counts.reconnects;
+            let waited_for = std::mem::replace(&mut asked, counts.asked) != counts.asked;
             let suspended = self.read(|state| state.connection == ConnectionState::Suspended);
-            let new = read_at != Some(reconnects);
+            let new = read_at != Some((reconnects, counts.reread));
             if new {
                 retries = Retries::default();
             }
-            let again =
-                retries.0.contains_key(&RetryKey::Settings) && retries.due(RetryKey::Settings);
+            let again = retries.0.contains_key(&RetryKey::Settings)
+                && (retries.due(RetryKey::Settings) || waited_for);
             if !suspended && (new || again) {
-                read_at = Some(reconnects);
+                read_at = Some((reconnects, counts.reread));
                 let call = backend.instance_controller_get_public_settings();
-                match timeout(CALL_LIMIT, call).await {
+                let mut waiting = self.read(|state| state.e2ee.waiting()).subscribe();
+                let hurried = async {
+                    let _ = waiting.wait_for(|waiting| *waiting > 0).await;
+                    tokio::time::sleep_until(began + WAITED_CALL_LIMIT).await;
+                };
+                let answer = tokio::select! {
+                    biased;
+                    answer = timeout(CALL_LIMIT, call) => answer,
+                    // A DM waits for this: it is asked anew.
+                    () = hurried => {
+                        read_at = None;
+                        continue;
+                    }
+                };
+                match answer {
                     Ok(Ok(settings)) => {
                         retries.done(RetryKey::Settings);
                         let on = settings.encrypted_dms == Some(true);
+                        // A session without keys says nothing against one that had them.
+                        let need = if on || has_file().await {
+                            Some(Need::Engine)
+                        } else if can_look || matches!(self.dm_need(), Need::Unknown { .. }) {
+                            Some(Need::None)
+                        } else {
+                            None
+                        };
+                        if let Some(need) = need {
+                            self.e2ee_need(epoch, need);
+                        }
                         setting.send_modify(|read| *read = (read.0 + 1, on));
                     }
                     // What was read before stands.
@@ -2064,14 +2189,16 @@ impl Core {
         key: &Key,
         ended: &mut Option<String>,
         mut setting: watch::Receiver<(u64, bool)>,
+        asks: &mut Asks,
     ) {
         loop {
-            if setting.wait_for(|read| read.1).await.is_err() {
+            let on = setting.wait_for(|read| read.1);
+            if self.e2ee_keep(store, key, asks, on).await.is_err() {
                 return;
             }
             let mut while_on = setting.clone();
             let off = tokio::select! {
-                () = self.e2ee_open_account(backend, store, key, ended) => true,
+                () = self.e2ee_open_account(backend, store, key, ended, asks) => true,
                 read = while_on.wait_for(|read| !read.1) => {
                     if read.is_err() {
                         return;
@@ -2083,8 +2210,56 @@ impl Core {
             // The server refused a call although its setting reads on: the next reading decides.
             if off {
                 setting.borrow_and_update();
-                if setting.changed().await.is_err() {
+                let next = setting.changed();
+                if self.e2ee_keep(store, key, asks, next).await.is_err() {
                     return;
+                }
+            }
+        }
+    }
+
+    /// Answers writes while the account doesn't run, because the server has encrypted chats off
+    /// or hasn't said: from the stored state alone, which is opened for the first write that
+    /// asks. No key is read and the server is not asked. Ends with `until`, which is looked at
+    /// before each write; a write begun is finished.
+    async fn e2ee_keep<T>(
+        &self,
+        store: &Arc<dyn E2eeStore>,
+        key: &Key,
+        asks: &mut Asks,
+        until: impl Future<Output = T>,
+    ) -> T {
+        let who = Account::new(&key.session.address, &key.session.user);
+        let mut kept: Option<(Box<dyn E2eeAccountStore>, Device)> = None;
+        tokio::pin!(until);
+        loop {
+            let ask = tokio::select! {
+                biased;
+                done = &mut until => return done,
+                Some(ask) = asks.recv() => ask,
+            };
+            if kept.is_none()
+                && let Ok(account) = store.open(&who).await
+            {
+                let file = account::read_file(&who, account.read_file().await);
+                if let Ok(Some(file)) = file
+                    && let Opening::Held { device, .. } =
+                        account::open(&who, Some(file), Err(StoreError::Locked))
+                {
+                    self.set_drawn(key.epoch, gate::drawn(&device.state));
+                    kept = Some((account, *device));
+                }
+            }
+            let Some((account, device)) = &mut kept else {
+                gate::no_state(ask);
+                continue;
+            };
+            match gate::serve(self, key.epoch, &**account, device, ask).await {
+                Ok(Some(next)) => *device = next,
+                Ok(None) => {}
+                Err(error) => {
+                    log::warn!("e2ee: a write failed ({error})");
+                    kept = None;
                 }
             }
         }
@@ -2098,6 +2273,7 @@ impl Core {
         store: &Arc<dyn E2eeStore>,
         key: &Key,
         ended: &mut Option<String>,
+        asks: &mut Asks,
     ) {
         let who = Account::new(&key.session.address, &key.session.user);
         let mut signals = self.read(|state| state.e2ee.wake.subscribe());
@@ -2127,6 +2303,8 @@ impl Core {
             }
             let next = retries.next(began);
             tokio::select! {
+                // Open elsewhere, or not to be saved: there is no state to write by.
+                Some(ask) = asks.recv() => gate::no_state(ask),
                 changed = signals.changed() => if changed.is_err() {
                     return;
                 },
@@ -2167,6 +2345,7 @@ impl Core {
             bad_list: false,
             starting_over: false,
             core: self,
+            asks,
             backend: backend.clone(),
             key,
             who,

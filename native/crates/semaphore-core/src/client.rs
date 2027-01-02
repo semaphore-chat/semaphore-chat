@@ -52,6 +52,8 @@ pub struct Services {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Effect {
     FetchQuery(QueryKey),
+    /// A DM send is over: the encryption rules drop what they keep of it.
+    DmDone(String),
     /// Tell the engine the call's channel changed its bitrate.
     ChannelBitrate,
     /// A join went ahead without its channel's bitrate: read it for the running call.
@@ -225,6 +227,11 @@ pub(crate) struct State {
     /// The host's own "notify on this device" switch ([`Core::set_device_notifications`]).
     pub device_notifications: Option<bool>,
     pub sends: HashMap<String, PendingSend>,
+    /// How many sends were begun: each takes its number from this.
+    pub(crate) send_count: u64,
+    /// Held by the DM send whose turn it is, per conversation. Waiters are served in the order
+    /// they came, so a later message doesn't overtake one that still waits to leave.
+    pub(crate) send_turns: HashMap<Conversation, Arc<tokio::sync::Mutex<()>>>,
     /// Slow-mode waits, by channel.
     pub slowmode: crate::commands::slowmode::SlowmodeMarks,
     /// Sends that were still unsettled when a session ended: gone from [`Self::sends`] without
@@ -355,6 +362,8 @@ impl State {
             focused: true,
             device_notifications: None,
             sends: HashMap::new(),
+            send_count: 0,
+            send_turns: HashMap::new(),
             slowmode: Default::default(),
             ended_sends: Default::default(),
             uploads: HashMap::new(),
@@ -906,6 +915,12 @@ impl Core {
         })
     }
 
+    /// Chats whose next send may have to wait its turn. For tests.
+    #[doc(hidden)]
+    pub fn held_send_turns(&self) -> usize {
+        self.read(|state| state.send_turns.len())
+    }
+
     /// A row cap of its own for an open conversation. For tests.
     #[doc(hidden)]
     pub fn limit_rows(&self, conversation: &Conversation, cap: usize) {
@@ -1117,6 +1132,7 @@ impl Core {
                 self.send_read_mark(conversation, message_id).await
             }
             Effect::Send(nonce) => self.run_send(nonce).await,
+            Effect::DmDone(id) => self.dm_answered(&id, false),
             Effect::LeavePresence(channel_id) => self.leave_presence(channel_id).await,
             Effect::ChannelBitrate => self.send_channel_bitrate(),
             Effect::ReadChannelBitrate => self.read_channel_bitrate().await,

@@ -160,6 +160,10 @@ impl HttpBackend {
 
 #[async_trait]
 impl E2eeBackend for HttpBackend {
+    fn e2ee_address(&self) -> Option<String> {
+        Some(server_address(self.inner.lock().server_url.as_deref()?))
+    }
+
     fn e2ee_session(&self) -> Option<E2eeSession> {
         let state = self.inner.lock();
         let token = state.access.as_ref()?;
