@@ -40,6 +40,8 @@ pub struct Lies {
     pub records_as: HashMap<String, Vec<usize>>,
     /// What `me` and `lists` give for a user instead: an older list, or a forked one.
     pub lists: HashMap<String, Vec<u8>>,
+    /// Lists of a user that `lists` gives in turn, the first one first.
+    pub turns: HashMap<String, Vec<Vec<u8>>>,
     /// The header (base64url) answered for a key ref instead of its own.
     pub headers: HashMap<String, String>,
     /// Sealed messages are answered without their bytes: only the stand-in is left.

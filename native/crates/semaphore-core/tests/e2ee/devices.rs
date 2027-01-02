@@ -795,7 +795,7 @@ async fn an_older_list_from_the_server_makes_nothing_happen_twice() {
     // The one add, and then the same entry handed back to a server that shows it no more.
     let sent = server.rows.lock().unwrap().added.clone();
     assert!(
-        sent.len() > 1 && sent.iter().all(|body| *body == sent[0]),
+        (2..=15).contains(&sent.len()) && sent.iter().all(|body| *body == sent[0]),
         "{sent:?}"
     );
     assert_eq!(entries(&server), 2);

@@ -711,3 +711,6 @@ async fn entries_and_a_list_the_server_lost_are_handed_back() {
     a.stop().await;
     b.stop().await;
 }
+
+#[path = "records_news.rs"]
+mod news;

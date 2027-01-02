@@ -177,6 +177,8 @@ pub struct Server {
     refuse: Mutex<HashMap<&'static str, (u16, &'static str)>>,
     /// Operations that don't answer until released.
     held: watch::Sender<Vec<&'static str>>,
+    /// Operations that are done, but whose answer, as it then was, waits until released.
+    answers_held: watch::Sender<Vec<&'static str>>,
     /// Operations held from the call after this many on.
     hold_after: Mutex<HashMap<&'static str, usize>>,
     /// Errors the next calls of an operation get, without being done.
@@ -195,6 +197,7 @@ impl Default for Server {
             lose: Mutex::default(),
             refuse: Mutex::default(),
             held: watch::Sender::new(Vec::new()),
+            answers_held: watch::Sender::new(Vec::new()),
             hold_after: Mutex::default(),
             next: Mutex::default(),
         }
@@ -242,6 +245,11 @@ impl Server {
         self.held.send_modify(|held| held.push(op));
     }
 
+    /// From now on `op` is done as it arrives, and answers what was true then once released.
+    pub fn hold_answer(&self, op: &'static str) {
+        self.answers_held.send_modify(|held| held.push(op));
+    }
+
     /// Lets the next `through` calls of an operation pass, and holds those after them.
     pub fn hold_after(&self, op: &'static str, through: usize) {
         let past = self.count(op) + through;
@@ -257,6 +265,8 @@ impl Server {
     pub fn release(&self, op: &'static str) {
         self.hold_after.lock().unwrap().remove(op);
         self.held.send_modify(|held| held.retain(|h| *h != op));
+        self.answers_held
+            .send_modify(|held| held.retain(|h| *h != op));
     }
 
     /// How often an operation was asked.
@@ -343,6 +353,8 @@ impl Server {
             }
             work(&mut rows)
         };
+        let mut held = self.answers_held.subscribe();
+        held.wait_for(|held| !held.contains(&op)).await.unwrap();
         if self.lost(op) {
             return Err(failed(None, None));
         }
@@ -684,9 +696,21 @@ impl E2eeBackend for FakeBackend {
         session: &E2eeSession,
         user_ids: Option<Vec<uuid::Uuid>>,
     ) -> Result<Vec<wire::EeDeviceListDto>, E2eeCallError> {
-        self.e2ee
-            .check(session)?
+        let server = self.e2ee.check(session)?;
+        // Lists that take turns come after a round trip, so that a loop moves the clock.
+        if !server.rows.lock().unwrap().chats.lies.turns.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        server
             .ask("lists", session, format!("{user_ids:?}"), |rows| {
+                for id in user_ids.iter().flatten() {
+                    let id = id.to_string();
+                    if let Some(turns) = rows.chats.lies.turns.get_mut(&id) {
+                        turns.rotate_left(1);
+                        let now = turns.last().cloned().expect("a list to show");
+                        rows.chats.lies.lists.insert(id, now);
+                    }
+                }
                 Ok(user_ids
                     .unwrap_or_default()
                     .iter()

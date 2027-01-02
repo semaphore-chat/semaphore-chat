@@ -61,12 +61,25 @@ impl OpenChats {
     pub(crate) fn open(&self) -> impl Iterator<Item = &String> {
         self.open.iter()
     }
+
+    /// The one shown last.
+    pub(crate) fn newest(&self) -> Option<&String> {
+        self.open.back()
+    }
 }
 
 /// What one run of the engine still has to read, and what it has seen.
 #[derive(Default)]
 pub(crate) struct ToRead {
     pub wanted: BTreeSet<String>,
+    /// The chat of the request under way, for as long as nothing newer came about it: only then
+    /// does its answer take it off `wanted`.
+    pub asked: Option<String>,
+    /// Chats that the list of chats doesn't have (a DM it has yet to get, or a group), oldest
+    /// first, at most [`MAX_OPEN`].
+    pub unlisted: VecDeque<String>,
+    /// The newest list the server showed of each person: its generation and number of entries.
+    pub served: HashMap<String, (u64, u32)>,
     /// Chats whose records named an unknown signer: the lists are read again and they are
     /// checked once more.
     pub again: BTreeSet<String>,
@@ -74,6 +87,19 @@ pub(crate) struct ToRead {
     pub joins: Option<u64>,
     /// The most records of each chat that passed the check.
     pub longest: HashMap<String, usize>,
+}
+
+impl ToRead {
+    /// Keeps `chat` until the list of chats has it.
+    pub(crate) fn put_by(&mut self, chat: String) {
+        self.wanted.remove(&chat);
+        if !self.unlisted.contains(&chat) {
+            self.unlisted.push_back(chat);
+        }
+        if self.unlisted.len() > MAX_OPEN {
+            self.unlisted.pop_front();
+        }
+    }
 }
 
 /// The record after `after`, signed by this device. `None` if it can't be written.

@@ -5,8 +5,8 @@
 //! applied in the wrong order. One request there reads or posts the records and then, where
 //! needed, reads the other person's lists; both are applied when it is back.
 //!
-//! A post counts towards a pause for its chat and kind, which a log longer than any seen ends:
-//! a server can't make this device post in a loop.
+//! A post counts towards a pause for its chat, or its person, and its kind, which only a log or
+//! a list longer than any seen ends: a server can't make this device post in a loop.
 
 use std::time::Duration;
 
@@ -18,10 +18,12 @@ use serde_json::json;
 use tokio::time::timeout;
 
 use super::opening::other_in;
-use super::{Answered, Refusal, RetryKey, Run, answered, device_todo, refusal, user_id};
+use super::taps::within;
+use super::{Answered, Refusal, RetryKey, Run, device_todo, refusal, user_id};
 use crate::backend::{Backend, E2eeCallError, E2eeSession};
 use crate::cache::keys;
 use crate::e2ee::account::Device;
+use crate::e2ee::chat::gate;
 use crate::e2ee::chat::keys::chat_id;
 use crate::e2ee::chat::records::{PER_REQUEST, ToRead, entries_after, sign};
 use crate::e2ee::tap::Claim;
@@ -31,6 +33,19 @@ pub(super) type Chats = ToRead;
 
 /// The longest a tap waits for the list of chats.
 const LIST_LIMIT: Duration = Duration::from_secs(1);
+/// The longest one call about a chat may take.
+const CHAT_CALL: Duration = Duration::from_secs(10);
+
+/// What the posts of a task wait by, beside the task itself.
+pub(super) fn pause_of(task: &Task) -> RetryKey {
+    match &task.action {
+        Action::HandBackEntries { user, .. } => {
+            uuid::Uuid::parse_str(user).map_or(RetryKey::Task(task.id), RetryKey::Entries)
+        }
+        Action::HandBackList { .. } => RetryKey::HandList,
+        _ => RetryKey::Task(task.id),
+    }
+}
 
 /// What one request about chats brought.
 pub(super) enum Brought {
@@ -46,7 +61,7 @@ pub(super) enum Brought {
     },
     /// A list, or entries of one, were given back to the server.
     HandedBack {
-        task: u64,
+        pause: RetryKey,
         user: String,
         result: Result<(), E2eeCallError>,
     },
@@ -88,7 +103,7 @@ async fn ask_records(
     let mut records = None;
     if let Some((task, new)) = post {
         let call = backend.e2ee_post_records(session, chat.clone(), new);
-        match answered(call).await {
+        match within(CHAT_CALL, call).await {
             Ok(now) => {
                 posted = Some((task, None));
                 records = Some(Ok(now));
@@ -103,12 +118,13 @@ async fn ask_records(
         }
     }
     if read {
-        records = Some(answered(backend.e2ee_records(session, chat.clone())).await);
+        let call = backend.e2ee_records(session, chat.clone());
+        records = Some(within(CHAT_CALL, call).await);
     }
     let lists = match lists_of {
         Some(id) if matches!(records, Some(Ok(_))) => {
             let call = backend.e2ee_controller_get_lists(session, Some(vec![id]));
-            Some(answered(call).await)
+            Some(within(CHAT_CALL, call).await)
         }
         _ => None,
     };
@@ -135,6 +151,10 @@ impl Run<'_> {
     /// every open one.
     pub(super) fn take_chat_news(&mut self, joins: u64) {
         let joined = self.chats.joins.replace(joins) != Some(joins);
+        if joined {
+            // What was asked on an earlier connection doesn't count for this one.
+            self.chats.asked = None;
+        }
         let (news, open) = self.core.read(|state| {
             let mut chats = state.e2ee.chats();
             let open: Vec<String> = chats.open().filter(|_| joined).cloned().collect();
@@ -142,10 +162,24 @@ impl Run<'_> {
         });
         for chat in news.into_iter().chain(open) {
             if let Ok(id) = uuid::Uuid::parse_str(&chat) {
+                if self.chats.asked.as_deref() == Some(chat.as_str()) {
+                    self.chats.asked = None;
+                }
                 self.retries.done(RetryKey::Records(id));
                 self.chats.wanted.insert(chat);
             }
         }
+        // Chats the list of chats has by now.
+        let (wanted, unlisted) = (&mut self.chats.wanted, &mut self.chats.unlisted);
+        self.core.read(|state| {
+            unlisted.retain(|chat| {
+                let listed = state.dm_other(chat).is_some();
+                if listed {
+                    wanted.insert(chat.clone());
+                }
+                !listed
+            });
+        });
     }
 
     /// The person this device holds the chat with.
@@ -173,9 +207,17 @@ impl Run<'_> {
         }
     }
 
-    /// Reads one chat that is wanted, or that a task of the rules asks for. True if a request
-    /// was started.
-    pub(super) fn read_chat(&mut self) -> bool {
+    /// Someone waits for a chat with a turn under way, and for the one shown last.
+    fn waited_for(&self, chat: &str) -> bool {
+        self.turning(chat).is_some()
+            || self
+                .core
+                .read(|state| state.e2ee.chats().newest().is_some_and(|new| new == chat))
+    }
+
+    /// Reads one chat that a task of the rules asks for, or that is wanted: of those only the
+    /// ones someone waits for, unless `all`. True if a request was started.
+    pub(super) fn read_chat(&mut self, all: bool) -> bool {
         let asked = device_todo(&self.device)
             .iter()
             .filter_map(|task| match &task.action {
@@ -183,7 +225,9 @@ impl Run<'_> {
                 _ => None,
             });
         let mut chats: Vec<String> = asked.collect();
-        chats.extend(self.chats.wanted.iter().cloned());
+        let wanted = self.chats.wanted.iter();
+        let wanted = wanted.filter(|chat| all || self.waited_for(chat));
+        chats.extend(wanted.cloned());
         for chat in chats {
             let Ok(id) = uuid::Uuid::parse_str(&chat) else {
                 self.chats.wanted.remove(&chat);
@@ -198,10 +242,7 @@ impl Run<'_> {
                     return true;
                 }
                 Other::Unknown => self.retries.fail(RetryKey::Records(id)),
-                Other::Nobody => {
-                    self.chats.wanted.remove(&chat);
-                    self.retries.hold(RetryKey::Records(id));
-                }
+                Other::Nobody => self.chats.put_by(chat),
             }
         }
         false
@@ -211,6 +252,7 @@ impl Run<'_> {
         let lacks = self.opening.book.all(&other).is_empty() || self.chats.again.contains(&chat);
         let lists_of = uuid::Uuid::parse_str(&other).ok().filter(|_| lacks);
         let (backend, session) = (self.backend.clone(), self.key.session.clone());
+        self.chats.asked = Some(chat.clone());
         self.server = Some(Box::pin(async move {
             let brought = ask_records(&*backend, &session, chat, other, post, lists_of).await;
             Answered::Chat(Box::new(brought))
@@ -258,15 +300,7 @@ impl Run<'_> {
         let Some(device) = &self.device else {
             return false;
         };
-        let holds = after.is_none_or(|after| {
-            let records = device.state.chat(chat).map(|chat| chat.records.as_slice());
-            let at = usize::try_from(after.number)
-                .ok()
-                .and_then(|n| n.checked_sub(1));
-            at.and_then(|at| records?.get(at))
-                .is_some_and(|held| held.hash == after.hash)
-        });
-        if !holds {
+        if !self.holds(chat, after) {
             // Named but not held: read first.
             self.chats.wanted.insert(chat.to_owned());
             return false;
@@ -284,6 +318,75 @@ impl Run<'_> {
         };
         self.start_records(chat.to_owned(), other, Some((task, vec![record])));
         false
+    }
+
+    /// Whether the record that another is to follow is held, at its place.
+    fn holds(&self, chat: &str, after: Option<&Point>) -> bool {
+        after.is_none_or(|after| {
+            let held = self.device.as_ref().and_then(|d| d.state.chat(chat));
+            let at = usize::try_from(after.number)
+                .ok()
+                .and_then(|n| n.checked_sub(1));
+            at.and_then(|at| held?.records.get(at))
+                .is_some_and(|held| held.hash == after.hash)
+        })
+    }
+
+    /// A turn that builds on a record the server's reading does not have can't be signed: it
+    /// fails, and the person can ask again.
+    async fn end_lost_turn(&mut self, chat: &str) {
+        let lost = device_todo(&self.device)
+            .iter()
+            .find(|task| {
+                matches!(&task.action, Action::SignRecord { chat: of, after, .. }
+                    if of == chat && !self.holds(of, after.as_ref()))
+            })
+            .map(|task| task.id);
+        if let Some(id) = lost {
+            let why = "not_written".to_owned();
+            self.change(Event::Failed { id, why }).await;
+        }
+    }
+
+    /// The server's newest list of `user`, as read now. One longer than any before ends the
+    /// pauses of handing back to that person: any other can be had at will.
+    pub(super) fn served_lists(&mut self, user: &str, lists: &[List]) {
+        let newest = lists
+            .iter()
+            .map(|l| (u64::from(l.generation()), l.number()));
+        let Some(newest) = newest.max() else {
+            return;
+        };
+        let before = self.chats.served.get(user);
+        if before.is_some_and(|before| *before >= newest) {
+            return;
+        }
+        self.chats.served.insert(user.to_owned(), newest);
+        if let Ok(id) = uuid::Uuid::parse_str(user) {
+            self.retries.done(RetryKey::Entries(id));
+        }
+        if user == self.who.user() {
+            self.retries.done(RetryKey::HandList);
+        }
+    }
+
+    /// Entries of an older generation than the server's newest, which it doesn't take.
+    pub(super) fn left_behind(&self, action: &Action) -> bool {
+        let Action::HandBackEntries { user, head, .. } = action else {
+            return false;
+        };
+        let served = self.chats.served.get(user);
+        served.is_some_and(|(generation, _)| head.generation < *generation)
+    }
+
+    /// A chat's records wait only for what is handed back about its two people.
+    pub(super) fn holds_up(&self, task: &Action, other: &Action) -> bool {
+        match (task, other) {
+            (Action::HandBackRecords { chat, .. }, Action::HandBackEntries { user, .. }) => {
+                user == self.who.user() || self.held_with(chat).as_ref() == Some(user)
+            }
+            _ => true,
+        }
     }
 
     async fn hand_back_records(&mut self, task: u64, chat: &str, from: u64) -> bool {
@@ -336,10 +439,15 @@ impl Run<'_> {
         };
         let (backend, session) = (self.backend.clone(), self.key.session.clone());
         let user = user.to_owned();
+        let pause = uuid::Uuid::parse_str(&user).map_or(RetryKey::Task(task), RetryKey::Entries);
         self.server = Some(Box::pin(async move {
             let call = backend.e2ee_controller_add_entries(&session, user.clone(), body);
-            let result = answered(call).await.map(drop);
-            Answered::Chat(Box::new(Brought::HandedBack { task, user, result }))
+            let result = within(CHAT_CALL, call).await.map(drop);
+            Answered::Chat(Box::new(Brought::HandedBack {
+                pause,
+                user,
+                result,
+            }))
         }));
         false
     }
@@ -356,16 +464,23 @@ impl Run<'_> {
         let (backend, session) = (self.backend.clone(), self.key.session.clone());
         self.server = Some(Box::pin(async move {
             let call = backend.e2ee_controller_create_list(&session, body);
-            let result = answered(call).await.map(drop);
-            Answered::Chat(Box::new(Brought::HandedBack { task, user, result }))
+            let result = within(CHAT_CALL, call).await.map(drop);
+            let pause = RetryKey::HandList;
+            Answered::Chat(Box::new(Brought::HandedBack {
+                pause,
+                user,
+                result,
+            }))
         }));
     }
 
     pub(super) async fn chat_brought(&mut self, brought: Brought) {
         match brought {
-            Brought::HandedBack { task, user, result } => {
-                self.handed_back(task, user, result).await;
-            }
+            Brought::HandedBack {
+                pause,
+                user,
+                result,
+            } => self.handed_back(pause, user, result).await,
             Brought::Records {
                 chat,
                 other,
@@ -382,9 +497,10 @@ impl Run<'_> {
                 match records {
                     Some(Ok(records)) => self.take_records(chat, id, other, records, lists).await,
                     Some(Err(error)) => {
+                        let newer = self.chats.asked.as_deref() != Some(chat.as_str());
                         // Also after a post that met another record.
                         self.chats.wanted.insert(chat);
-                        self.records_unread(id, &error).await;
+                        self.records_unread(id, &error, newer).await;
                     }
                     None => {}
                 }
@@ -417,13 +533,15 @@ impl Run<'_> {
         self.refused(task, &error).await;
     }
 
-    async fn records_unread(&mut self, chat: uuid::Uuid, error: &E2eeCallError) {
+    /// With `newer` news since the request began, the failure holds nothing back.
+    async fn records_unread(&mut self, chat: uuid::Uuid, error: &E2eeCallError, newer: bool) {
         match refusal(error) {
             Refusal::Off => self.off = true,
             Refusal::NotOnDevice => {
                 self.forget_registration().await;
                 self.retries.fail(RetryKey::Records(chat));
             }
+            _ if newer => {}
             Refusal::Retry => self.retries.fail(RetryKey::Records(chat)),
             // Only something new looks again.
             Refusal::Failed(why) => {
@@ -446,10 +564,18 @@ impl Run<'_> {
         match lists {
             Some(Ok(rows)) => self.listed(None, other.clone(), rows).await,
             Some(Err(error)) if matches!(refusal(&error), Refusal::Retry) => {
-                self.retries.fail(RetryKey::Records(id));
+                if self.chats.asked.as_deref() == Some(chat.as_str()) {
+                    self.retries.fail(RetryKey::Records(id));
+                }
                 return;
             }
             _ => {}
+        }
+        // The chat is held with another person by now: this answer was checked for the wrong
+        // one, and it is read again.
+        if self.held_with(&chat).is_some_and(|held| held != other) {
+            self.retries.done(RetryKey::Records(id));
+            return;
         }
         let me = self.who.user().to_owned();
         let Some((device, (chat_of, (my_id, other_id)))) = self
@@ -489,7 +615,10 @@ impl Run<'_> {
         if !self.change(event).await {
             return;
         }
-        self.chats.wanted.remove(&chat);
+        if self.chats.asked.as_deref() == Some(chat.as_str()) {
+            self.chats.wanted.remove(&chat);
+            self.end_lost_turn(&chat).await;
+        }
         self.chats.again.remove(&chat);
         self.retries.done(RetryKey::Records(id));
         // Only a log longer than any before ends the pauses: any other can be had at will.
@@ -500,23 +629,28 @@ impl Run<'_> {
         }
     }
 
-    async fn handed_back(&mut self, task: u64, user: String, result: Result<(), E2eeCallError>) {
+    async fn handed_back(
+        &mut self,
+        pause: RetryKey,
+        user: String,
+        result: Result<(), E2eeCallError>,
+    ) {
         match result {
             // The server's list says what is still lacking.
             Err(error) if code(&error) != Some("CONFLICT") => match refusal(&error) {
                 Refusal::Off => self.off = true,
-                Refusal::Retry => self.retries.fail(RetryKey::Task(task)),
+                Refusal::Retry => self.retries.fail(pause),
                 Refusal::NotOnDevice => {
                     self.forget_registration().await;
-                    self.retries.fail(RetryKey::Task(task));
+                    self.retries.fail(pause);
                 }
                 Refusal::Failed(why) => {
                     log::warn!("e2ee: a hand back was refused ({why})");
-                    self.retries.hold(RetryKey::Task(task));
+                    self.retries.hold(pause);
                 }
             },
             _ => {
-                self.retries.fail(RetryKey::Task(task));
+                self.retries.fail(pause);
                 if user == self.who.user() {
                     self.need_sync = true;
                 } else {
@@ -559,7 +693,13 @@ impl Run<'_> {
         if !claim.claim() {
             return E2eeAnswer::Failed;
         }
-        match self.answer_to(event(with)).await {
+        let answer = self.answer_to(event(with)).await;
+        // Before the tap is answered: what is sent next is judged by what it did.
+        if let Some(device) = &self.device {
+            let drawn = gate::drawn(&device.state);
+            self.core.set_drawn(self.key.epoch, drawn);
+        }
+        match answer {
             Some(Answer::None) => E2eeAnswer::Taken,
             Some(Answer::Stale) => E2eeAnswer::Stale,
             Some(Answer::OtherPerson) => E2eeAnswer::OtherPerson,
@@ -573,16 +713,16 @@ impl Run<'_> {
     }
 
     pub(super) async fn turn_tap(&mut self, chat: String, on: bool, claim: &Claim) -> E2eeAnswer {
-        // The person asks: not held back by what was tried before.
-        if let Ok(id) = uuid::Uuid::parse_str(&chat) {
-            self.retries.done(RetryKey::Sign(id));
-        }
         let event = |with| Event::TapTurn {
             chat: chat.clone(),
             with,
             on,
         };
         let answer = self.chat_answer(&chat, claim, event).await;
+        if answer == E2eeAnswer::Taken {
+            // The person asks: not held back by what was tried before.
+            self.end_post_pauses(&chat);
+        }
         if answer != E2eeAnswer::Taken || on || self.turning(&chat) == Some(false) {
             return answer;
         }
@@ -594,6 +734,19 @@ impl Run<'_> {
         match mode {
             Some(Mode::Encrypted) => E2eeAnswer::Failed,
             _ => E2eeAnswer::Stale,
+        }
+    }
+
+    /// Ends whatever pause holds back the record this chat is to get.
+    fn end_post_pauses(&mut self, chat: &str) {
+        if let Ok(id) = uuid::Uuid::parse_str(chat) {
+            self.retries.done(RetryKey::Sign(id));
+        }
+        let signs = device_todo(&self.device).iter().filter(
+            |task| matches!(&task.action, Action::SignRecord { chat: of, .. } if of == chat),
+        );
+        for task in signs {
+            self.retries.done(RetryKey::Task(task.id));
         }
     }
 

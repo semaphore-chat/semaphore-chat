@@ -113,6 +113,10 @@ enum RetryKey {
     /// Posts to a chat, which pause by kind and chat: a record signed, records handed back.
     Sign(uuid::Uuid),
     HandBack(uuid::Uuid),
+    /// Entries of a person's list, and my whole list, handed back: by person, as the task for
+    /// it is another one whenever the server shows another length.
+    Entries(uuid::Uuid),
+    HandList,
     Task(u64),
 }
 
@@ -203,6 +207,19 @@ fn waits_for(task: &Action, other: &Action) -> bool {
         A::SignRecord { .. } => matches!(other, A::NewKeys { .. } | A::Register { .. }),
         _ => false,
     }
+}
+
+/// Whether the rules' order has it after the reading of chats.
+fn comes_after_reading(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::SignRecord { .. }
+            | Action::AddEntry { .. }
+            | Action::WriteNote { .. }
+            | Action::SealHistory { .. }
+            | Action::DeleteOwnSeal { .. }
+            | Action::Tell { .. }
+    )
 }
 
 /// Whether this engine carries such a task out; the others stay in the list.
@@ -1021,9 +1038,6 @@ impl Run<'_> {
         if self.server.is_none() && self.read_beside() {
             return false;
         }
-        if self.server.is_none() && self.read_chat() {
-            return false;
-        }
         let todo: Vec<Task> = device_todo(&self.device)
             .iter()
             .filter(|task| has_runner(&task.action))
@@ -1035,18 +1049,31 @@ impl Run<'_> {
                     Action::RemoveEntry { .. }
                         | Action::HandBackEntries { .. }
                         | Action::HandBackList { .. }
-                ) || !self.retries.held(RetryKey::Task(task.id))
+                ) || !(self.retries.held(RetryKey::Task(task.id))
+                    || self.retries.held(records::pause_of(task)))
             })
+            .filter(|task| !self.left_behind(&task.action))
             .cloned()
             .collect();
+        // The chats someone waits for are read once nothing that comes before them can be
+        // started, and the others once nothing else can.
+        let mut read_waited = false;
         for task in &todo {
+            if !read_waited && comes_after_reading(&task.action) {
+                read_waited = true;
+                if self.server.is_none() && self.read_chat(false) {
+                    return false;
+                }
+            }
             let overdue = match &task.action {
                 Action::EndSession { device } => self.overdue(device),
                 _ => false,
             };
             if !self.retries.due(RetryKey::Task(task.id))
+                || !self.retries.due(records::pause_of(task))
                 || todo.iter().any(|other| {
                     waits_for(&task.action, &other.action)
+                        && self.holds_up(&task.action, &other.action)
                         && !(overdue && matches!(other.action, Action::RemoveEntry { .. }))
                 })
             {
@@ -1142,6 +1169,12 @@ impl Run<'_> {
                 }
                 _ => {}
             }
+        }
+        if !read_waited && self.server.is_none() && self.read_chat(false) {
+            return false;
+        }
+        if self.server.is_none() && self.read_chat(true) {
+            return false;
         }
         if self.server.is_none() {
             self.post_recovery();

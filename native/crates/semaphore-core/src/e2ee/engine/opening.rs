@@ -111,6 +111,7 @@ impl Run<'_> {
             state.is_some_and(|state| state.accepts(list))
         });
         self.opening.awaiting.remove(user);
+        self.served_lists(user, lists);
         if let Ok(id) = uuid::Uuid::parse_str(user) {
             self.retries.done(RetryKey::Lists(id));
         }
