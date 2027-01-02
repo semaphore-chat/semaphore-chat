@@ -888,3 +888,142 @@ async fn repair_is_for_app_devices_not_for_the_recovery_key() {
     next_connection(&a).await;
     assert_eq!(server.count("missing"), looked + 1);
 }
+
+/// Three listed devices. The first, A, was then closed, and has `count` keys the others lack.
+async fn three_and_a_closed(server: &Arc<Server>, count: usize) -> (Store, Phone, Phone) {
+    let (a, b) = pair(server).await;
+    let c = Phone::start(server, &Store::new(server), SID3).await;
+    c.phase(E2eePhase::Waiting).await;
+    let_in(&a, &c, false).await;
+    hours().await;
+    let (own, store) = (id(&a), a.store.clone());
+    a.stop().await;
+    add_keys(server, &own, count, None);
+    (store, b, c)
+}
+
+/// The targets of every post, in order.
+fn targets(server: &Server) -> Vec<String> {
+    let rows = server.rows.lock().unwrap();
+    rows.sealed_posts
+        .iter()
+        .map(|post| post.0.clone())
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_begins_in_the_rooms_repairs_once() {
+    let server = server();
+    let (a, b) = pair(&server).await;
+    let (own, store) = (id(&a), a.store.clone());
+    a.stop().await;
+    add_keys(&server, &own, 3, None);
+    let looked = server.count("missing");
+    let _a = Phone::start_joined(&server, &store, SID).await;
+    hours().await;
+    assert_eq!(server.count("missing"), looked + 1);
+    assert_eq!(opened_by(&server, &b), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_begins_outside_the_rooms_repairs_once_they_are_joined() {
+    let server = server();
+    let (a, b) = pair(&server).await;
+    let (own, store) = (id(&a), a.store.clone());
+    a.stop().await;
+    add_keys(&server, &own, 3, None);
+    let looked = server.count("missing");
+    // Joined once, dropped, and connected again.
+    let socket = vec![subscribed(), dropped(), connected()];
+    let a = Phone::start_on(&server, &store, USER, SID, socket).await;
+    hours().await;
+    assert_eq!(server.count("missing"), looked);
+    a.rig.core.ingest(subscribed());
+    hours().await;
+    assert_eq!(server.count("missing"), looked + 1);
+    assert_eq!(opened_by(&server, &b), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_repair_lets_the_next_device_have_its_turn() {
+    let server = server();
+    let (store, b, c) = three_and_a_closed(&server, 1).await;
+    server.fail_next("seals", 1, 400, None);
+    let a = Phone::start_joined(&server, &store, SID).await;
+    hours().await;
+    assert_eq!((opened_by(&server, &b), opened_by(&server, &c)), (0, 1));
+    // The refused one is not asked for again on this connection.
+    a.nudge();
+    hours().await;
+    assert_eq!(server.count("seals"), 2);
+    next_connection(&a).await;
+    assert_eq!(opened_by(&server, &b), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_repair_out_of_pauses_lets_the_next_device_have_its_turn() {
+    let server = server();
+    let (store, b, c) = three_and_a_closed(&server, 1).await;
+    // The first try and one after each pause.
+    server.fail_next("seals", 7, 503, None);
+    let _a = Phone::start_joined(&server, &store, SID).await;
+    hours().await;
+    assert_eq!((opened_by(&server, &b), opened_by(&server, &c)), (0, 1));
+    assert_eq!(server.count("seals"), 8);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_for_older_messages_does_not_wait_for_a_repair() {
+    let server = server();
+    let (store, b, c) = three_and_a_closed(&server, 3).await;
+    let looked = server.count("missing");
+    server.hold_after("missing", 0);
+    let a = Phone::start_joined(&server, &store, SID).await;
+    until("repair looks", || server.count("missing") == looked + 1).await;
+    let pressed = Instant::now();
+    assert_eq!(a.rig.core.e2ee_send_older(id(&c)).await, E2eeAnswer::Taken);
+    until("the next look", || server.count("missing") == looked + 2).await;
+    assert!(pressed.elapsed() < Duration::from_secs(10));
+    server.release("missing");
+    hours().await;
+    // Then the device whose repair gave way.
+    assert_eq!(targets(&server), [id(&c), id(&b)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn older_messages_asked_for_with_the_yes_go_before_a_repair() {
+    let server = server();
+    let (a, b) = pair(&server).await;
+    let c = Phone::start(&server, &Store::new(&server), SID3).await;
+    c.phase(E2eePhase::Waiting).await;
+    let (own, store) = (id(&a), a.store.clone());
+    a.stop().await;
+    add_keys(&server, &own, 3, None);
+    server.hold("keys");
+    let a = Phone::start_joined(&server, &store, SID).await;
+    until("a repair is under way", || server.count("keys") == 1).await;
+    let asked = waiting(&a).await;
+    assert_eq!(yes(&a, &asked, true).await, E2eeAnswer::Taken);
+    until("the next read", || server.count("keys") == 2).await;
+    server.release("keys");
+    hours().await;
+    assert_eq!(targets(&server), [id(&c), id(&b)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn signing_out_during_a_repair_does_not_wait_and_sends_nothing() {
+    let server = server();
+    let (a, _b) = pair(&server).await;
+    let (own, store) = (id(&a), a.store.clone());
+    a.stop().await;
+    add_keys(&server, &own, 3, None);
+    server.hold("keys");
+    let a = Phone::start_joined(&server, &store, SID).await;
+    until("a repair is under way", || server.count("keys") == 1).await;
+    let pressed = Instant::now();
+    assert_eq!(sign_out(&a, E2eeSignOut::Ask).await, E2eeAnswer::Taken);
+    assert!(pressed.elapsed() < Duration::from_secs(10));
+    server.release("keys");
+    hours().await;
+    assert_eq!(server.count("seals"), 0);
+}

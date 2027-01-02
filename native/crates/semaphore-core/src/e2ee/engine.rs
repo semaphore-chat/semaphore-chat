@@ -565,6 +565,7 @@ impl Run<'_> {
         while !self.off {
             let began = Instant::now();
             let counts = *self.signals.borrow_and_update();
+            self.history.joins = counts.reconnects;
             if counts.nudges != self.nudges {
                 self.nudges = counts.nudges;
                 self.need_sync = true;
@@ -2086,6 +2087,14 @@ impl Core {
         };
         let (way, taps) = tokio::sync::mpsc::unbounded_channel();
         let asked_again = signals.borrow().retries;
+        // Joins of connections that are gone bring no repair; the one that is up does.
+        let before = self.read(|state| {
+            if state.rooms.is_some_and(|rooms| rooms.joined) {
+                0
+            } else {
+                state.e2ee.wake.borrow().reconnects
+            }
+        });
         Run {
             _way: TapWay::open(self, key.clone(), way),
             taps,
@@ -2131,7 +2140,7 @@ impl Core {
             retries: Retries::default(),
             server: None,
             opening: Default::default(),
-            history: history::History::default(),
+            history: history::History::new(before),
             recovering: None,
             typed: None,
             recovery_wait: None,

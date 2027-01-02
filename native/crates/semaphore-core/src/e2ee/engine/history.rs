@@ -19,7 +19,9 @@
 //!
 //! Repair: once per connection, when nothing else is to do, each of my other app devices gets
 //! the seals it lacks of keys written while it was on my list, as the rules say. It needs no
-//! tap, covers one page, the newest, and stores nothing.
+//! tap, covers one page, the newest, and stores nothing. It gives way to older messages that
+//! are asked for, and a device whose repair is refused, or fails after every pause, is done
+//! for this connection. A run waits for its first joined connection.
 
 use std::collections::HashSet;
 use std::num::NonZeroU64;
@@ -138,6 +140,11 @@ pub(super) struct History {
     pub(super) asked: Option<Head>,
     /// Until when the server asked to be left alone. Nothing new shortens it.
     wait: Option<Instant>,
+    /// The joins of the socket counted when the engine last looked; what came with that count
+    /// has been read since, or is about to be.
+    pub(super) joins: u64,
+    /// The count when this run began outside the rooms: repair waits for a later one.
+    before: u64,
     /// The connection `repaired` is about.
     connection: u64,
     /// The devices that had their page of repair on it.
@@ -145,6 +152,19 @@ pub(super) struct History {
 }
 
 impl History {
+    /// For a run that begins when `before` joins are of connections that are gone.
+    pub(super) fn new(before: u64) -> Self {
+        Self {
+            before,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the work under way is a repair.
+    pub(super) fn repairing(&self) -> bool {
+        self.work.as_ref().is_some_and(|work| work.goal.repair)
+    }
+
     pub(super) fn forget(&mut self) {
         self.work = None;
     }
@@ -264,20 +284,26 @@ impl Run<'_> {
         })
     }
 
+    /// Whether older messages wait to be sent or moved. Not the typed recovery key's work:
+    /// that may wait for the key for good.
+    fn older_waits(&self) -> bool {
+        let older = (device_todo(&self.device).iter())
+            .any(|task| matches!(task.action, Action::SealHistory { .. }));
+        older || self.device.as_ref().is_some_and(|held| held.reseal_old())
+    }
+
     /// The next of my other app devices that has not had its repair on this connection. Only
     /// once nothing is left that older keys are sent or brought back for.
     fn repair_goal(&mut self) -> Option<Goal> {
-        // Counted when the socket has joined its rooms: none before the first.
-        let connection = self.signals.borrow().reconnects;
+        let connection = self.history.joins;
         if self.history.connection != connection {
             self.history.connection = connection;
             self.history.repaired.clear();
         }
-        let older = (device_todo(&self.device).iter())
-            .any(|task| matches!(task.action, Action::SealHistory { .. }));
-        // Not the typed recovery key's work: that may wait for the key for good.
-        let moving = self.device.as_ref().is_some_and(|held| held.reseal_old());
-        if connection == 0 || older || moving || !self.retries.due(RetryKey::Repair) {
+        if connection <= self.history.before
+            || self.older_waits()
+            || !self.retries.due(RetryKey::Repair)
+        {
             return None;
         }
         let state = &self.device.as_ref()?.state;
@@ -308,10 +334,15 @@ impl Run<'_> {
             return false;
         }
         // A task that is gone, or may not be served now, is let go of. One that waits for its
-        // pause keeps its page, unless another can be worked on meanwhile.
+        // pause keeps its page, unless another can be worked on meanwhile. A repair is let go
+        // of also for its pause, and for older messages that wait.
         let stays = self.history.work.as_ref().is_some_and(|work| {
             let goal = &work.goal;
-            self.still_wanted(goal) && self.serves(&goal.target, goal.opener).is_some()
+            let gives_way =
+                goal.repair && (!self.retries.due(RetryKey::Repair) || self.older_waits());
+            !gives_way
+                && self.still_wanted(goal)
+                && self.serves(&goal.target, goal.opener).is_some()
         });
         let due = (self.history.work.as_ref())
             .is_some_and(|work| self.retries.due(work.goal.retry_key()));
@@ -566,7 +597,19 @@ impl Run<'_> {
         if self.retries.held(key) {
             log::warn!("e2ee: older keys wait for something new ({why})");
             self.need_sync = true;
-            self.history.work = None;
+            self.give_up();
+        }
+    }
+
+    /// Lets go of work that is given up. A repair's device is done for this connection, and
+    /// the others have their turn.
+    fn give_up(&mut self) {
+        let Some(work) = self.history.work.take() else {
+            return;
+        };
+        if work.goal.repair {
+            self.retries.done(RetryKey::Repair);
+            self.history.repaired.insert(work.goal.target);
         }
     }
 
@@ -795,7 +838,7 @@ impl Run<'_> {
         let Some(work) = &self.history.work else {
             return;
         };
-        let key = work.goal.retry_key();
+        let (key, repair) = (work.goal.retry_key(), work.goal.repair);
         let asked = match error {
             E2eeCallError::Failed { retry_after_ms, .. } => {
                 retry_after_ms.map(Duration::from_millis)
@@ -831,8 +874,12 @@ impl Run<'_> {
                 log::warn!("e2ee: older keys were refused ({why})");
                 self.need_sync = true;
                 self.retries.hold(key);
-                self.history.work = None;
+                self.give_up();
             }
+        }
+        // The pauses ran out.
+        if repair && self.retries.held(key) {
+            self.give_up();
         }
     }
 }

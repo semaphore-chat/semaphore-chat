@@ -297,6 +297,22 @@ impl Phone {
     }
 
     async fn start_as(server: &Arc<Server>, store: &Store, user: &str, sid: &str) -> Self {
+        Self::start_on(server, store, user, sid, Vec::new()).await
+    }
+
+    /// With the socket in its rooms before the engine starts.
+    async fn start_joined(server: &Arc<Server>, store: &Store, sid: &str) -> Self {
+        Self::start_on(server, store, USER, sid, vec![subscribed()]).await
+    }
+
+    /// `socket`: what it reported after it connected and before the engine started.
+    async fn start_on(
+        server: &Arc<Server>,
+        store: &Store,
+        user: &str,
+        sid: &str,
+        socket: Vec<semaphore_core::realtime::RealtimeEvent>,
+    ) -> Self {
         let rig = Rig::new();
         *rig.backend.e2ee.server.lock().unwrap() = Some(server.clone());
         *rig.backend.e2ee.session.lock().unwrap() = Some(session(user, sid));
@@ -312,6 +328,9 @@ impl Phone {
             .unwrap();
         rig.core.run_until_idle().await;
         rig.core.ingest(connected());
+        for event in socket {
+            rig.core.ingest(event);
+        }
         rig.events.take();
         let (core, stores) = (rig.core.clone(), Arc::new(store.clone()));
         let engine = tokio::spawn(async move { core.drive_e2ee(stores).await });
