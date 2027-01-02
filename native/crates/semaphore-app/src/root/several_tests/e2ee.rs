@@ -506,16 +506,7 @@ fn the_question_goes_with_a_session_the_server_ended(cx: &mut TestAppContext) {
     let (a, _) = two.ids.clone();
     press_sign_out(cx, &rig);
     core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::LastDevice);
-    let core = rig
-        .root
-        .update(cx, |root, cx| root.leaving_core(&a, cx))
-        .expect("core");
-    let (sender, done) = std::sync::mpsc::channel();
-    crate::runtime::net_runtime().spawn(async move {
-        core.sign_out().await.ok();
-        sender.send(()).ok();
-    });
-    done.recv_timeout(Duration::from_secs(20)).expect("ended");
+    end_session(cx, &rig, &two, &a);
     until(cx, &rig, "the question goes", |root, _| {
         root.leaving.is_none()
     });
