@@ -588,7 +588,7 @@ async fn add_attachment(
         .map(str::to_owned);
     // Only releasing a pending slot brings nothing readable.
     if file_id.is_some()
-        && let Err(refusal) = crate::e2ee::chat::takes_content(&inner, &id)
+        && let Err(refusal) = crate::e2ee::chat::takes_file(&inner, &id)
     {
         return super::e2ee::refusal_response(&inner, refusal);
     }

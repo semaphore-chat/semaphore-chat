@@ -2,13 +2,22 @@
 //! the real server checks them (`chat_rules`, the fake server's own), and the ways a server can
 //! misbehave ([`Lies`]).
 //!
-//! What it stores goes to the journal: `stored record <chat> <number> on|off`,
-//! `stored key <ref>`, `deleted seal <ref> <device>`, `stored readable <chat> <id>`,
-//! `stored sealed <chat> <id>`.
+//! Every request is in the journal as it arrives, before any check, with what it carried, so
+//! also when it is refused, held or lost: `sent <op> …`, with the request as JSON at the end.
+//! Messages and edits name their form (`sent post_message readable|sealed|sealed+readable {…}`,
+//! `sent edit_message <form> <id> {…}`, `sent socket_dm <form> {…}`, `sent update_message <form>
+//! <id> {…}`), a new key its ref and the devices it is sealed for (`sent post_key <ref> seals
+//! <device> … {…}`). A test that looks for typed words or a stranger's seal looks at these: what
+//! was refused is not stored.
+//!
+//! What it stores goes to the journal too: `stored record <chat> <number> on|off` (whether the
+//! chat is encrypted after it, not the record's kind), `stored key <ref>`, `deleted seal <ref>
+//! <device>`, `stored readable <chat> <id>`, `stored sealed <chat> <id>`.
 
 use super::chat_rules::{self as rules, Refused};
 use super::{FakeKey, OTHER_USER, Rows, Server, USER, device_of, id_of, parsed, user_bytes};
 use semaphore_core::backend::E2eeCallError;
+use semaphore_core::realtime::RealtimeError;
 use semaphore_e2ee::{Header, List, Role, base64url, from_base64url};
 use semaphore_wire::types as wire;
 use serde_json::{Value, json};
@@ -19,6 +28,10 @@ const TIME: &str = "2026-01-01T00:00:00Z";
 
 /// What a server that misbehaves does instead. Lost, refused and late answers are
 /// [`Server::lose`], [`Server::refuse`] and [`Server::hold`].
+///
+/// A server that shows other records or lists also takes what follows from them: readable and
+/// sealed content, reactions, files and new keys are checked against what was shown. Records are
+/// still written against the true ones.
 #[derive(Default)]
 pub struct Lies {
     /// Only this many records of a chat are answered: 0 hides them, fewer than all cuts them.
@@ -49,6 +62,8 @@ pub struct Chats {
     pub older_lists: Vec<(String, Vec<u8>)>,
     /// When each posted key was stored.
     key_times: HashMap<String, i64>,
+    /// Whose device each stored seal is for, also after it left its owner's list.
+    pub(super) owners: HashMap<String, String>,
     /// The server's time in seconds; `me` says the same.
     pub now: i64,
     pub lies: Lies,
@@ -82,7 +97,41 @@ fn lists_of(rows: &Rows, user: &str) -> Vec<List> {
     lists
 }
 
-fn people(rows: &Rows, ids: &[String]) -> Vec<rules::Person> {
+/// The lists as the server shows them to a device, oldest generation first: every one it keeps,
+/// or only the one it lies with.
+pub(super) fn served_lists<'a>(rows: &'a Rows, user: &str) -> Vec<&'a Vec<u8>> {
+    if let Some(lie) = rows.chats.lies.lists.get(user) {
+        return vec![lie];
+    }
+    let older = rows.chats.older_lists.iter().filter(|(u, _)| u == user);
+    older
+        .map(|(_, bytes)| bytes)
+        .chain(rows.lists.get(user))
+        .collect()
+}
+
+/// The lists a key or a sealed message is checked against: those shown, if the server lies.
+fn believed_lists(rows: &Rows, user: &str) -> Vec<List> {
+    match rows.chats.lies.lists.get(user) {
+        Some(lie) => List::read(user_bytes(user), lie).into_iter().collect(),
+        None => lists_of(rows, user),
+    }
+}
+
+/// The records as the server shows them: what content and keys are checked against.
+fn believed_log(rows: &Rows, chat: &str) -> rules::Chat {
+    let mut log = rows.chats.logs.get(chat).cloned().unwrap_or_default();
+    if let Some(shown) = rows.chats.lies.records_shown.get(chat) {
+        log.records.truncate(*shown);
+    }
+    log
+}
+
+fn people(
+    rows: &Rows,
+    ids: &[String],
+    lists_of: fn(&Rows, &str) -> Vec<List>,
+) -> Vec<rules::Person> {
     ids.iter()
         .map(|id| {
             let lists = lists_of(rows, id);
@@ -102,7 +151,7 @@ fn people(rows: &Rows, ids: &[String]) -> Vec<rules::Person> {
 /// The device the session registered last, and whether it is a listed app of the user.
 fn session_row(rows: &Rows, user: &str, sid: &str) -> Option<(String, bool)> {
     let device = device_of(rows, sid)?;
-    let listed = lists_of(rows, user).last().is_some_and(|list| {
+    let listed = believed_lists(rows, user).last().is_some_and(|list| {
         list.active()
             .iter()
             .any(|s| s.role == Role::App && id_of(&s.sign) == device)
@@ -116,6 +165,9 @@ fn session_device(rows: &Rows, user: &str, sid: &str) -> Option<String> {
 
 /// Whose list names a device.
 fn owner(rows: &Rows, device: &str) -> Option<String> {
+    if let Some(user) = rows.chats.owners.get(device) {
+        return Some(user.clone());
+    }
     let older = rows.chats.older_lists.iter().map(|(u, b)| (u, b));
     older.chain(&rows.lists).find_map(|(user, bytes)| {
         let list = List::read(user_bytes(user), bytes).ok()?;
@@ -158,15 +210,8 @@ pub(super) fn own_seals(rows: &Rows, user: &str, key: &FakeKey) -> Vec<Value> {
         .collect()
 }
 
-/// The `me` and `lists` answer for a user, if the server lies about it.
-pub(super) fn served_list<'a>(rows: &'a Rows, user: &str) -> Option<&'a Vec<u8>> {
-    rows.chats.lies.lists.get(user)
-}
-
 fn records_dto(rows: &Rows, chat: &str) -> wire::DmEncryptionDto {
-    let shown = rows.chats.lies.records_shown.get(chat).copied();
-    let log = rows.chats.logs.get(chat).cloned().unwrap_or_default();
-    let (records, times) = log.dto(shown.unwrap_or(usize::MAX));
+    let (records, times) = believed_log(rows, chat).dto(usize::MAX);
     parsed(json!({ "records": records, "times": times }))
 }
 
@@ -207,6 +252,20 @@ fn message(
     parsed(value)
 }
 
+fn has_spans(body: &Value) -> bool {
+    let spans = &body["spans"];
+    !spans.is_null() && spans.as_array().is_none_or(|spans| !spans.is_empty())
+}
+
+/// How a message or an edit came, for the journal.
+pub(super) fn form(body: &Value) -> &'static str {
+    match (body["sealed"].is_string(), has_spans(body)) {
+        (true, true) => "sealed+readable",
+        (true, false) => "sealed",
+        _ => "readable",
+    }
+}
+
 /// A send: a retry gets the message the first one made.
 fn post(
     rows: &mut Rows,
@@ -223,7 +282,14 @@ fn post(
     let bytes = body["sealed"]
         .as_str()
         .map(|sealed| from_base64url(sealed).map_or_else(Vec::new, |b| b.to_vec()));
-    let sealed_id = bytes.as_deref().map(rules::sealed_id).transpose()?;
+    let sealed_id = bytes
+        .as_deref()
+        .map(|bytes| {
+            let pending = body["pendingAttachments"].as_u64().is_some_and(|n| n > 0);
+            let nonce = body["clientNonce"].as_str();
+            rules::sealed_post(bytes, has_spans(body), pending, nonce)
+        })
+        .transpose()?;
     let nonce = sealed_id.as_deref().or(body["clientNonce"].as_str());
     let sent = rows.chats.messages.iter().find(|m| {
         m.author_id.as_deref() == Some(user)
@@ -240,14 +306,14 @@ fn post(
     if rows.chats.blocked.contains(chat) {
         return Err(rules::DM_BLOCKED);
     }
-    let log = rows.chats.logs.get(chat).cloned().unwrap_or_default();
+    let log = believed_log(rows, chat);
     let reply_to = body["replyToId"].as_str();
     let stored = match (&bytes, &sealed_id) {
         (Some(bytes), Some(id)) => {
             if rows.chats.messages.iter().any(|m| m.id == *id) {
                 return Err(rules::ID_TAKEN);
             }
-            let people = people(rows, &ids);
+            let people = people(rows, &ids, believed_lists);
             let key = key_of(rows, &rules::sealed_key_ref(bytes));
             let device = sid.and_then(|sid| session_device(rows, user, sid));
             let sealed = rules::Sealed {
@@ -294,7 +360,10 @@ fn edit(
     if stored.author_id.as_deref() != Some(user) {
         return Err(rules::refused(403, "FORBIDDEN", "not the author"));
     }
-    let log = rows.chats.logs.get(&chat).cloned().unwrap_or_default();
+    if rows.chats.blocked.contains(&chat) {
+        return Err(rules::DM_BLOCKED);
+    }
+    let log = believed_log(rows, &chat);
     let Some(sealed) = body["sealed"].as_str() else {
         match rules::edit_readable(&log, stored.sealed.is_some()) {
             Err(refused) if stored.sealed.is_some() || !rows.chats.lies.takes_readable => {
@@ -303,18 +372,28 @@ fn edit(
             _ => {}
         }
         let message = &mut rows.chats.messages[at];
-        message.spans = parsed(body["spans"].clone());
+        // Each is changed only if the edit gives it.
+        if !body["spans"].is_null() {
+            message.spans = parsed(body["spans"].clone());
+        }
+        if let Some(keep) = body["attachments"].as_array() {
+            message
+                .attachments
+                .retain(|file| keep.iter().any(|id| id.as_str() == Some(file.id.as_str())));
+        }
         message.edited_at = Some(parsed(json!(TIME)));
         journal.push(format!("stored readable {chat} {id}"));
         return Ok(message.clone());
     };
+    let pending = body["pendingAttachments"].as_u64().is_some_and(|n| n > 0);
+    rules::nothing_readable(has_spans(body), pending)?;
     let Some(old) = stored.sealed.as_deref() else {
         return Err(rules::MESSAGE_NOT_ENCRYPTED);
     };
     let old = from_base64url(old).map_or_else(Vec::new, |b| b.to_vec());
     let bytes = from_base64url(sealed).map_or_else(Vec::new, |b| b.to_vec());
     let (ids, _) = members(rows, &chat);
-    let people = people(rows, &ids);
+    let people = people(rows, &ids, believed_lists);
     let key = key_of(rows, &rules::sealed_key_ref(&bytes));
     let device = sid.and_then(|sid| session_device(rows, user, sid));
     let candidate = rules::Sealed {
@@ -350,7 +429,7 @@ fn post_records(
     if !ids.iter().any(|id| id == caller) {
         return Err(rules::refused(403, "FORBIDDEN", "not a member"));
     }
-    let people = people(rows, &ids);
+    let people = people(rows, &ids, lists_of);
     let post = rules::RecordsPost {
         dm: chat,
         caller,
@@ -444,7 +523,64 @@ impl Server {
         self.write(|rows, journal| edit(rows, journal, user, None, id, body))
     }
 
-    /// Whether a message takes a reaction or a file.
+    /// A readable message over the socket: held, refused or lost as `socket_dm`.
+    pub(crate) async fn socket_dm(
+        &self,
+        user: &str,
+        payload: &Value,
+    ) -> Result<Vec<Value>, RealtimeError> {
+        let refusal = |code: &str, message: &str, status: u16, wait: Option<u64>| {
+            json!({ "ok": false, "error": {
+                "errorCode": code, "message": message,
+                "retryable": status == 429 || status >= 500, "retryAfterMs": wait,
+            } })
+        };
+        let carried = format!("{} {payload}", form(payload));
+        let ack = match self.arrive("socket_dm", carried).await {
+            Ok(()) => {
+                let answer = self.post_readable(user, payload);
+                if self.lost("socket_dm") {
+                    return Err(RealtimeError::AckTimedOut);
+                }
+                match answer {
+                    Ok(message) => json!({ "ok": true, "messageId": message.id }),
+                    Err(r) => refusal(r.code, r.message, r.status, None),
+                }
+            }
+            Err(E2eeCallError::Failed {
+                status: Some(status),
+                code,
+                retry_after_ms,
+            }) => {
+                let code = code.unwrap_or_default();
+                refusal(&code, "Told to fail", status, retry_after_ms)
+            }
+            Err(E2eeCallError::Failed { status: None, .. }) => {
+                return Err(RealtimeError::AckTimedOut);
+            }
+            Err(_) => return Err(RealtimeError::Closed),
+        };
+        Ok(vec![ack])
+    }
+
+    /// Whether a message takes a file: as for a readable edit, never a sealed message.
+    pub fn takes_file(&self, id: &str) -> Result<(), Refused> {
+        let sealed = self
+            .rows
+            .lock()
+            .unwrap()
+            .chats
+            .messages
+            .iter()
+            .any(|m| m.id == id && m.sealed.is_some());
+        if sealed {
+            Err(rules::SEALED_EDIT_ONLY)
+        } else {
+            self.takes_content(id)
+        }
+    }
+
+    /// Whether a message takes a reaction.
     pub fn takes_content(&self, id: &str) -> Result<(), Refused> {
         let rows = self.rows.lock().unwrap();
         let chat = rows
@@ -453,9 +589,7 @@ impl Server {
             .iter()
             .find(|m| m.id == id)
             .and_then(|m| m.direct_message_group_id.as_deref());
-        let encrypted = chat
-            .and_then(|chat| rows.chats.logs.get(chat))
-            .is_some_and(rules::Chat::encrypted);
+        let encrypted = chat.is_some_and(|chat| believed_log(&rows, chat).encrypted());
         if encrypted && !rows.chats.lies.takes_readable {
             Err(rules::CHAT_ENCRYPTED)
         } else {
@@ -484,7 +618,8 @@ impl Server {
         chat: String,
     ) -> Result<wire::DmEncryptionDto, E2eeCallError> {
         let on = self.encrypted_dms();
-        self.ask("records", session, |rows| {
+        let carried = json!({ "dm": chat }).to_string();
+        self.ask("records", session, carried, |rows| {
             available(rows, &session.user, on).map_err(|r| call_error(&r))?;
             if !members(rows, &chat).0.contains(&session.user) {
                 return Err(super::failed(Some(403), Some("FORBIDDEN")));
@@ -502,8 +637,9 @@ impl Server {
     ) -> Result<wire::DmEncryptionDto, E2eeCallError> {
         let on = self.encrypted_dms();
         let mut stored = Vec::new();
+        let carried = json!({ "dm": chat, "records": records }).to_string();
         let answer = self
-            .ask("post_records", session, |rows| {
+            .ask("post_records", session, carried, |rows| {
                 let bytes: Vec<Vec<u8>> = records
                     .iter()
                     .map(|r| from_base64url(r).map_or_else(Vec::new, |b| b.to_vec()))
@@ -531,8 +667,19 @@ impl Server {
         let on = self.encrypted_dms();
         let body = serde_json::to_value(body).unwrap();
         let mut stored = None;
+        let header = body["header"].as_str().and_then(from_base64url);
+        let key_ref = header.map_or_else(String::new, |header| {
+            base64url(semaphore_e2ee::key_ref(&header).as_bytes())
+        });
+        let devices: Vec<&str> = body["seals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|seal| seal["device"].as_str())
+            .collect();
+        let carried = format!("{key_ref} seals {} {body}", devices.join(" "));
         let answer = self
-            .ask("post_key", session, |rows| {
+            .ask("post_key", session, carried, |rows| {
                 let user = session.user.as_str();
                 let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
                 let bytes = |value: &Value| {
@@ -548,6 +695,9 @@ impl Server {
                     .map(|s| (text(&s["user"]), text(&s["device"]), bytes(&s["sealed"])))
                     .collect();
                 let refuse = |r: Refused| call_error(&r);
+                if seals.iter().any(|(_, _, sealed)| sealed.len() != 81) {
+                    return Err(super::failed(Some(400), Some("BAD_REQUEST")));
+                }
                 available(rows, user, on).map_err(refuse)?;
                 let (ids, group) = members(rows, &chat);
                 if !ids.iter().any(|id| id == user) {
@@ -559,7 +709,7 @@ impl Server {
                 if rows.chats.blocked.contains(&chat) {
                     return Err(refuse(rules::DM_BLOCKED));
                 }
-                let people = people(rows, &ids);
+                let people = people(rows, &ids, believed_lists);
                 let row = session_row(rows, user, &session.session);
                 let now = rows.chats.now;
                 let post = rules::KeyPost {
@@ -580,11 +730,13 @@ impl Server {
                     .filter_map(|k| key_of(rows, &k.key_ref))
                     .filter(|k| k.dm == chat && k.device == device && k.made > now - DAY)
                     .count();
-                let log = rows.chats.logs.get(&chat).cloned().unwrap_or_default();
+                let log = believed_log(rows, &chat);
                 let (key_ref, key) =
                     rules::post_key(&log, &post, existing.as_ref(), recent).map_err(refuse)?;
                 if let Some(key) = key {
                     rows.chats.key_times.insert(key_ref.clone(), now);
+                    let owners = key.seals.iter().map(|(u, d, _)| (d.clone(), u.clone()));
+                    rows.chats.owners.extend(owners);
                     rows.keys.push(FakeKey {
                         key_ref: key_ref.clone(),
                         header: base64url(&header),
@@ -612,8 +764,9 @@ impl Server {
         device: String,
     ) -> Result<(), E2eeCallError> {
         let mut deleted = false;
+        let carried = json!({ "ref": key_ref, "device": device }).to_string();
         let answer = self
-            .ask("delete_seal", session, |rows| {
+            .ask("delete_seal", session, carried, |rows| {
                 let own = device_of(rows, &session.session)
                     .ok_or_else(|| super::failed(Some(400), Some("BAD_REQUEST")))?;
                 if own != device {
@@ -639,8 +792,9 @@ impl Server {
     ) -> Result<wire::MessageDto, E2eeCallError> {
         let body = serde_json::to_value(body).unwrap();
         let mut stored = Vec::new();
+        let carried = format!("{} {body}", form(&body));
         let answer = self
-            .ask("post_message", session, |rows| {
+            .ask("post_message", session, carried, |rows| {
                 let sid = Some(session.session.as_str());
                 let sent = post(rows, &mut stored, &session.user, sid, &body)
                     .map_err(|r| call_error(&r))?;
@@ -659,8 +813,9 @@ impl Server {
     ) -> Result<wire::MessageDto, E2eeCallError> {
         let body = serde_json::to_value(body).unwrap();
         let mut stored = Vec::new();
+        let carried = format!("{} {id} {body}", form(&body));
         let answer = self
-            .ask("edit_message", session, |rows| {
+            .ask("edit_message", session, carried, |rows| {
                 let sid = Some(session.session.as_str());
                 let edited = edit(rows, &mut stored, &session.user, sid, &id, &body)
                     .map_err(|r| call_error(&r))?;
@@ -676,7 +831,8 @@ impl Server {
         session: &semaphore_core::backend::E2eeSession,
         id: String,
     ) -> Result<wire::MessageDto, E2eeCallError> {
-        self.ask("message", session, |rows| {
+        let carried = json!({ "id": id }).to_string();
+        self.ask("message", session, carried, |rows| {
             let found = rows.chats.messages.iter().find(|m| m.id == id).cloned();
             found
                 .map(|m| shown(rows, m))

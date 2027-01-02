@@ -79,6 +79,16 @@ pub const NOT_ON_DEVICE: Refused = refused(
     "E2EE_SESSION_NOT_ON_DEVICE",
     "The session does not stand on a device of the caller list",
 );
+pub const READABLE_BESIDE_SEALED: Refused = refused(
+    400,
+    "VALIDATION_FAILED",
+    "An encrypted message has no readable spans or pending attachments",
+);
+pub const NONCE_NOT_ID: Refused = refused(
+    400,
+    "VALIDATION_FAILED",
+    "The clientNonce of an encrypted message is its id",
+);
 pub const ID_TAKEN: Refused = refused(409, "NONCE_CONFLICT", "This message id was already used");
 
 fn people_not_ready(ids: Vec<String>) -> Refused {
@@ -196,6 +206,10 @@ pub fn post_records(
     post: &RecordsPost<'_>,
     records: &[Vec<u8>],
 ) -> (usize, Option<Refused>) {
+    // Every record is long enough to name its signer and device, or none is taken.
+    if records.iter().any(|bytes| bytes.len() < 87) {
+        return (0, Some(bad("This record is damaged")));
+    }
     let mut stored = 0;
     let refusal = records
         .iter()
@@ -215,9 +229,6 @@ fn post_record(
 ) -> Result<bool, Refused> {
     if post.group || post.people.len() != 2 {
         return Err(people_not_ready(Vec::new()));
-    }
-    if bytes.len() < 87 {
-        return Err(bad("This record is damaged"));
     }
     let number = u32::from_be_bytes(bytes[19..23].try_into().expect("4 bytes"));
     let place = (number as usize).checked_sub(1);
@@ -403,10 +414,12 @@ pub fn post_key(
             && have.user == post.caller
             && have.device == post.device
             && have.header == post.header
-            && post.seals.iter().all(|seal| {
+            // A seal that is stored and sent has the same bytes; one deleted since is fine.
+            && post.seals.iter().all(|(user, device, sealed)| {
                 have.seals
                     .iter()
-                    .any(|(u, d, _)| *u == seal.0 && *d == seal.1)
+                    .find(|(u, d, _)| u == user && d == device)
+                    .is_none_or(|(_, _, kept)| kept == sealed)
             });
         return if same {
             Ok((text, None))
@@ -490,6 +503,30 @@ pub fn post_key(
         made: post.now,
     };
     Ok((text, Some(key)))
+}
+
+/// Sealed content, new or an edit, comes with no readable spans and no pending files.
+pub fn nothing_readable(spans: bool, pending_files: bool) -> Result<(), Refused> {
+    if spans || pending_files {
+        Err(READABLE_BESIDE_SEALED)
+    } else {
+        Ok(())
+    }
+}
+
+/// The id of a new sealed message, if its send carries nothing readable and no other nonce.
+pub fn sealed_post(
+    bytes: &[u8],
+    spans: bool,
+    pending_files: bool,
+    nonce: Option<&str>,
+) -> Result<String, Refused> {
+    nothing_readable(spans, pending_files)?;
+    let id = sealed_id(bytes)?;
+    if nonce.is_some_and(|nonce| nonce.to_lowercase() != id) {
+        return Err(NONCE_NOT_ID);
+    }
+    Ok(id)
 }
 
 /// The id a new sealed message carries: its row's id, and the send's clientNonce.

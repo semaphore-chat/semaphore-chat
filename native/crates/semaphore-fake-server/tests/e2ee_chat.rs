@@ -202,6 +202,12 @@ impl World {
         .unwrap()
     }
 
+    async fn block(&self) {
+        let path = format!("/api/users/block/{}", self.friend.id);
+        let (status, body) = self.call(&self.me, Method::POST, &path, None).await;
+        assert!(status < 300, "{body}");
+    }
+
     async fn post_records(&self, who: &Person, records: &[Vec<u8>]) -> (u16, Value) {
         let body = json!({ "records": records.iter().map(|r| b64(r)).collect::<Vec<_>>() });
         self.call(who, Method::POST, &self.records_path(), Some(body))
@@ -382,7 +388,7 @@ async fn a_record_of_an_unlisted_device_waits_for_its_signer() {
 }
 
 #[tokio::test]
-async fn the_first_on_needs_the_setting_and_ready_people() {
+async fn the_first_on_needs_the_setting() {
     let world = World::new().await;
     world.server.set_encrypted_dms(false);
     let record = world.record(&world.me, true);
@@ -591,10 +597,11 @@ async fn reactions_are_refused_and_a_misbehaving_server_takes_readable_posts() {
 #[tokio::test]
 async fn a_blocked_person_gets_no_key_and_no_record() {
     let world = World::new().await;
-    let path = format!("/api/users/block/{}", world.friend.id);
-    let (status, body) = world.call(&world.me, Method::POST, &path, None).await;
-    assert!(status < 300, "{body}");
-    let record = world.record(&world.me, true);
+    world.turn(&world.me, true).await;
+    let (_, _, body) = world.key(1);
+    let record = world.record(&world.me, false);
+    world.block().await;
+    refused(world.post_key(&body).await, 403, "DM_BLOCKED");
     refused(
         world.post_records(&world.me, &[record]).await,
         403,
@@ -711,4 +718,269 @@ async fn the_socket_hears_a_change_and_refuses_a_readable_send() {
     });
     let (_, ack) = emit_event(&mut socket, 1, "sendDirectMessage", payload).await;
     assert_eq!(ack["error"]["errorCode"], "CHAT_ENCRYPTED", "{ack}");
+}
+
+#[tokio::test]
+async fn a_block_comes_first_for_posts_and_edits() {
+    let world = World::new().await;
+    let (_, readable) = world.post_readable(&world.me).await;
+    let readable = readable["id"].as_str().unwrap().to_owned();
+    world.turn(&world.me, true).await;
+    let key = world.stored_key(1).await;
+    world.post_sealed(&world.sealed(&key, ID, 0, "one")).await;
+    world.block().await;
+
+    refused(world.post_readable(&world.me).await, 403, "DM_BLOCKED");
+    let other = "0e3b9d7a-52f1-4f0b-9a5e-6f6d7b1a2c33";
+    let fresh = world.sealed(&key, other, 0, "two");
+    refused(world.post_sealed(&fresh).await, 403, "DM_BLOCKED");
+    let second = json!({ "sealed": b64(&world.sealed(&key, ID, 1, "two")) });
+    refused(world.edit(ID, second).await, 403, "DM_BLOCKED");
+    let spans = json!({ "spans": [{ "type": "PLAINTEXT", "text": "changed" }] });
+    refused(world.edit(&readable, spans).await, 403, "DM_BLOCKED");
+    // A retry still gets what the first send stored.
+    let sent = world.sealed(&key, ID, 0, "one");
+    assert_eq!(world.post_sealed(&sent).await.0, 201);
+}
+
+#[tokio::test]
+async fn sealed_content_comes_with_nothing_readable() {
+    let world = World::new().await;
+    world.turn(&world.me, true).await;
+    let key = world.stored_key(1).await;
+    let bytes = b64(&world.sealed(&key, ID, 0, "one"));
+    let spans = json!([{ "type": "PLAINTEXT", "text": "hello" }]);
+    for extra in [
+        json!({ "spans": spans }),
+        json!({ "pendingAttachments": 1 }),
+        json!({ "clientNonce": "0e3b9d7a-52f1-4f0b-9a5e-6f6d7b1a2c33" }),
+    ] {
+        let mut body = json!({ "directMessageGroupId": world.dm, "sealed": bytes });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let answer = world
+            .call(&world.me, Method::POST, "/api/messages/dm", Some(body))
+            .await;
+        refused(answer, 400, "VALIDATION_FAILED");
+    }
+    assert_eq!(
+        world.post_sealed(&world.sealed(&key, ID, 0, "one")).await.0,
+        201
+    );
+    let second = b64(&world.sealed(&key, ID, 1, "two"));
+    for body in [
+        json!({ "sealed": second, "spans": spans }),
+        json!({ "sealed": second, "pendingAttachments": 1 }),
+    ] {
+        refused(world.edit(ID, body).await, 400, "VALIDATION_FAILED");
+    }
+}
+
+#[tokio::test]
+async fn a_socket_send_takes_no_sealed_content_beside_text() {
+    let world = World::new().await;
+    let mut socket = connect_as(&world.server.base_url(), &world.me.id).await;
+    settle(&world.server, &mut [&mut socket]).await;
+    let payload = json!({
+        "directMessageGroupId": world.dm,
+        "spans": [{ "type": "PLAINTEXT", "text": "hello" }],
+        "sealed": "AAAA",
+        "clientNonce": "0e3b9d7a-52f1-4f0b-9a5e-6f6d7b1a2c33",
+    });
+    let (_, ack) = emit_event(&mut socket, 1, "sendDirectMessage", payload).await;
+    assert_eq!(ack["error"]["errorCode"], "VALIDATION_FAILED", "{ack}");
+}
+
+#[tokio::test]
+async fn a_retry_of_a_deleted_message_is_gone() {
+    let world = World::new().await;
+    let nonce = "0e3b9d7a-52f1-4f0b-9a5e-6f6d7b1a2c33";
+    let readable = json!({
+        "directMessageGroupId": world.dm, "clientNonce": nonce,
+        "spans": [{ "type": "PLAINTEXT", "text": "hello" }],
+    });
+    let send = || {
+        world.call(
+            &world.me,
+            Method::POST,
+            "/api/messages/dm",
+            Some(readable.clone()),
+        )
+    };
+    let (status, sent) = send().await;
+    assert_eq!(status, 201, "{sent}");
+    world.turn(&world.me, true).await;
+    let key = world.stored_key(1).await;
+    let bytes = world.sealed(&key, ID, 0, "one");
+    assert_eq!(world.post_sealed(&bytes).await.0, 201);
+    for id in [sent["id"].as_str().unwrap(), ID] {
+        let path = format!("/api/messages/{id}");
+        let (status, body) = world.call(&world.me, Method::DELETE, &path, None).await;
+        assert_eq!(status, 204, "{body}");
+    }
+    refused(send().await, 410, "MESSAGE_DELETED");
+    refused(world.post_sealed(&bytes).await, 410, "MESSAGE_DELETED");
+}
+
+#[tokio::test]
+async fn a_sealed_message_takes_no_file_once_the_chat_is_off() {
+    let world = World::new().await;
+    world.turn(&world.me, true).await;
+    let key = world.stored_key(1).await;
+    world.post_sealed(&world.sealed(&key, ID, 0, "one")).await;
+    world.turn(&world.me, false).await;
+    let path = format!("/api/messages/{ID}/attachments");
+    let file = || {
+        world.call(
+            &world.me,
+            Method::POST,
+            &path,
+            Some(json!({ "fileId": ID })),
+        )
+    };
+    refused(file().await, 403, "CHAT_ENCRYPTED");
+    world.server.take_readable_in_encrypted_chats(true);
+    refused(file().await, 403, "CHAT_ENCRYPTED");
+}
+
+#[tokio::test]
+async fn a_repeated_key_may_lack_a_deleted_seal_but_not_change_one() {
+    let world = World::new().await;
+    world.turn(&world.me, true).await;
+    let (_, header, body) = world.key(1);
+    let first = world.post_key(&body).await;
+    assert_eq!(first.0, 200, "{}", first.1);
+    let mut changed = body.clone();
+    changed["seals"][1]["sealed"] = json!(b64(&[6; 81]));
+    refused(world.post_key(&changed).await, 409, "CONFLICT");
+    let key_ref = b64(header.key_ref().as_bytes());
+    let path = format!("/api/e2ee/keys/seals/{key_ref}");
+    assert_eq!(
+        world.call(&world.me, Method::DELETE, &path, None).await.0,
+        204
+    );
+    assert_eq!(world.post_key(&body).await, first);
+}
+
+#[tokio::test]
+async fn a_seal_listed_twice_or_for_a_stranger_is_refused() {
+    let world = World::new().await;
+    world.turn(&world.me, true).await;
+    let (_, _, body) = world.key(1);
+    let mut twice = body.clone();
+    let again = twice["seals"][0].clone();
+    twice["seals"].as_array_mut().unwrap().push(again);
+    let mut stranger = body.clone();
+    let mut extra = stranger["seals"][0].clone();
+    extra["device"] = json!("0e3b9d7a-52f1-4f0b-9a5e-6f6d7b1a2c33");
+    stranger["seals"].as_array_mut().unwrap().push(extra);
+    for (body, said) in [(twice, "listed twice"), (stranger, "not active")] {
+        let answer = refused(world.post_key(&body).await, 400, "BAD_REQUEST");
+        assert!(
+            answer["message"].as_str().unwrap().contains(said),
+            "{answer}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn new_keys_of_a_day_are_limited() {
+    let world = World::new().await;
+    world.turn(&world.me, true).await;
+    for seed in 0..100 {
+        world.stored_key(seed).await;
+    }
+    let (_, _, body) = world.key(100);
+    refused(world.post_key(&body).await, 429, "RATE_LIMITED");
+}
+
+#[tokio::test]
+async fn a_damaged_record_stores_none_of_its_batch() {
+    let world = World::new().await;
+    let on = world.record(&world.me, true);
+    refused(
+        world.post_records(&world.me, &[on, vec![1; 40]]).await,
+        400,
+        "BAD_REQUEST",
+    );
+    assert!(world.server.chat_records(&world.dm).is_empty());
+}
+
+#[tokio::test]
+async fn a_sealed_message_quotes_only_its_own_chat() {
+    let world = World::new().await;
+    world.turn(&world.me, true).await;
+    let key = world.stored_key(1).await;
+    let bytes = b64(&world.sealed(&key, ID, 0, "one"));
+    let (_, dms) = world
+        .call(&world.me, Method::GET, "/api/direct-messages", None)
+        .await;
+    let other = dms
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|dm| dm["id"].as_str().filter(|id| *id != world.dm))
+        .expect("another chat");
+    let elsewhere = world.server.messages_in(other)[0].id.clone();
+    for (quoted, status, code) in [
+        (ID, 404, "QUOTE_NOT_FOUND"),
+        (elsewhere.as_str(), 403, "QUOTE_OTHER_CONTEXT"),
+    ] {
+        let body = json!({
+            "directMessageGroupId": world.dm, "sealed": bytes, "replyToId": quoted,
+        });
+        let answer = world
+            .call(&world.me, Method::POST, "/api/messages/dm", Some(body))
+            .await;
+        refused(answer, status, code);
+    }
+}
+
+#[tokio::test]
+async fn new_keys_and_records_are_throttled() {
+    let world = World::new().await;
+    world.turn(&world.me, true).await;
+    let (_, _, body) = world.key(1);
+    world.server.throttle_sending_keys(true);
+    for _ in 0..4 {
+        assert_eq!(world.post_key(&body).await.0, 200);
+    }
+    refused(world.post_key(&body).await, 429, "RATE_LIMITED");
+    let record = world.record(&world.me, false);
+    for _ in 0..4 {
+        let answer = world
+            .post_records(&world.me, std::slice::from_ref(&record))
+            .await;
+        assert_eq!(answer.0, 200, "{}", answer.1);
+    }
+    let answer = world.post_records(&world.me, &[record]).await;
+    refused(answer, 429, "RATE_LIMITED");
+}
+
+#[tokio::test]
+async fn only_the_members_hear_a_sealed_post_and_edit() {
+    let world = World::new().await;
+    world.turn(&world.me, true).await;
+    let key = world.stored_key(1).await;
+    let base = world.server.base_url();
+    let mut friend = connect_as(&base, &world.friend.id).await;
+    let mut third = connect_as(&base, &entity_uuid("u-nobody")).await;
+    settle(&world.server, &mut [&mut friend, &mut third]).await;
+    world.post_sealed(&world.sealed(&key, ID, 0, "one")).await;
+    let second = json!({ "sealed": b64(&world.sealed(&key, ID, 1, "two")) });
+    assert_eq!(world.edit(ID, second).await.0, 200);
+    let heard = settle(&world.server, &mut [&mut friend, &mut third]).await;
+    let has = |events: &[(String, Value)], name: &str| {
+        events
+            .iter()
+            .any(|(n, p)| n == name && p["message"]["id"] == ID)
+    };
+    assert!(has(&heard[0], "newDirectMessage"), "{:?}", heard[0]);
+    assert!(has(&heard[0], "updateMessage"), "{:?}", heard[0]);
+    assert!(
+        !has(&heard[1], "newDirectMessage") && !has(&heard[1], "updateMessage"),
+        "{:?}",
+        heard[1]
+    );
 }

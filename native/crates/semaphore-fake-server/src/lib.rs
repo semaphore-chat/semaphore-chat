@@ -227,6 +227,9 @@ pub(crate) struct Inner {
     /// A real LiveKit to mint tokens for, instead of the placeholder.
     pub livekit: Mutex<Option<livekit::LiveKit>>,
     pub scenario: scenario::Scenario,
+    /// Held by a send, a sealed post or edit and a change of records, as the real server locks
+    /// the DM's row, so none passes another. Taken before any other lock.
+    chat_writes: Mutex<()>,
     pub data: Mutex<Data>,
     pub clock: Mutex<Timestamp>,
     pub records: Mutex<Vec<Record>>,
@@ -363,6 +366,7 @@ impl Inner {
             queued: _,
             notify: _,
             close: _,
+            chat_writes: _,
         } = self;
         *lock(data) = Data::seed(scenario);
         *lock(clock) = scenario.epoch;
@@ -868,6 +872,7 @@ impl FakeServer {
             base_url: format!("http://127.0.0.1:{}", address.port()),
             livekit: Mutex::new(None),
             scenario,
+            chat_writes: Mutex::default(),
             data: Mutex::new(data),
             clock: Mutex::new(epoch),
             records: Mutex::new(Vec::new()),

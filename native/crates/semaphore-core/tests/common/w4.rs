@@ -148,6 +148,8 @@ impl ReplayBackend for FakeBackend {
         &self,
         body: wire::RegisterClipDto,
     ) -> BackendResult<wire::RegisterClipResponseDto> {
+        let carried = serde_json::to_string(&body).unwrap();
+        self.e2ee.sent("register_clip", carried);
         let not_posted = self.clip_not_posted.lock().unwrap().clone();
         let posted = body.target_channel_id.is_some() && not_posted.is_none();
         self.clip_registers.lock().unwrap().push(body.clone());

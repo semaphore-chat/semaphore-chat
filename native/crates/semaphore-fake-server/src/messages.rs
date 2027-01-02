@@ -331,22 +331,35 @@ pub(crate) fn send(
         None => None,
     };
 
+    if body.sealed.is_some() {
+        crate::chat_rules::nothing_readable(!body.spans.is_empty(), false)
+            .map_err(|r| SendFailure::new(r.status, r.code, r.message))?;
+    }
+
     let author = author.to_owned();
     let now = inner.now();
+    let _writes = lock(&inner.chat_writes);
     let mut data = lock(&inner.data);
 
     if let Some(nonce) = nonce
         && let Some(entry) = data.nonces.get(&(author.clone(), nonce.to_owned()))
     {
-        if entry.target.matches(&target) {
-            let existing = find_message(&data, &entry.message_id)
-                .expect("a nonce always points at a stored message");
-            return Ok(existing);
-        }
+        return earlier_send(&data, entry, &target)
+            .map_err(|r| SendFailure::new(r.status, r.code, r.message));
+    }
+
+    // A block comes before what the chat takes.
+    let to_dm = match &target {
+        SendTarget::Channel(_) => None,
+        SendTarget::DirectMessage(id) => Some(id.clone()),
+        SendTarget::Thread(id) => find_message(&data, id).and_then(|m| m.direct_message_group_id),
+    };
+    if to_dm.is_some_and(|dm| crate::e2ee::chat::dm_blocked(&data, &dm)) {
+        let refused = crate::chat_rules::DM_BLOCKED;
         return Err(SendFailure::new(
-            409,
-            "NONCE_CONFLICT",
-            "This clientNonce was used for a different message",
+            refused.status,
+            refused.code,
+            refused.message,
         ));
     }
 
@@ -530,14 +543,31 @@ pub(crate) fn sent_before(
     let Some(entry) = data.nonces.get(&(author.to_owned(), nonce.to_owned())) else {
         return Ok(None);
     };
-    if entry.target != SendTarget::DirectMessage(dm_id.to_owned()) {
-        return Err(crate::e2ee::Refusal::new(
+    let target = SendTarget::DirectMessage(dm_id.to_owned());
+    Ok(Some(earlier_send(&data, entry, &target)?))
+}
+
+/// What a repeat of a send gets, as `findSentMessage`: the message, unless it is gone or the
+/// nonce was used somewhere else.
+fn earlier_send(
+    data: &crate::Data,
+    entry: &crate::NonceEntry,
+    target: &SendTarget,
+) -> Result<MessageDto, crate::chat_rules::Refused> {
+    use crate::chat_rules::refused;
+    let gone = refused(410, "MESSAGE_DELETED", "This message has been deleted");
+    let message = find_message(data, &entry.message_id).ok_or_else(|| gone.clone())?;
+    if !entry.target.matches(target) {
+        return Err(refused(
             409,
             "NONCE_CONFLICT",
             "This clientNonce was used for a different message",
         ));
     }
-    Ok(find_message(&data, &entry.message_id))
+    if message.deleted_at.is_some() {
+        return Err(gone);
+    }
+    Ok(message)
 }
 
 /// A quoted message must be in the same DM.

@@ -52,11 +52,52 @@ fn dm(inner: &Inner, dm_id: &str, user: &str) -> Option<(Vec<String>, bool)> {
 
 /// A block between the two people of a DM.
 fn blocked(inner: &Inner, members: &[String]) -> bool {
-    let data = lock(&inner.data);
+    blocks_between(&lock(&inner.data), members)
+}
+
+fn blocks_between(data: &crate::Data, members: &[String]) -> bool {
     members.len() == 2
         && data.social.blocks.iter().any(|(blocker, other)| {
             blocker != other && members.contains(blocker) && members.contains(other)
         })
+}
+
+/// Whether a block stands between the two people of this DM.
+pub(crate) fn dm_blocked(data: &crate::Data, dm_id: &str) -> bool {
+    let group = data.social.dm_groups.iter().find(|g| g.id == dm_id);
+    group.is_some_and(|group| {
+        let mut members: Vec<String> = group.members.iter().map(|m| m.user_id.clone()).collect();
+        members.sort();
+        members.dedup();
+        blocks_between(data, &members)
+    })
+}
+
+/// `assertMayStillWrite`, for an edit of either form: the author, of a message not removed, with
+/// no block in the DM.
+pub(crate) fn may_still_write(
+    inner: &Inner,
+    user: &str,
+    message_id: &str,
+) -> Result<MessageDto, rules::Refused> {
+    let data = lock(&inner.data);
+    let message = messages::find_message(&data, message_id)
+        .ok_or_else(|| rules::refused(404, "NOT_FOUND", "Message not found"))?;
+    if message.author_id.as_deref() != Some(user) {
+        return Err(rules::refused(
+            403,
+            "FORBIDDEN",
+            "Only the author can modify this message",
+        ));
+    }
+    if message.deleted_at.is_some() {
+        return Err(rules::refused(403, "FORBIDDEN", "This message was removed"));
+    }
+    let dm_id = message.direct_message_group_id.as_deref();
+    if dm_id.is_some_and(|dm| dm_blocked(&data, dm)) {
+        return Err(rules::DM_BLOCKED);
+    }
+    Ok(message)
 }
 
 fn people(state: &E2ee, members: &[String], now: i64) -> Vec<Person> {
@@ -104,7 +145,13 @@ pub(crate) fn refuses_readable(inner: &Inner, dm_id: &str) -> bool {
     !state.takes_readable && state.chats.get(dm_id).is_some_and(|c| c.encrypted())
 }
 
-/// Whether a message takes a reaction or a file.
+/// Whether a message takes a file: as for a readable edit, never a sealed message.
+pub(crate) fn takes_file(inner: &Inner, message_id: &str) -> Result<(), Refusal> {
+    takes_edit(inner, message_id)
+        .map_err(|(status, code, message)| Refusal::new(status, code, message))
+}
+
+/// Whether a message takes a reaction.
 pub(crate) fn takes_content(inner: &Inner, message_id: &str) -> Result<(), Refusal> {
     let message = messages::find_message(&lock(&inner.data), message_id);
     match message.and_then(|m| m.direct_message_group_id) {
@@ -168,6 +215,7 @@ pub(crate) fn post_records(
         let text = item.as_str().filter(|text| text.len() <= 4096);
         records.push(decode_base64url(text.ok_or_else(invalid)?, "record")?);
     }
+    let _writes = lock(&inner.chat_writes);
     let (members, group) = dm(inner, dm_id, user).ok_or_else(not_a_member)?;
     let blocked = blocked(inner, &members);
     let encrypted_dms = lock(&inner.accounts).encrypted_dms();
@@ -311,20 +359,13 @@ pub(crate) fn post_sealed(
     body: &SendBody,
 ) -> Result<Value, Refusal> {
     let bytes = decode_base64url(body.sealed.as_deref().unwrap_or_default(), "sealed")?;
-    let refuse = |message| Refusal::new(400, "VALIDATION_FAILED", message);
-    if !body.spans.is_empty() || body.pending_attachments.is_some_and(|n| n > 0) {
-        return Err(refuse(
-            "An encrypted message has no readable spans or pending attachments",
-        ));
-    }
-    let id = rules::sealed_id(&bytes)?;
-    if body
-        .client_nonce
-        .as_ref()
-        .is_some_and(|nonce| nonce.to_lowercase() != id)
-    {
-        return Err(refuse("The clientNonce of an encrypted message is its id"));
-    }
+    let id = rules::sealed_post(
+        &bytes,
+        !body.spans.is_empty(),
+        body.pending_attachments.is_some_and(|n| n > 0),
+        body.client_nonce.as_deref(),
+    )?;
+    let _writes = lock(&inner.chat_writes);
     let dm_id = body.direct_message_group_id.clone().unwrap_or_default();
     let (members, _) = dm(inner, &dm_id, author).ok_or_else(not_a_member)?;
     if let Some(sent) = messages::sent_before(inner, author, &dm_id, &id)? {
@@ -358,26 +399,23 @@ pub(crate) fn post_sealed(
     Ok(message_json(&sent))
 }
 
-/// `PATCH /messages/{id}` with `sealed`.
+/// `PATCH /messages/{id}` with `sealed`; `readable` says spans or pending files came with it.
 pub(crate) fn edit_sealed(
     inner: &Inner,
     editor: &str,
     session: Option<&str>,
     message_id: &str,
     sealed: &str,
+    readable: bool,
 ) -> Result<Value, Refusal> {
+    let _writes = lock(&inner.chat_writes);
+    let message = may_still_write(inner, editor, message_id)?;
+    rules::nothing_readable(readable, false)?;
     let bytes = decode_base64url(sealed, "sealed")?;
-    let message = messages::find_message(&lock(&inner.data), message_id)
-        .ok_or_else(|| Refusal::not_found("Message not found"))?;
     let stored = message.sealed.as_deref();
     let (Some(dm_id), Some(stored)) = (&message.direct_message_group_id, stored) else {
         return Err(rules::MESSAGE_NOT_ENCRYPTED.into());
     };
-    if message.author_id.as_deref() != Some(editor) {
-        return Err(Refusal::forbidden(
-            "Only the author can modify this message",
-        ));
-    }
     let stored = decode_base64url(stored, "sealed")?;
     let revision = message.revision.unwrap_or(0) as u32;
     let (members, _) = dm(inner, dm_id, editor).ok_or_else(not_a_member)?;

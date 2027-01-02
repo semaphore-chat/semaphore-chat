@@ -5,8 +5,10 @@ mod common;
 
 use common::e2ee::*;
 use common::*;
-use semaphore_core::backend::{E2eeBackend, E2eeCallError, E2eeSession};
-use semaphore_core::realtime::Realtime;
+use semaphore_core::backend::{
+    E2eeBackend, E2eeCallError, E2eeSession, FilesBackend, MessagesBackend,
+};
+use semaphore_core::realtime::{Realtime, RealtimeError};
 use semaphore_e2ee::{
     Body, Change, ChatId, Content, Header, HeaderContext, List, Member, MessageId, Record,
     SealSecret, SendingKey, SigningKey, Span, UserId, base64url, seal_message, write_record,
@@ -211,6 +213,39 @@ impl World {
             .await
     }
 
+    /// The requests the journal has under this start.
+    fn sent(&self, start: &str) -> Vec<String> {
+        let journal = self.server.journal.lock().unwrap();
+        let start = format!("sent {start}");
+        journal
+            .iter()
+            .filter(|l| l.starts_with(&start))
+            .cloned()
+            .collect()
+    }
+
+    async fn post_body(&self, body: Value) -> Result<wire::MessageDto, E2eeCallError> {
+        let body = serde_json::from_value(body).unwrap();
+        self.me
+            .backend
+            .e2ee_post_message(&self.me.session, body)
+            .await
+    }
+
+    async fn edit_body(&self, id: &str, body: Value) -> Result<wire::MessageDto, E2eeCallError> {
+        let body = serde_json::from_value(body).unwrap();
+        self.me
+            .backend
+            .e2ee_edit_message(&self.me.session, id.into(), body)
+            .await
+    }
+
+    fn socket(&self) -> FakeRealtime {
+        let socket = FakeRealtime::default();
+        *socket.chats.lock().unwrap() = Some((self.server.clone(), USER.into()));
+        socket
+    }
+
     async fn records(&self) -> Vec<String> {
         self.friend
             .backend
@@ -400,7 +435,10 @@ async fn lists_headers_and_sealed_bytes_can_be_swapped_for_others() {
     assert_eq!(lists[0].head, base64url(&forked.head().to_bytes()));
 
     let sealed = world.sealed(&(key, header), 0, "one");
-    world.server.lie(|lies| lies.strip_sealed = true);
+    world.server.lie(|lies| {
+        lies.lists.clear();
+        lies.strip_sealed = true;
+    });
     let sent = world.post(&sealed).await.unwrap();
     assert_eq!(sent.sealed, None);
     assert_eq!(world.server.messages(CHAT)[0].sealed, None);
@@ -426,4 +464,314 @@ async fn an_own_seal_is_deleted() {
         .await
         .unwrap();
     assert!(keys[0].seals.is_empty());
+}
+
+fn words(text: &str) -> Value {
+    json!([{ "type": "PLAINTEXT", "text": text }])
+}
+
+#[tokio::test]
+async fn sealed_content_comes_with_nothing_readable_and_the_journal_has_what_was_tried() {
+    let world = World::new();
+    world.turn_on().await;
+    let key = world.stored_key().await;
+    let first = world.sealed(&key, 0, "one");
+
+    let beside = json!({
+        "directMessageGroupId": CHAT, "attachments": [], "spans": words("zyzzyva"),
+        "sealed": first,
+    });
+    let error = world.post_body(beside).await.unwrap_err();
+    assert_eq!(code(error), "VALIDATION_FAILED");
+    let pending = json!({
+        "directMessageGroupId": CHAT, "attachments": [], "spans": [], "sealed": first,
+        "pendingAttachments": 1,
+    });
+    let error = world.post_body(pending).await.unwrap_err();
+    assert_eq!(code(error), "VALIDATION_FAILED");
+    let nonce = json!({
+        "directMessageGroupId": CHAT, "attachments": [], "spans": [], "sealed": first,
+        "clientNonce": "0e3b9d7a-52f1-4f0b-9a5e-6f6d7b1a2c33",
+    });
+    let error = world.post_body(nonce).await.unwrap_err();
+    assert_eq!(code(error), "VALIDATION_FAILED");
+    assert_eq!(world.journal("stored sealed"), 0);
+
+    world.post(&first).await.unwrap();
+    let second = world.sealed(&key, 1, "two");
+    let beside = json!({ "attachments": [], "spans": words("quokka"), "sealed": second });
+    let error = world.edit_body(ID, beside).await.unwrap_err();
+    assert_eq!(code(error), "VALIDATION_FAILED");
+    assert_eq!(world.journal("stored sealed"), 1);
+
+    let posts = world.sent("post_message sealed+readable");
+    assert!(
+        posts.len() == 1 && posts[0].contains("zyzzyva"),
+        "{posts:?}"
+    );
+    let edits = world.sent(&format!("edit_message sealed+readable {ID}"));
+    assert!(edits.len() == 1 && edits[0].contains("quokka"), "{edits:?}");
+}
+
+#[tokio::test]
+async fn refused_readable_content_leaves_a_trace() {
+    let world = World::new();
+    world.turn_on().await;
+    let post = json!({ "directMessageGroupId": CHAT, "attachments": [], "spans": words("okapi") });
+    let error = world.post_body(post).await.unwrap_err();
+    assert_eq!(code(error), "CHAT_ENCRYPTED");
+    assert!(world.sent("post_message readable")[0].contains("okapi"));
+
+    let ack = world.socket_send().await;
+    assert_eq!(ack["error"]["errorCode"], "CHAT_ENCRYPTED");
+    assert!(world.sent("socket_dm readable")[0].contains("hello"));
+
+    let key = world.stored_key().await;
+    let sealed = world.sealed(&key, 0, "one");
+    world.post(&sealed).await.unwrap();
+    let edit = serde_json::from_value(json!({ "attachments": [], "spans": words("numbat") }));
+    let backend = &world.me.backend;
+    let answer = backend.messages_controller_update(ID.into(), edit.unwrap());
+    assert!(answer.await.is_err());
+    assert!(world.sent("update_message readable")[0].contains("numbat"));
+
+    let reaction = serde_json::from_value(json!({ "messageId": ID, "emoji": "axolotl" }));
+    let answer = backend.messages_controller_add_reaction(reaction.unwrap());
+    assert!(answer.await.is_err());
+    assert!(world.sent("add_reaction")[0].contains("axolotl"));
+
+    let off = world.record(&world.friend, false);
+    world.server.add_record(CHAT, &off).unwrap();
+    // Off again, a sealed message still takes no file.
+    let file = serde_json::from_value(json!({ "fileId": ID })).unwrap();
+    let answer = backend.messages_controller_add_attachment(ID.into(), file);
+    assert!(answer.await.is_err());
+    assert_eq!(world.sent("add_attachment").len(), 1);
+    assert!(world.server.takes_content(ID).is_ok());
+}
+
+#[tokio::test]
+async fn a_key_for_a_strangers_device_shows_in_the_journal() {
+    let world = World::new();
+    world.turn_on().await;
+    // The friend's list, forked: another device than theirs.
+    let sign = SigningKey::from_seed(&[9; 32]);
+    let seal = SealSecret::from_bytes(&[137; 32]).public();
+    let forked = List::start(world.friend.id(), 10, &sign, &seal, &[]).unwrap();
+    let stranger = uuid::Uuid::from_bytes(*sign.id().as_bytes()).to_string();
+    let log = world.server.log(CHAT);
+    let last = &log.records.last().unwrap().record;
+    let member = |user, head| Member { user, head };
+    let (_, header) = Header::create(
+        &mut random(3),
+        &world.me.sign,
+        world.me.id(),
+        ChatId::new(bytes_of(CHAT)),
+        (last.number(), last.hash()),
+        [
+            member(world.me.id(), world.me.list.head()),
+            member(world.friend.id(), forked.head()),
+        ],
+        &[],
+    )
+    .unwrap();
+    let body = || {
+        serde_json::from_value(json!({
+            "dm": CHAT, "device": world.me.device(), "header": base64url(&header),
+            "seals": [
+                { "user": USER, "device": world.me.device(), "sealed": base64url(&[5; 81]) },
+                { "user": OTHER_USER, "device": stranger, "sealed": base64url(&[5; 81]) },
+            ],
+        }))
+        .unwrap()
+    };
+    let post = || world.me.backend.e2ee_post_key(&world.me.session, body());
+    // A true server refuses it, and the journal still names the device.
+    assert_eq!(code(post().await.unwrap_err()), "E2EE_KEY_STALE");
+    assert!(world.sent("post_key")[0].contains(&stranger));
+    // One that shows the forked list takes it too.
+    world.server.lie(|lies| {
+        lies.lists
+            .insert(OTHER_USER.into(), forked.bytes().to_vec());
+    });
+    post().await.unwrap();
+    assert_eq!(world.journal("stored key"), 1);
+    assert_eq!(world.sent("post_key").len(), 2);
+}
+
+#[tokio::test]
+async fn a_server_that_hides_records_takes_readable_content() {
+    let world = World::new();
+    world.turn_on().await;
+    world.server.lie(|lies| {
+        lies.records_shown.insert(CHAT.into(), 0);
+    });
+    assert_eq!(world.socket_send().await["ok"], true);
+    let post = json!({ "directMessageGroupId": CHAT, "attachments": [], "spans": words("okapi") });
+    world.post_body(post).await.unwrap();
+    assert_eq!(world.journal("stored readable"), 2);
+}
+
+#[tokio::test]
+async fn a_socket_send_can_be_lost_held_and_refused() {
+    let world = World::new();
+    let socket = world.socket();
+    let payload = json!({
+        "directMessageGroupId": CHAT, "spans": words("hello"),
+        "clientNonce": "0e3b9d7a-52f1-4f0b-9a5e-6f6d7b1a2c33",
+    });
+    let send = || socket.emit_with_ack("sendDirectMessage".into(), payload.clone(), 1000);
+
+    // Lost after it was stored.
+    world.server.lose("socket_dm", 1);
+    assert!(matches!(send().await, Err(RealtimeError::AckTimedOut)));
+    assert_eq!(world.journal("stored readable"), 1);
+    assert_eq!(send().await.unwrap()[0]["ok"], true);
+    assert_eq!(world.journal("stored readable"), 1);
+
+    world.server.refuse("socket_dm", 429, "RATE_LIMITED");
+    let ack = send().await.unwrap();
+    assert_eq!(ack[0]["error"]["errorCode"], "RATE_LIMITED");
+    assert_eq!(ack[0]["error"]["retryable"], true);
+    world.server.allow("socket_dm");
+    world.server.fail_next("socket_dm", 1, 400, None);
+    let ack = send().await.unwrap();
+    assert_eq!(ack[0]["error"]["errorCode"], "BAD_REQUEST");
+
+    world.server.hold("socket_dm");
+    let waiting = tokio::time::timeout(std::time::Duration::from_millis(20), send());
+    assert!(waiting.await.is_err());
+    world.server.release("socket_dm");
+    assert_eq!(world.server.count("socket_dm"), 5);
+    assert_eq!(world.sent("socket_dm readable").len(), 5);
+}
+
+#[tokio::test]
+async fn a_blocked_chat_takes_no_edit_of_either_form() {
+    let world = World::new();
+    world.socket_send().await;
+    let readable = world.server.messages(CHAT)[0].id.clone();
+    world.turn_on().await;
+    let key = world.stored_key().await;
+    world.post(&world.sealed(&key, 0, "one")).await.unwrap();
+    let block = || {
+        world
+            .server
+            .rows
+            .lock()
+            .unwrap()
+            .chats
+            .blocked
+            .insert(CHAT.into())
+    };
+    block();
+    let error = world.edit(&world.sealed(&key, 1, "two")).await.unwrap_err();
+    assert_eq!(code(error), "DM_BLOCKED");
+    let body = json!({ "attachments": [], "spans": words("changed") });
+    let error = world.edit_body(&readable, body).await.unwrap_err();
+    assert_eq!(code(error), "DM_BLOCKED");
+}
+
+#[tokio::test]
+async fn an_edit_of_only_the_files_keeps_the_text() {
+    let world = World::new();
+    world.socket_send().await;
+    let id = world.server.messages(CHAT)[0].id.clone();
+    let file: wire::AttachmentDto = serde_json::from_value(json!({
+        "id": ID, "filename": "a.txt", "mimeType": "text/plain", "fileType": "DOCUMENT",
+        "size": 1, "hasThumbnail": false,
+    }))
+    .unwrap();
+    world.server.rows.lock().unwrap().chats.messages[0].attachments = vec![file];
+    let edited = world.edit_body(&id, json!({ "attachments": [] })).await;
+    let edited = edited.unwrap();
+    assert!(edited.attachments.is_empty());
+    assert_eq!(edited.spans[0].text.as_deref(), Some("hello"));
+}
+
+#[tokio::test]
+async fn older_lists_are_answered_oldest_first() {
+    let world = World::new();
+    let sign = SigningKey::from_seed(&[9; 32]);
+    let seal = SealSecret::from_bytes(&[137; 32]).public();
+    let over = List::start(world.friend.id(), 11, &sign, &seal, &[]).unwrap();
+    world.server.put_list(OTHER_USER, &over);
+    let ids = vec![uuid::Uuid::parse_str(OTHER_USER).unwrap()];
+    let lists = world
+        .me
+        .backend
+        .e2ee_controller_get_lists(&world.me.session, Some(ids))
+        .await
+        .unwrap();
+    let generations: Vec<_> = lists.iter().map(|l| l.generation).collect();
+    assert_eq!(
+        generations,
+        [10, 11].map(|n| std::num::NonZeroU64::new(n).unwrap())
+    );
+    // `me` also answers device rows, which these made-up ones are not.
+    world.server.rows.lock().unwrap().devices.clear();
+    let me = world
+        .friend
+        .backend
+        .e2ee_controller_get_me(&world.friend.session)
+        .await
+        .unwrap();
+    assert_eq!(me.lists.len(), 2);
+}
+
+#[tokio::test]
+async fn a_seal_keeps_its_owner_and_a_swapped_header_shows_in_missing_keys() {
+    let world = World::new();
+    world.turn_on().await;
+    let (_, header, body) = world.key(1);
+    let mut short = serde_json::to_value(&body).unwrap();
+    short["seals"][1]["sealed"] = json!(base64url(&[5; 80]));
+    let post = |body| world.me.backend.e2ee_post_key(&world.me.session, body);
+    let error = post(serde_json::from_value(short).unwrap())
+        .await
+        .unwrap_err();
+    assert_eq!(code(error), "BAD_REQUEST");
+    let again = serde_json::from_value(serde_json::to_value(&body).unwrap()).unwrap();
+    post(body).await.unwrap();
+
+    // The friend's device leaves their list: its seal is still theirs.
+    let sign = SigningKey::from_seed(&[9; 32]);
+    let seal = SealSecret::from_bytes(&[137; 32]).public();
+    let without = List::start(world.friend.id(), 10, &sign, &seal, &[]).unwrap();
+    world.server.put_list(OTHER_USER, &without);
+    let key_ref = base64url(header.key_ref().as_bytes());
+    let keys = world
+        .me
+        .backend
+        .e2ee_keys(&world.me.session, vec![key_ref.clone()])
+        .await
+        .unwrap();
+    assert_eq!(keys[0].seals.len(), 1);
+    post(again).await.unwrap();
+
+    // My second device has no seal yet, so the key is missing for it.
+    let second = SigningKey::from_seed(&[4; 32]);
+    let seal = SealSecret::from_bytes(&[132; 32]).public();
+    let device = uuid::Uuid::from_bytes(*second.id().as_bytes()).to_string();
+    let mut mine = world.server.list(USER).unwrap();
+    let role = semaphore_e2ee::Role::App;
+    let consent = second.consent(world.me.id(), mine.identity(), role, &seal);
+    let entry = semaphore_e2ee::Subject {
+        sign: second.public(),
+        seal,
+        role,
+    };
+    mine.append_add(&world.me.sign, entry, consent, &[])
+        .unwrap();
+    world.server.put_list(USER, &mine);
+    world.server.lie(|lies| {
+        lies.headers.insert(key_ref.clone(), "AAAA".into());
+    });
+    let missing = world
+        .me
+        .backend
+        .e2ee_missing_keys(&world.me.session, device, None, None)
+        .await
+        .unwrap();
+    assert_eq!(missing[0].header, "AAAA");
 }

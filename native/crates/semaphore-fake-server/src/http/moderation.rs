@@ -93,8 +93,14 @@ async fn edit(
         let token = super::bearer_token(&headers);
         let session = token.and_then(crate::e2ee::jwt_sid);
         let editor = inner.user_of(token);
-        let result =
-            crate::e2ee::chat::edit_sealed(&inner, &editor, session.as_deref(), &id, sealed);
+        let result = crate::e2ee::chat::edit_sealed(
+            &inner,
+            &editor,
+            session.as_deref(),
+            &id,
+            sealed,
+            body.has_readable(),
+        );
         return super::e2ee::answer(&inner, StatusCode::OK, result);
     }
     match actions::edit(&inner, &id, body) {

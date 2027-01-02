@@ -22,6 +22,16 @@ pub(crate) struct EditBody {
     /// An encrypted message's next revision, base64url.
     #[serde(default)]
     pub sealed: Option<String>,
+    #[serde(default, rename = "pendingAttachments")]
+    pending_attachments: Option<u32>,
+}
+
+impl EditBody {
+    /// Spans or pending files, which sealed content never comes with.
+    pub fn has_readable(&self) -> bool {
+        self.spans.as_ref().is_some_and(|spans| !spans.is_empty())
+            || self.pending_attachments.is_some_and(|n| n > 0)
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -46,15 +56,12 @@ fn room_payload(message: &MessageDto, removal: &str) -> Value {
 pub(crate) fn edit(inner: &Inner, id: &str, body: EditBody) -> Result<MessageDto, Refusal> {
     let me = inner.scenario.me.id.clone();
     let now = inner.now();
+    let _writes = lock(&inner.chat_writes);
+    crate::e2ee::chat::may_still_write(inner, &me, id)
+        .map_err(|r| (r.status, r.code, r.message))?;
     crate::e2ee::chat::takes_edit(inner, id)?;
     let mut data = lock(&inner.data);
     let message = find_message_mut(&mut data, id).ok_or(NOT_FOUND)?;
-    if message.author_id.as_deref() != Some(me.as_str()) {
-        return Err((403, "FORBIDDEN", "Only the author can modify this message"));
-    }
-    if message.deleted_at.is_some() {
-        return Err((403, "FORBIDDEN", "This message was removed"));
-    }
     if let Some(spans) = &body.spans {
         if spans.is_empty() {
             return Err((400, "VALIDATION_FAILED", "At least one span is required"));
