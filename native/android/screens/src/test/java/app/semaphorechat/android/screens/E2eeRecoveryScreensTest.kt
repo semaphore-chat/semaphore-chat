@@ -123,6 +123,37 @@ class E2eeRecoveryScreensTest {
         pressed("close")
     }
 
+    /** The second tap of a double tap on "Make" lands on what came next. */
+    @Test
+    fun aKeyBeingMadeIsNotCancelledBesideItsDialog() {
+        dialog = E2eeDialog.KeyMaking
+        page()
+        frames()
+        scrim()
+        frames()
+        pressed()
+        back()
+        frames()
+        pressed("close")
+    }
+
+    @Test
+    fun cancelAndCopyOfANewKeyWaitUntilItHasRested() {
+        rule.mainClock.autoAdvance = false
+        dialog = shown.copy(rest = 500)
+        page()
+        frames()
+        rule.onNodeWithText(TEST_E2EE_TEXT.cancel).assertIsNotEnabled()
+        rule.onNodeWithText(TEST_E2EE_TEXT.copy).assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(700)
+        frames()
+        rule.onNodeWithText(TEST_E2EE_TEXT.copy).performScrollTo().performClick()
+        frames()
+        rule.onNodeWithText(TEST_E2EE_TEXT.cancel).performScrollTo().performClick()
+        frames()
+        pressed("copy $key", "close")
+    }
+
     @Test
     fun theLastGroupsAreHandedOverAndBackShowsTheKeyAgain() {
         dialog = E2eeDialog.KeyCheck(shown)

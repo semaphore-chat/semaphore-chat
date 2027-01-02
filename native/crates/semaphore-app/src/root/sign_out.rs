@@ -43,6 +43,9 @@ pub(super) struct Leaving {
     remove: bool,
     /// An answer to another one of these is dropped.
     number: u64,
+    /// The account signed in as it began: a session that ends meanwhile may take its name off
+    /// the list.
+    account: Option<String>,
     /// The person was told that the keys stay: they are not asked about, only kept.
     promised: bool,
     waiting: Option<Waiting>,
@@ -96,7 +99,7 @@ impl AppRoot {
     pub(super) fn keys_kept_for(&self, id: &ServerId, cx: &App) -> bool {
         let server = self.server_root_of(id, cx);
         let services = server.and_then(|server| server.read(cx).services.clone());
-        let (Some(services), Some(url)) = (services, self.url_of(id, cx)) else {
+        let Some(services) = services else {
             return false;
         };
         let user = match services.core.session() {
@@ -110,7 +113,17 @@ impl AppRoot {
                     .or_else(|| self.signed_out_of.get(id).cloned())
             }
         };
-        user.is_some_and(|user| has_state_file(&services.data_dir, &url, &user))
+        user.is_some_and(|user| self.keys_kept_of(id, &user, cx))
+    }
+
+    /// [`Self::keys_kept_for`] of one account.
+    fn keys_kept_of(&self, id: &ServerId, user: &str, cx: &App) -> bool {
+        let server = self.server_root_of(id, cx);
+        let services = server.and_then(|server| server.read(cx).services.clone());
+        let (Some(services), Some(url)) = (services, self.url_of(id, cx)) else {
+            return false;
+        };
+        has_state_file(&services.data_dir, &url, user)
     }
 
     /// Asks core what signing out does, showing that it runs. Nothing while one is under way.
@@ -143,8 +156,15 @@ impl AppRoot {
             }
             cx.notify();
         });
+        let account = self
+            .leaving_core(&id, cx)
+            .and_then(|core| match core.session() {
+                SessionState::SignedIn { me } => Some(me.id),
+                _ => None,
+            });
         self.leaves += 1;
         self.leaving = Some(Leaving {
+            account,
             id,
             remove,
             number: self.leaves,
@@ -216,6 +236,9 @@ impl AppRoot {
         }
         if waiting {
             if done || over {
+                if !done {
+                    self.say_if_keys_kept(&id, cx);
+                }
                 let kept = answer == E2eeAnswer::KeptKeys;
                 self.leave_now(id, remove, kept, window, cx);
             } else {
@@ -231,6 +254,7 @@ impl AppRoot {
         // Core goes on by itself: the keys are as good as gone.
         if answer == E2eeAnswer::Underway && choice != E2eeSignOut::Keep {
             if over {
+                self.say_if_keys_kept(&id, cx);
                 self.leave_now(id, remove, false, window, cx);
             } else {
                 self.wait_for_keys(choice, window, cx);
@@ -317,8 +341,10 @@ impl AppRoot {
                 let Some(choice) = leaving.waiting.as_ref().map(|waiting| waiting.choice) else {
                     return;
                 };
-                // A session that ended takes no tap.
-                if this.session_over(&id, cx) {
+                // A session that ended takes no tap, and with encrypted chats off none
+                // finishes this.
+                if !this.has_keys_to_ask_about(&id, cx) {
+                    this.say_if_keys_kept(&id, cx);
                     this.leave_now(id, remove, false, window, cx);
                 } else {
                     this.leave_with(choice, window, cx);
@@ -363,6 +389,14 @@ impl AppRoot {
         cx.defer(move |cx| {
             toasts.show(request, cx);
         });
+    }
+
+    /// A deletion that core will not finish: said if the keys are still here.
+    fn say_if_keys_kept(&self, id: &ServerId, cx: &mut Context<Self>) {
+        let account = self.leaving.as_ref().and_then(|l| l.account.as_deref());
+        if account.is_some_and(|user| self.keys_kept_of(id, user, cx)) {
+            self.say_keys_not_deleted(id, cx);
+        }
     }
 
     /// Nothing is left to ask. `kept`: this device's keys stayed, which is said.

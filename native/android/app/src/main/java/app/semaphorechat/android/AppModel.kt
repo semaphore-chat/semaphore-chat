@@ -68,6 +68,8 @@ import uniffi.semaphore.signInFailureText
 import uniffi.semaphore.signInProblemText
 import uniffi.semaphore.serverTooOldText
 import uniffi.semaphore.serverTooOldTitle
+import uniffi.semaphore.SignOutReason
+import uniffi.semaphore.e2eeKeysKept
 import uniffi.semaphore.signOutNotice
 import uniffi.semaphore.splitServerInput
 
@@ -160,6 +162,8 @@ class AppModel(
     private val serverId: () -> String? = { null },
     /** Whether that server owns what names no server. */
     private val legacyServer: () -> Boolean = { true },
+    /** Where core keeps its files; null where no keys can be kept (a test's fake core). */
+    private val dataDir: String? = null,
 ) {
     val navigator = Navigator(Route.Start, onGone = ::gone)
 
@@ -245,7 +249,15 @@ class AppModel(
         onSigningOut = { deliberateSignOut = true },
         onFailed = { deliberateSignOut = false },
         keys = store.e2ee,
+        keysLook = ::keysLook,
     )
+
+    private fun keysLook(): () -> Boolean {
+        val dir = dataDir
+        val url = server
+        val user = signedInUser()
+        return { dir != null && url != null && user != null && e2eeKeysKept(dir, url, user) }
+    }
 
     /** Guards [wasSignedIn] against [pendingLink], so a tap made while signing in is opened once. */
     private val linkLock = Any()
@@ -866,6 +878,7 @@ class AppModel(
         when (session) {
             is SessionState.SignedIn -> if (!wasSignedIn) {
                 stopAutomaticRetry(resetFailures = true)
+                signOut.signedIn()
                 // A code can sign in to another server than the screen under it is for.
                 server = codeSignIn.takeServer() ?: signInState.value?.server?.url ?: lastServer ?: connectState.value.url
                 remoteContent?.serverChanged(server)
@@ -952,8 +965,10 @@ class AppModel(
                 remoteContent?.serverChanged(null)
                 onSignedOut()
                 allOpenState.value = false
-                // Signing out on purpose is not "Your session ended".
-                val notice = if (deliberateSignOut || signOut.underWay) null else noticeForLastSignOut()
+                // Signing out on purpose is not "Your session ended", nor is what the server does
+                // to a device that takes itself off the list.
+                val reason = if (deliberateSignOut) null else core.lastSignOut()?.takeUnless { signOut.underWay && it in OWN_DOING }
+                val notice = listOfNotNull(reason?.let { signOutNotice(it) }, store.e2ee.takeLost()).joinToString("\n").ifEmpty { null }
                 signOut.sessionEnded()
                 deliberateSignOut = false
                 if (url == null) toConnect("", notice) else scope.launch { refused(url, notice) }
@@ -1951,6 +1966,9 @@ private fun CoreServerScheme.toScreenScheme(): ServerScheme = when (this) {
     CoreServerScheme.HTTPS -> ServerScheme.Https
     CoreServerScheme.HTTP -> ServerScheme.Http
 }
+
+/** How a session can end by what signing out of this device does to it. */
+private val OWN_DOING = setOf(SignOutReason.SIGNED_OUT_ELSEWHERE, SignOutReason.EXPIRED)
 
 /** A saved server as the connect screen holds it: the dropdown takes its scheme, the field its host. */
 private fun savedConnectState(url: String, notice: String? = null): ConnectState {

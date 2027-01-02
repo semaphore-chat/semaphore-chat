@@ -5,12 +5,14 @@
 //! revision it is for was first drawn, and the first focus is on the text, never on a button.
 
 use crate::{Abandoned, SemaphoreCore};
+use semaphore_core::e2ee::store::has_state_file;
 use semaphore_core::e2ee::{question, words};
 use semaphore_core::model::{
     E2eeAnswer, E2eeAsk, E2eeBusy, E2eeDevice, E2eeNotice, E2eeOlder, E2eePhase, E2eeQuestion,
     E2eeRecovery, E2eeRecoveryMade as Made, E2eeRecoveryOlder, E2eeRole, E2eeSignOut, E2eeStep,
     E2eeStopped, E2eeUnavailable, E2eeView, E2eeWaiting, E2eeWayOut, RecoveryText,
 };
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 #[uniffi::remote(Enum)]
@@ -468,6 +470,13 @@ pub fn e2ee_signed_out_still_listed(device: String) -> String {
     words::signed_out_still_listed(&device)
 }
 
+/// Whether this device has an encryption state file for `user_id` on that server, also without a
+/// session: the desktop's rule ([`has_state_file`]). `data_dir` is the one core was started with.
+#[uniffi::export]
+pub fn e2ee_keys_kept(data_dir: String, server_url: String, user_id: String) -> bool {
+    has_state_file(Path::new(&data_dir), &server_url, &user_id)
+}
+
 #[uniffi::export]
 pub fn e2ee_press_guard_ms() -> u64 {
     question::PRESS_GUARD_MS
@@ -612,6 +621,23 @@ impl SemaphoreCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use semaphore_core::e2ee::store::{Account, STATE_FOLDER};
+
+    #[test]
+    fn keys_kept_are_those_of_the_account_asked_about() {
+        let dir = std::env::temp_dir().join(format!("semaphore-keys-kept-{}", std::process::id()));
+        let folder = dir.join(STATE_FOLDER);
+        std::fs::create_dir_all(&folder).expect("the folder");
+        let stem = Account::new("https://s.example", "me").file_stem();
+        std::fs::write(folder.join(format!("{stem}.json")), "{}").expect("the file");
+        let kept = |url: &str, user: &str| {
+            e2ee_keys_kept(dir.display().to_string(), url.to_owned(), user.to_owned())
+        };
+        assert!(kept("https://s.example", "me"));
+        assert!(!kept("https://s.example", "someone else"));
+        assert!(!kept("https://other.example", "me"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn the_text_of_a_new_key_is_given_once() {

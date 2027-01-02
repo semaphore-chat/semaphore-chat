@@ -871,3 +871,65 @@ fn a_session_that_ended_as_core_was_asked_says_the_keys_stay(cx: &mut TestAppCon
     let text = toast(cx, &rig, &format!("e2ee-keys-kept-{b:?}")).expect("said");
     assert!(text.starts_with("Beta: This device keeps"), "{text}");
 }
+
+/// Server A's deletion is under way, and this device's keys are still here.
+fn waiting_on_a_deletion(cx: &mut TestAppContext) -> (Two, AppRig) {
+    let (two, rig) = encrypted(cx);
+    let (a, _) = two.ids.clone();
+    keys_here(cx, &rig, &two, &a);
+    press_sign_out(cx, &rig);
+    core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::LastDevice);
+    settle(cx, &rig);
+    click(cx, &rig, "sign-out-delete");
+    deleting(cx, &rig, &a, E2eeSignOut::Delete);
+    core_asked(cx, &rig);
+    (two, rig)
+}
+
+fn says_not_deleted(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId) {
+    assert_eq!(
+        toast(cx, rig, &format!("e2ee-keys-kept-{id:?}")).as_deref(),
+        Some("Alpha: Couldn't delete this device's keys.")
+    );
+}
+
+#[gpui_kit::test]
+fn encrypted_chats_turned_off_end_the_wait_and_it_is_said(cx: &mut TestAppContext) {
+    let (two, rig) = waiting_on_a_deletion(cx);
+    let (a, _) = two.ids.clone();
+    give(cx, &rig, &a, E2eeView::default());
+    tick(cx, &rig, 3);
+    assert_eq!(core_asked(cx, &rig), []);
+    until(cx, &rig, "signed out", |root, _| root.shell.is_none());
+    says_not_deleted(cx, &rig, &a);
+}
+
+#[gpui_kit::test]
+fn a_session_that_ended_during_the_wait_says_the_keys_are_still_here(cx: &mut TestAppContext) {
+    let (two, rig) = waiting_on_a_deletion(cx);
+    let (a, _) = two.ids.clone();
+    end_session(cx, &rig, &two, &a);
+    tick(cx, &rig, 3);
+    until(cx, &rig, "the wait ends", |root, _| root.leaving.is_none());
+    says_not_deleted(cx, &rig, &a);
+}
+
+#[gpui_kit::test]
+fn an_answer_after_the_session_ended_says_the_keys_are_still_here(cx: &mut TestAppContext) {
+    // To the tap that began the wait, and to a later one.
+    for waited in [false, true] {
+        let (two, rig) = encrypted(cx);
+        let (a, _) = two.ids.clone();
+        keys_here(cx, &rig, &two, &a);
+        press_sign_out(cx, &rig);
+        core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::LastDevice);
+        settle(cx, &rig);
+        click(cx, &rig, "sign-out-delete");
+        if waited {
+            deleting(cx, &rig, &a, E2eeSignOut::Delete);
+        }
+        end_session(cx, &rig, &two, &a);
+        core_says(cx, &rig, E2eeSignOut::Delete, E2eeAnswer::Underway);
+        says_not_deleted(cx, &rig, &a);
+    }
+}

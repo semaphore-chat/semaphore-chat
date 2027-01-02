@@ -232,6 +232,9 @@ class E2eeStore(
     /** Devices whose question the person closed since they last answered it. */
     private val closedQuestions = mutableSetOf<String>()
     private var said: List<E2eeSaid> = emptyList()
+
+    /** That a new key does not count, said as the session ended: for the sign-in screen. */
+    private var lost: String? = null
     private var ids = 0
 
     /** Goes up on [reset]: an answer to the ended session's tap says nothing. */
@@ -295,6 +298,7 @@ class E2eeStore(
         if (!requested && ViewKey.E2ee !in views && view != null) return
         // Read under the lock, so that a view never replaces one read after it.
         synchronized(lock) {
+            lost = null
             val read = backend.view()
             view = read
             follow(read)
@@ -306,6 +310,8 @@ class E2eeStore(
         session++
         view = null
         drop()
+        // Reset again by each burst without a session: what is held stays until it is taken.
+        lost = said.firstOrNull { it.about == RECOVERY && it.text == words.recoveryNotTurnedOn }?.text ?: lost
         older = true
         questionOf = null
         pressed = null
@@ -317,6 +323,9 @@ class E2eeStore(
         said = emptyList()
         state.value = E2eeUi()
     }
+
+    /** What [reset] has for the sign-in screen, given once. */
+    fun takeLost(): String? = synchronized(lock) { lost.also { lost = null } }
 
     /** Closes a dialog whose way out is gone, unless its tap is under way. */
     private fun follow(view: E2eeView) {
@@ -475,12 +484,11 @@ class E2eeStore(
      * the person's doing, so a key that may have been written down is said not to count.
      */
     private fun discard(byItself: Boolean) {
-        val draft = when (val dialog = own?.dialog) {
-            is E2eeDialog.KeyShown -> dialog.draft
-            is E2eeDialog.KeyCheck -> dialog.shown.draft
-            else -> null
+        when (val dialog = own?.dialog) {
+            is E2eeDialog.KeyShown -> cancelDraft(dialog.draft, byItself, unsent = true)
+            is E2eeDialog.KeyCheck -> cancelDraft(dialog.shown.draft, byItself, unsent = !dialog.busy)
+            else -> Unit
         }
-        if (draft != null) cancelDraft(draft, byItself)
         own = null
         held?.fill('\u0000')
         held = null
@@ -528,12 +536,16 @@ class E2eeStore(
 
     private fun olderFirst(view: E2eeView) = view.older == E2eeOlder.NeedsRecoveryKey
 
-    private fun cancelDraft(draft: Long, byItself: Boolean) {
-        when (backend.recoveryCancel(draft)) {
-            E2eeAnswer.Underway -> say(words.recoverySent, about = RECOVERY)
-            E2eeAnswer.Taken -> if (byItself) say(words.recoveryNotTurnedOn, about = RECOVERY)
-            // No such draft: a confirm under way says how it went.
-            else -> Unit
+    /**
+     * [unsent]: the key was never sent, so it does not count whatever core answers; core may
+     * have dropped it already.
+     */
+    private fun cancelDraft(draft: Long, byItself: Boolean, unsent: Boolean) {
+        val answer = backend.recoveryCancel(draft)
+        when {
+            answer == E2eeAnswer.Underway -> say(words.recoverySent, about = RECOVERY)
+            // No such draft after a send: the confirm under way says how it went.
+            byItself && (unsent || answer == E2eeAnswer.Taken) -> say(words.recoveryNotTurnedOn, about = RECOVERY)
         }
     }
 
@@ -579,7 +591,7 @@ class E2eeStore(
                 val waits = of == session && own === open
                 when (made) {
                     is RecoveryMade.Shown -> if (waits) {
-                        open.dialog = E2eeDialog.KeyShown(made.draft, made.key, made.replaces)
+                        open.dialog = E2eeDialog.KeyShown(made.draft, made.key, made.replaces, rest = backend.pressGuardMs())
                     } else {
                         backend.recoveryCancel(made.draft)
                     }

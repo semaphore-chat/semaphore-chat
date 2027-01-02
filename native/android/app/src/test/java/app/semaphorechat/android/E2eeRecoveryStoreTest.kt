@@ -145,6 +145,45 @@ class E2eeRecoveryStoreTest {
         }
     }
 
+    /** Core may have dropped the draft before the view that closes the dialog is read. */
+    @Test
+    fun aKeyNeverSentDoesNotCountAlsoWhereCoreDroppedItFirst() = runTest {
+        backend.cancelAnswer = E2eeAnswer.Stale
+        val off = aView(phase = E2eePhase.Off)
+        val leaves = listOf<(E2eeStore) -> Unit>({ it.leave() }, { it.hide() }, { it.read(GONE) }, { it.read(off) })
+        for (leave in leaves) {
+            for (check in listOf(false, true)) {
+                val store = store(NONE)
+                shown(store)
+                if (check) store.wroteKey()
+                leave(store)
+                runCurrent()
+                assertNull(store.dialog)
+                assertEquals(listOf("recoveryNotTurnedOn"), store.said)
+            }
+        }
+        // Closed by the person: nothing to say.
+        val store = store(NONE)
+        shown(store)
+        store.close()
+        assertEquals(emptyList<String>(), store.said)
+    }
+
+    @Test
+    fun thatAKeyDoesNotCountOutlastsTheSessionsEnd() = runTest {
+        for (answer in listOf(E2eeAnswer.Stale, E2eeAnswer.Taken)) {
+            backend.cancelAnswer = answer
+            val store = store(NONE)
+            shown(store)
+            store.reset()
+            // Reset again by every read without a session.
+            store.reset()
+            assertEquals("recoveryNotTurnedOn", store.takeLost())
+            assertNull(store.takeLost())
+        }
+        assertNull(store(NONE).also { it.reset() }.takeLost())
+    }
+
     @Test
     fun theLastGroupsStepGoesTheSameWay() = runTest {
         val store = store(NONE)
@@ -328,13 +367,13 @@ class E2eeRecoveryStoreTest {
 
     private val flags = mutableListOf<String>()
 
-    private fun TestScope.signOut(view: E2eeView = aView()): SignOutStore {
-        val keys = store(view)
+    private fun TestScope.signOut(view: E2eeView = aView(), kept: () -> Boolean = { false }, keys: SignOutKeys = store(view)): SignOutStore {
         return SignOutStore(
             FakeSettings(backend.calls),
             this,
             onSigningOut = { flags += "deliberate" },
             keys = keys,
+            keysLook = { kept },
         )
     }
 
@@ -502,6 +541,84 @@ class E2eeRecoveryStoreTest {
         runCurrent()
         assertEquals(SignOutPhase.Idle, store.now)
         assertEquals(listOf("signOut:ASK"), backend.calls)
+    }
+
+    /** What is left of a deletion that core will not finish is looked at and said. */
+    @Test
+    fun aDeletionCutShortByTheSessionsEndSaysThatTheKeysAreStillHere() = runTest {
+        for ((kept, then) in listOf(true to SignOutPhase.Said("keysNotDeleted", "done"), false to SignOutPhase.Idle)) {
+            // The end is seen by the wait, or comes with the first answer.
+            for (first in listOf(false, true)) {
+                backend.calls.clear()
+                backend.over = false
+                backend.answers["signOut"] = E2eeAnswer.Underway
+                backend.gate = CompletableDeferred()
+                val store = signOut(kept = { kept })
+                ask(store)
+                if (first) backend.over = true
+                answer()
+                backend.over = true
+                advanceTimeBy(2_100)
+                runCurrent()
+                assertEquals(then, store.now)
+                assertFalse("signOut" in backend.calls)
+            }
+        }
+    }
+
+    @Test
+    fun encryptedChatsTurnedOffEndTheWait() = runTest {
+        var kept = true
+        val keys = store(aView())
+        val store = signOut(kept = { kept }, keys = keys)
+        backend.answers["signOut"] = E2eeAnswer.Underway
+        ask(store)
+        keys.read(aView(phase = E2eePhase.Off))
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(SignOutPhase.Said("keysNotDeleted", "done"), store.now)
+        assertEquals(listOf("signOut:ASK", "signOut"), backend.calls)
+    }
+
+    /** A new sign-in before the next look: the wait goes with the session it began in. */
+    @Test
+    fun theWaitSendsNothingToALaterSession() = runTest {
+        val store = signOut()
+        backend.answers["signOut"] = E2eeAnswer.Underway
+        ask(store)
+        // Ended, and signed in again: core says that there is a session.
+        store.sessionEnded()
+        advanceTimeBy(6_000)
+        runCurrent()
+        assertEquals(listOf("signOut:ASK"), backend.calls)
+        assertEquals(SignOutPhase.Idle, store.now)
+    }
+
+    /** "Try again" as the wait ends: the progress does not come back. */
+    @Test
+    fun tryingAgainAsTheWaitEndsLeavesTheSignOutDone() = runTest {
+        val real = store(aView())
+        var meanwhile: (() -> Unit)? = null
+        val keys = object : SignOutKeys by real {
+            override fun deleting(tryAgain: Boolean): SignOutPhase.Deleting {
+                if (!tryAgain) meanwhile?.also { meanwhile = null }?.invoke()
+                return real.deleting(tryAgain)
+            }
+        }
+        val store = signOut(keys = keys)
+        backend.answers["signOut"] = E2eeAnswer.Underway
+        ask(store)
+        advanceTimeBy(30_100)
+        runCurrent()
+        assertTrue((store.now as SignOutPhase.Deleting).tryAgain != null)
+        meanwhile = {
+            backend.answers["signOut"] = E2eeAnswer.Taken
+            advanceTimeBy(2_100)
+            runCurrent()
+        }
+        store.tryAgain()
+        runCurrent()
+        assertEquals(SignOutPhase.Idle, store.now)
     }
 
     @Test

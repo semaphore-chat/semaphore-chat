@@ -394,6 +394,8 @@ private fun RecoveryKeyDialogs(words: E2eeText, dialog: E2eeDialog, actions: E2e
             open = true,
             onClose = actions.onClose,
             title = words.recoveryKey,
+            // Where "Make" was pressed: a second tap of it must not cancel.
+            scrimModifier = SCRIM_KEEPS,
             content = {
                 Column(Modifier.semantics { contentDescription = words.checking }) { Skeleton(SkeletonShape.TextLines(3)) }
             },
@@ -405,22 +407,26 @@ private fun RecoveryKeyDialogs(words: E2eeText, dialog: E2eeDialog, actions: E2e
             scroll = true,
             content = { NewLine(dialog.line) },
         ) { cancel() }
-        is E2eeDialog.KeyShown -> Dialog(
-            open = true,
-            onClose = actions.onClose,
-            title = words.recoveryKey,
-            scroll = true,
-            scrimModifier = SCRIM_KEEPS,
-            content = {
-                Text(words.recoveryWriteDown)
-                KeyBlock(dialog.key)
-                if (dialog.replaces) Alert(AlertSeverity.Warning, words.recoveryReplaces, announce = false)
-                Text(words.recoveryHouseKey, tone = TextTone.Secondary)
-            },
-        ) {
-            cancel()
-            Button(words.copy, { actions.onCopyKey(dialog.key) }, variant = ButtonVariant.Soft, fullWidth = true)
-            Button(words.recoveryWroteIt, actions.onWroteKey, variant = ButtonVariant.Primary, fullWidth = true, wrap = true)
+        // Cancel and Copy rest when the key is first drawn, as a second tap of "Make" may be on its way.
+        is E2eeDialog.KeyShown -> {
+            val ready = rested(dialog.draft, dialog.rest)
+            Dialog(
+                open = true,
+                onClose = actions.onClose,
+                title = words.recoveryKey,
+                scroll = true,
+                scrimModifier = SCRIM_KEEPS,
+                content = {
+                    Text(words.recoveryWriteDown)
+                    KeyBlock(dialog.key)
+                    if (dialog.replaces) Alert(AlertSeverity.Warning, words.recoveryReplaces, announce = false)
+                    Text(words.recoveryHouseKey, tone = TextTone.Secondary)
+                },
+            ) {
+                GuardedButton(words.cancel, ready, 0, actions.onClose, ButtonVariant.Ghost)
+                GuardedButton(words.copy, ready, 0, { actions.onCopyKey(dialog.key) }, ButtonVariant.Soft)
+                Button(words.recoveryWroteIt, actions.onWroteKey, variant = ButtonVariant.Primary, fullWidth = true, wrap = true)
+            }
         }
         is E2eeDialog.KeyCheck -> {
             // Kept here only: not in saved state, and gone with the step.

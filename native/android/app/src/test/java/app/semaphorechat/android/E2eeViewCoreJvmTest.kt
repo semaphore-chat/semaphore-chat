@@ -11,15 +11,26 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import app.semaphorechat.android.screens.E2eeDialog
+import app.semaphorechat.android.screens.E2eeRecoveryAction
+import app.semaphorechat.android.screens.SignOutChoice
+import app.semaphorechat.android.screens.SignOutPhase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.semaphore.E2eeAnswer
 import uniffi.semaphore.E2eePhase
 import uniffi.semaphore.E2eeSignOut
+import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
+import uniffi.semaphore.e2eeKeysKept
 import uniffi.semaphore.e2eePressGuardMs
 import uniffi.semaphore.e2eeWords
 import uniffi.semaphore_mobile.MobileConfig
@@ -63,11 +74,83 @@ class E2eeViewCoreJvmTest {
         }
     }
 
+    private object NoLastCommunity : LastCommunity {
+        override fun get(server: String): String? = null
+        override fun set(server: String, communityId: String) = Unit
+    }
+
+    /** The app's own sign-out over core: the question, then [choice]. */
+    private fun signsOut(choice: SignOutChoice, keyShown: Boolean = false, check: (AppModel, Boolean) -> Unit) {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val pipe = EventPipe()
+        val secrets = MemorySecrets()
+        val directory = Files.createTempDirectory("semaphore-e2ee-app").toFile().path
+        // The account's first device again, whatever ran before.
+        control("reset", "{}")
+        control("set_encrypted_dms", """{"on":true}""")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val host = runBlocking {
+                start(MobileConfig(directory, "Semaphore-Android/0.0.0 (JVM test)", "JVM e2ee test", "0.0.0"), secrets, Clock, pipe, null)
+            }
+            try {
+                val core = host.core()
+                val store = CoreStore(core, scope, pipe.events)
+                val model = AppModel(core, store, scope, NoLastCommunity, url, dataDir = directory)
+                runBlocking { core.signIn(url, "me", "pw") }
+                val detail = { "${core.e2ee()} ${model.signOut.phase.value}" }
+                until("a list", detail) { core.e2ee().phase == E2eePhase.Listed && store.e2ee.ui.value.section != null }
+                val me = (core.session() as SessionState.SignedIn).me.id
+                assertTrue(e2eeKeysKept(directory, url, me))
+                if (keyShown) {
+                    store.e2ee.recovery(E2eeRecoveryAction.Make)
+                    until("the key", detail) { store.e2ee.ui.value.section?.dialog is E2eeDialog.KeyShown }
+                }
+                model.signOut.ask()
+                model.signOut.confirm()
+                until("the question", detail) { model.signOut.phase.value is SignOutPhase.Keys }
+                model.signOut.choose(choice)
+                until("signed out", detail) { model.signIn.value != null }
+                assertEquals(SignOutPhase.Idle, model.signOut.phase.value)
+                val kept = secrets.values.keys.any { it.startsWith("e2ee:") }
+                assertEquals(kept, e2eeKeysKept(directory, url, me))
+                check(model, kept)
+            } finally {
+                pipe.close()
+                scope.cancel()
+                host.shutdown()
+            }
+        } finally {
+            control("set_encrypted_dms", """{"on":false}""")
+        }
+    }
+
+    @Test
+    fun signingOutAndKeepingLeavesTheKeys() = signsOut(SignOutChoice.Keep) { model, kept ->
+        assertTrue(kept)
+        assertEquals(null, model.signIn.value?.notice)
+    }
+
+    @Test
+    fun signingOutAndDeletingRemovesTheKeys() = signsOut(SignOutChoice.Delete) { model, kept ->
+        assertFalse(kept)
+        assertEquals(null, model.signIn.value?.notice)
+    }
+
+    @Test
+    fun aNewKeyOnScreenAsTheSessionEndsIsSaidOnTheSignInScreen() =
+        signsOut(SignOutChoice.Keep, keyShown = true) { model, _ ->
+            assertEquals(e2eeWords().recoveryNotTurnedOn, model.signIn.value?.notice)
+        }
+
     @Test
     fun theFirstDeviceIsListedAndIsAskedBeforeSigningOut() {
         assumeTrue("android.sh passes the fake server", server != null)
         val pipe = EventPipe()
         val secrets = MemorySecrets()
+        // The account's first device again, whatever ran before.
+        control("reset", "{}")
         control("set_encrypted_dms", """{"on":true}""")
         try {
             val host = runBlocking {

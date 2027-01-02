@@ -108,6 +108,10 @@ class E2eeHostRobolectricTest {
     }
 
     @Test
+    @Config(sdk = [30])
+    fun theCopiedKeyIsMarkedSensitiveOnOlderAndroidToo() = theCopiedKeyIsMarkedSensitive()
+
+    @Test
     fun aRecoveryKeyOrAPasswordKeepsTheWindowOutOfScreenshots() {
         var dialog by mutableStateOf<E2eeDialog?>(null)
         rule.setContent { E2eeSecureWindow(dialog) }

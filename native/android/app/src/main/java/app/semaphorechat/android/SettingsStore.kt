@@ -43,6 +43,7 @@ import app.semaphorechat.android.screens.ThemesModel
 import app.semaphorechat.android.screens.sessionDetail
 import app.semaphorechat.android.screens.validTime
 import app.semaphorechat.android.screens.validateProfile
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.ImageBitmap
@@ -1132,6 +1133,8 @@ class SignOutStore(
     private val onFailed: () -> Unit = {},
     /** Null, or nothing to ask about: encrypted chats are off, and signing out is done at once. */
     private val keys: SignOutKeys? = null,
+    /** A look, taken while signed in, at whether that account's keys are still on this device. */
+    private val keysLook: () -> (() -> Boolean) = { { false } },
 ) {
     private val state = MutableStateFlow<SignOutPhase>(SignOutPhase.Idle)
 
@@ -1140,6 +1143,7 @@ class SignOutStore(
     /**
      * Core is at work on this device's keys because the person is signing out: a session that
      * ends meanwhile may be that (the server ends the session of a device taken off the list).
+     * Where the session is over, [sessionEnded] clears it, not what core answered.
      */
     @Volatile
     var underWay = false
@@ -1150,6 +1154,24 @@ class SignOutStore(
     private var deletion = E2eeSignOut.ASK
     private var offer: Job? = null
 
+    /** How many sessions have ended. */
+    private val ends = AtomicInteger()
+
+    /** A sign-out that core has a say in: its session, and the look at that account's keys. */
+    private inner class Leaving(val keys: SignOutKeys) {
+        private val of = ends.get()
+        val kept = keysLook()
+
+        /** Its session has ended, also where another one has begun since. */
+        fun over() = ends.get() != of || keys.over()
+
+        /** What to say of keys that were to be deleted and may not be. */
+        fun stillHere() = if (kept()) keys.notDeleted() else null
+    }
+
+    @Volatile
+    private var leaving: Leaving? = null
+
     private fun busy(phase: SignOutPhase) = phase is SignOutPhase.Working || phase is SignOutPhase.Deleting ||
         (phase as? SignOutPhase.Keys)?.busy != null
 
@@ -1157,8 +1179,20 @@ class SignOutStore(
 
     fun cancel() = state.compareAndSetLoop { if (busy(it)) it else SignOutPhase.Idle }
 
-    /** The session ended while the question stood with nothing chosen: there is nothing to ask. */
-    fun sessionEnded() = state.compareAndSetLoop { if (it is SignOutPhase.Keys && it.busy == null) SignOutPhase.Idle else it }
+    /**
+     * The session is over. A question with nothing chosen goes, there being nothing to ask, and
+     * nothing more is sent to core for a sign-out of it.
+     */
+    fun sessionEnded() {
+        ends.incrementAndGet()
+        underWay = false
+        state.compareAndSetLoop { if (it is SignOutPhase.Keys && it.busy == null) SignOutPhase.Idle else it }
+    }
+
+    /** A new session: nothing of a sign-out before it is under way. */
+    fun signedIn() {
+        underWay = false
+    }
 
     fun confirm() {
         val before = state.value
@@ -1170,43 +1204,47 @@ class SignOutStore(
                 signOut(then = SignOutPhase.Idle)
             } else {
                 underWay = true
-                answered(keys, E2eeSignOut.ASK, keys.signOut(E2eeSignOut.ASK), asked = null)
+                val now = Leaving(keys).also { leaving = it }
+                answered(now, E2eeSignOut.ASK, keys.signOut(E2eeSignOut.ASK), asked = null)
             }
         }
     }
 
     /** Keep or delete, on core's question. */
     fun choose(choice: SignOutChoice) {
-        val keys = keys ?: return
+        val now = leaving ?: return
         val asked = state.value as? SignOutPhase.Keys ?: return
         if (asked.busy != null) return
         val chosen = asked.copy(busy = choice, line = null)
         if (!state.compareAndSet(asked, chosen)) return
         underWay = true
         val sent = if (choice == SignOutChoice.Keep) E2eeSignOut.KEEP else E2eeSignOut.DELETE
-        scope.launch { answered(keys, sent, keys.signOut(sent), chosen) }
+        scope.launch { answered(now, sent, now.keys.signOut(sent), chosen) }
     }
 
     /** "Try again" while the keys are deleted: core takes it up where it stopped. */
     fun tryAgain() {
         val keys = keys ?: return
-        if ((state.value as? SignOutPhase.Deleting)?.tryAgain == null) return
+        val before = state.value
+        if ((before as? SignOutPhase.Deleting)?.tryAgain == null) return
+        // The wait may end meanwhile: then the progress must not come back.
+        if (!state.compareAndSet(before, keys.deleting(tryAgain = false))) return
         deletion = E2eeSignOut.DELETE
-        state.value = keys.deleting(tryAgain = false)
         offerLater(keys)
     }
 
     /** What core answered: on with the sign-out, or the person is asked. */
-    private suspend fun answered(keys: SignOutKeys, sent: E2eeSignOut, answer: E2eeAnswer, asked: SignOutPhase.Keys?) {
-        val over = keys.over()
+    private suspend fun answered(now: Leaving, sent: E2eeSignOut, answer: E2eeAnswer, asked: SignOutPhase.Keys?) {
+        val keys = now.keys
+        val over = now.over()
         when {
-            answer == E2eeAnswer.Taken -> leave(keys, said = null)
-            answer == E2eeAnswer.KeptKeys -> leave(keys, said = keys.kept())
-            // Core goes on by itself: the keys are as good as gone.
+            answer == E2eeAnswer.Taken -> leave(now, said = null)
+            answer == E2eeAnswer.KeptKeys -> leave(now, said = keys.kept())
+            // Core goes on by itself while the session lasts.
             answer == E2eeAnswer.Underway && sent != E2eeSignOut.KEEP ->
-                if (over) leave(keys, said = null) else awaitDeletion(keys, sent)
+                if (over) leave(now, said = now.stillHere()) else awaitDeletion(now, sent)
             // Nothing was changed, and the session is over: it is said what became of the keys.
-            over -> leave(keys, said = if (sent == E2eeSignOut.DELETE) keys.notDeleted() else keys.kept())
+            over -> leave(now, said = if (sent == E2eeSignOut.DELETE) keys.notDeleted() else keys.kept())
             else -> {
                 state.value = if (asked == null) keys.question(answer) else keys.failed(asked, sent)
                 underWay = false
@@ -1215,21 +1253,23 @@ class SignOutStore(
     }
 
     /** Nothing can be chosen anymore: ask core until it is done. */
-    private suspend fun awaitDeletion(keys: SignOutKeys, sent: E2eeSignOut) {
+    private suspend fun awaitDeletion(now: Leaving, sent: E2eeSignOut) {
+        val keys = now.keys
         deletion = sent
         state.value = keys.deleting(tryAgain = false)
         offerLater(keys)
+        var done = false
         var said: SignOutPhase.Said? = null
-        while (true) {
+        while (!done) {
             delay(DELETING_POLL_MS)
-            // A session that ended takes no tap.
-            if (keys.over()) break
+            // A session that ended takes no tap, and with encrypted chats off none finishes this.
+            if (now.over() || !keys.asks()) break
             val answer = keys.signOut(deletion)
             if (answer == E2eeAnswer.KeptKeys) said = keys.kept()
-            if (answer == E2eeAnswer.Taken || answer == E2eeAnswer.KeptKeys || keys.over()) break
+            done = answer == E2eeAnswer.Taken || answer == E2eeAnswer.KeptKeys
         }
         offer?.cancel()
-        leave(keys, said)
+        leave(now, if (done) said else now.stillHere())
     }
 
     private fun offerLater(keys: SignOutKeys) {
@@ -1241,15 +1281,16 @@ class SignOutStore(
     }
 
     /** Nothing is left to ask; [said] is what became of the keys, where that is news. */
-    private suspend fun leave(keys: SignOutKeys, said: SignOutPhase.Said?) {
+    private suspend fun leave(now: Leaving, said: SignOutPhase.Said?) {
         val then = said ?: SignOutPhase.Idle
-        if (keys.over()) {
+        if (now.over()) {
+            // [underWay] stays until the app has heard of the end ([sessionEnded]).
             state.value = then
         } else {
             state.value = SignOutPhase.Working
             signOut(then)
+            underWay = false
         }
-        underWay = false
     }
 
     private suspend fun signOut(then: SignOutPhase) {

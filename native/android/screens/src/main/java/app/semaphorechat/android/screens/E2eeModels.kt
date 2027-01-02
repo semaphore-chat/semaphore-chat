@@ -139,7 +139,7 @@ sealed interface E2eeDialog {
     data class KeyFailed(val line: String) : E2eeDialog
 
     /** The new key. [draft] is core's number for it. */
-    data class KeyShown(val draft: Long, val key: E2eeSecret, val replaces: Boolean) : E2eeDialog
+    data class KeyShown(val draft: Long, val key: E2eeSecret, val replaces: Boolean, val rest: Long = 0) : E2eeDialog
 
     /** Its last two groups are typed back; [shown] is the step to go back to. */
     data class KeyCheck(val shown: KeyShown, val line: String? = null, val busy: Boolean = false) : E2eeDialog
