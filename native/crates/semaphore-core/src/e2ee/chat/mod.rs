@@ -5,8 +5,13 @@
 //! - [`keys`]: the sending keys, what is checked of one the server gives, and the device lists
 //!   and headers that takes.
 //!
+//! - [`way`] and [`gate`]: how what is written here leaves: which way it goes, and what the
+//!   engine's rules say to it. The writes themselves are in `dm_post.rs`.
+//!
 //! Opened text and keys are only in memory, never logged, and gone with the session. The
 //! engine's part, which asks for keys, is `engine/opening.rs`.
 
+pub(crate) mod gate;
 pub(crate) mod keys;
 pub(crate) mod opened;
+pub(crate) mod way;

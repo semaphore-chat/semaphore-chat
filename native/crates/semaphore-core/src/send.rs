@@ -6,7 +6,10 @@
 //! exported scenarios the fake server runs on use readable ones.
 
 use crate::client::{Core, Effect, State};
+use crate::dm_post;
 use crate::e2ee::chat::opened::Content;
+use crate::e2ee::chat::way::{SETTLE, Sending};
+use crate::e2ee::words;
 use crate::model::{Conversation, ErrorView, MessageDraft};
 use crate::platform::CoreError;
 use crate::realtime::RealtimeError;
@@ -17,6 +20,8 @@ use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::events::{SEND_DIRECT_MESSAGE, SEND_MESSAGE, SEND_THREAD_REPLY};
 use semaphore_wire::types::{MessageDto, ReplyToPreviewDto, SendAckDto};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use tokio::time::Instant;
 
 /// How long the server gets to answer: the web's `SEND_ACK_TIMEOUT_MS`.
 pub const SEND_ACK_TIMEOUT_MS: u64 = 10_000;
@@ -38,8 +43,16 @@ pub fn session_ended() -> ErrorView {
 /// The prefix of an optimistic row's id, which the server has never seen.
 pub const OPTIMISTIC_ID_PREFIX: &str = "pending-";
 
+/// What a message is made of. Its payload is built from this at every attempt.
+#[derive(Clone)]
+pub(crate) struct SendDraft {
+    spans: Vec<Value>,
+    reply_to: Option<String>,
+    files: usize,
+}
+
 /// A send that hasn't settled.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PendingSend {
     pub conversation: Conversation,
     /// The channel whose slow mode this counts against.
@@ -49,8 +62,14 @@ pub struct PendingSend {
     /// An attempt went unanswered, so the server may hold the message since the first one.
     pub unanswered: bool,
     pub client_id: String,
-    pub event: &'static str,
-    pub payload: Value,
+    pub(crate) draft: SendDraft,
+    /// Per member, how often they had started over on the screen it was written on.
+    pub(crate) restarts: BTreeMap<String, u64>,
+    /// It was written in, held by or refused by an encrypted chat, or the chat turned so while
+    /// it waited: it never goes readable.
+    pub(crate) bound: bool,
+    /// An attempt asked for leave to go, so the next one is a retry.
+    pub(crate) tried: bool,
     pub in_flight: bool,
     /// The socket was down when this was due. It goes when the socket returns, or fails after
     /// [`SEND_RECONNECT_WAIT_MS`].
@@ -58,6 +77,19 @@ pub struct PendingSend {
     /// Why the last attempt failed, until a retry starts another. Kept here as well as on the
     /// row, so a send made without a loaded window (a notification's reply) can be asked about.
     pub failed: Option<ErrorView>,
+}
+
+/// Neither prints anything that was written.
+impl std::fmt::Debug for SendDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SendDraft(..)")
+    }
+}
+
+impl std::fmt::Debug for PendingSend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PendingSend(..)")
+    }
 }
 
 /// True for an id the server has never seen, which must never go over the wire.
@@ -108,19 +140,14 @@ pub(crate) fn wire_spans(draft: &MessageDraft, emojis: &[NamedRef], has_files: b
 }
 
 /// The event and payload for a send. `nonce` makes a retry safe.
-fn wire_send(
-    conversation: &Conversation,
-    draft: &MessageDraft,
-    spans: &[Value],
-    nonce: &str,
-) -> (&'static str, Value) {
+fn wire_send(conversation: &Conversation, draft: &SendDraft, nonce: &str) -> (&'static str, Value) {
     let mut payload = json!({
-        "spans": spans,
+        "spans": draft.spans,
         "attachments": [],
         "clientNonce": nonce,
     });
-    if !draft.files.is_empty() {
-        payload["pendingAttachments"] = json!(draft.files.len());
+    if draft.files > 0 {
+        payload["pendingAttachments"] = json!(draft.files);
     }
     let object = payload.as_object_mut().expect("just built as an object");
     let event = match conversation {
@@ -138,7 +165,7 @@ fn wire_send(
         }
     };
     if !matches!(conversation, Conversation::Thread { .. })
-        && let Some(reply_to) = &draft.reply_to_message_id
+        && let Some(reply_to) = &draft.reply_to
     {
         object.insert("replyToId".into(), json!(reply_to));
     }
@@ -226,6 +253,8 @@ fn describe_refusal(code: &ErrorCode, message: &str) -> String {
         // A blocked DM, either way, reads as Discord's: it doesn't say who blocked whom (#1259).
         "DM_BLOCKED" => "Your message could not be delivered.".to_owned(),
         "FORBIDDEN" => "You can't send messages here".to_owned(),
+        // An encrypted chat shows our own words only.
+        "CHAT_ENCRYPTED" => words::COULD_NOT_SEND.to_owned(),
         "VALIDATION_FAILED" | "INTERNAL" | "UNKNOWN" => "Failed to send".to_owned(),
         _ if message.is_empty() => "Failed to send".to_owned(),
         _ => message.to_owned(),
@@ -493,10 +522,11 @@ impl Core {
             })
             .collect();
         let spans = wire_spans(&draft, &emojis, file_count > 0);
-        let (event, mut payload) = wire_send(&conversation, &draft, &spans, &nonce);
-        if file_count > 0 {
-            payload["pendingAttachments"] = json!(file_count);
-        }
+        let written = SendDraft {
+            spans: spans.clone(),
+            reply_to: draft.reply_to_message_id.clone(),
+            files: file_count,
+        };
         self.write(|state, now| {
             // A pending row is only added to a loaded window at the live edge. A caller that
             // shows the message only through that row asks for nothing to be sent without one.
@@ -545,6 +575,12 @@ impl Core {
                 });
                 window.evict_oldest();
             }
+            // What is on the screen as the message is written.
+            let chat = state.thread_home(&conversation);
+            let drawn = match chat.as_ref().unwrap_or(&conversation) {
+                Conversation::DirectMessage { id } => state.e2ee.drawn(id).cloned(),
+                _ => None,
+            };
             state.sends.insert(
                 nonce.clone(),
                 PendingSend {
@@ -553,8 +589,10 @@ impl Core {
                     first_attempt_at: None,
                     unanswered: false,
                     client_id: client_id.clone(),
-                    event,
-                    payload,
+                    draft: written,
+                    bound: drawn.as_ref().is_some_and(|seen| seen.encrypted),
+                    restarts: drawn.map(|seen| seen.restarts).unwrap_or_default(),
+                    tried: false,
                     in_flight: false,
                     parked_since: None,
                     failed: None,
@@ -609,15 +647,40 @@ impl Core {
             }
             send.in_flight = true;
             send.first_attempt_at.get_or_insert(now);
-            Some((send.event, send.payload.clone()))
+            let sending = Sending {
+                id: nonce.clone(),
+                bound: send.bound,
+                restarts: send.restarts.clone(),
+                retry: std::mem::replace(&mut send.tried, true),
+            };
+            let (event, payload) = wire_send(&send.conversation, &send.draft, &nonce);
+            Some((send.conversation.clone(), sending, event, payload))
         });
-        let Some((event, payload)) = job else {
+        let Some((conversation, sending, event, payload)) = job else {
             return;
         };
-        let answer = services
-            .realtime
-            .emit_with_ack(event.to_owned(), payload, SEND_ACK_TIMEOUT_MS)
-            .await;
+        let session = self.read(|state| state.session_epoch);
+        let services = services.clone();
+        let post = Box::new(move |leave| -> dm_post::Pending<_> {
+            Box::pin(async move { dm_post::post(&services, leave, event, payload).await })
+        });
+        let until = Instant::now() + SETTLE;
+        let answer = match self.through(&conversation, sending, until, post).await {
+            Ok(request) => request.await,
+            Err(why) => {
+                self.write(|state, now| {
+                    if state.session_epoch != session {
+                        return;
+                    }
+                    if let Some(send) = state.sends.get_mut(&nonce) {
+                        send.bound |= why.encrypted;
+                    }
+                    let not_sent = failure("E2EE_NOT_SENT", words::COULD_NOT_SEND, true);
+                    state.settle_send(&nonce, SendOutcome::Failed(not_sent), now);
+                });
+                return;
+            }
+        };
         // It left and nothing came back: the server may have stored it.
         let unanswered = matches!(
             answer,
@@ -629,9 +692,22 @@ impl Core {
             Err(RealtimeError::AckTimedOut) => SendOutcome::Failed(timed_out()),
             Err(RealtimeError::Closed) => SendOutcome::Failed(no_connection()),
         };
+        let refused = match &outcome {
+            SendOutcome::Failed(error) => Some(error.code.as_str()),
+            _ => None,
+        };
+        let encrypted = refused == Some("CHAT_ENCRYPTED");
+        // Anything else leaves the draft, for the next try.
+        if encrypted
+            || matches!(outcome, SendOutcome::Delivered { .. })
+            || refused == Some("DM_BLOCKED")
+        {
+            self.dm_answered(&nonce, encrypted);
+        }
         self.write(|state, now| {
-            if unanswered && let Some(send) = state.sends.get_mut(&nonce) {
-                send.unanswered = true;
+            if let Some(send) = state.sends.get_mut(&nonce) {
+                send.unanswered |= unanswered;
+                send.bound |= encrypted;
             }
             state.settle_send(&nonce, outcome, now);
         });

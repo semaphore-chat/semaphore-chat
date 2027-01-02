@@ -304,6 +304,7 @@ impl Core {
                 }
                 let mut busy = 0;
                 let answer = loop {
+                    self.allow_clip_upload(id, &clip.destination).await?;
                     let upload = FileUpload {
                         filename: UPLOAD_NAME.into(),
                         mime_type: "video/mp4".into(),
@@ -356,6 +357,7 @@ impl Core {
         };
         let mut busy = 0;
         loop {
+            self.allow_clip_upload(id, &clip.destination).await?;
             // Signed out or discarded since the last answer: this would go as someone else.
             // From here the server may act, so the clip can't be cancelled any more.
             self.write(|state, _| {
@@ -436,6 +438,22 @@ impl Core {
                 _ => self.wait_out_busy(id, error, &mut busy).await?,
             }
         }
+    }
+
+    /// [`Core::allow_clip`] for a clip being sent: a refused one can still go to the library.
+    async fn allow_clip_upload(&self, id: u64, destination: &ClipDestination) -> Result<(), Stop> {
+        let Err(refused) = self.allow_clip(destination).await else {
+            return Ok(());
+        };
+        self.write(|state, _| {
+            if let Some(job) = state.clip_job(id) {
+                job.destination_refused = true;
+            }
+        });
+        Err(match refused {
+            CoreError::Failed { message } => stopped_with(&message),
+            _ => Stop::Gone,
+        })
     }
 
     /// Waits for a busy server, a few times; anything else is the attempt's failure.

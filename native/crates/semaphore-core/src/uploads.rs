@@ -15,6 +15,7 @@ use crate::backend::{
     FileDownloadError, FileUpload, FileWriteError, FileWriter, UploadProgress, UploadSource,
 };
 use crate::client::{Core, Effect, State};
+use crate::e2ee::words;
 use crate::lifecycle::{ConnectionState, NetworkState};
 use crate::model::{
     Conversation, ErrorView, MessageLink, OutgoingFile, OutgoingFileView, OutgoingState,
@@ -454,6 +455,11 @@ impl Core {
                 let network = state.network_epoch;
                 let job = state.uploads.get_mut(&nonce)?;
                 let message_id = job.message_id.clone()?;
+                let home = job
+                    .thread_home
+                    .as_ref()
+                    .unwrap_or(&job.conversation)
+                    .clone();
                 if job.files.iter().any(|file| file.running) {
                     return None;
                 }
@@ -468,6 +474,7 @@ impl Core {
                     file.cancel = Some(cancel);
                 }
                 Some((
+                    home,
                     message_id.clone(),
                     file.id,
                     file.size,
@@ -482,12 +489,16 @@ impl Core {
                     file.uploaded,
                 ))
             });
-            let Some((message_id, file_id, total, upload, cancelled, uploaded)) = next else {
+            let Some((home, message_id, file_id, total, upload, cancelled, uploaded)) = next else {
                 return;
             };
             let file = match uploaded {
                 Some(file) => file,
                 None => {
+                    if let Err(refused) = self.allow_file(&home).await {
+                        self.refuse_file(&nonce, file_id, refused);
+                        continue;
+                    }
                     let progress = self.progress(nonce.clone(), file_id, total);
                     let uploaded = tokio::select! {
                         biased;
@@ -539,6 +550,10 @@ impl Core {
                     id
                 }
             };
+            if let Err(refused) = self.allow_file(&home).await {
+                self.refuse_file(&nonce, file_id, refused);
+                continue;
+            }
             let attached = services
                 .backend
                 .messages_controller_add_attachment(
@@ -588,6 +603,38 @@ impl Core {
                 }
             });
         }
+    }
+
+    /// Whether a file may go into `home` now.
+    async fn allow_file(&self, home: &Conversation) -> Result<(), CoreError> {
+        self.guard_conversation(home, words::FILE_CHAT_ENCRYPTED)
+            .await
+    }
+
+    /// The file stays on its row with why it did not go.
+    fn refuse_file(&self, nonce: &str, file_id: u64, refused: CoreError) {
+        let message = match refused {
+            CoreError::Failed { message } => message,
+            _ => words::COULD_NOT_SEND.to_owned(),
+        };
+        self.write(|state, _| {
+            let Some(job) = state.uploads.get_mut(nonce) else {
+                return;
+            };
+            if let Some(file) = job.files.iter_mut().find(|file| file.id == file_id) {
+                file.running = false;
+                file.attaching = false;
+                file.cancel = None;
+                file.unanswered = false;
+                file.failed = Some(ErrorView {
+                    code: "E2EE_NOT_SENT".into(),
+                    message,
+                    retryable: true,
+                    retry_after_ms: None,
+                });
+            }
+            state.touch_upload_row(nonce);
+        });
     }
 
     /// Reports an upload's progress to its row, now and then.

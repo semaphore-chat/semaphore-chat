@@ -15,8 +15,11 @@
 //! sends last wins: a response, or an event that arrived meanwhile, replaces the local guess.
 
 use crate::cache::keys;
-use crate::client::{Core, State, user_view};
+use crate::client::{Core, Services, State, user_view};
+use crate::dm_post;
 use crate::e2ee::chat::opened::Content;
+use crate::e2ee::chat::way::{Need, SETTLE, Sending};
+use crate::e2ee::words;
 use crate::model::{
     ChannelModeration, ChannelModerationView, Conversation, LoadState, MentionKind, MessageDraft,
     PinnedList, PinnedRow, ReactionUsers, UserView, ViewKey,
@@ -29,8 +32,9 @@ use crate::text::{draft_to_spans_with, spans_to_text};
 use semaphore_wire::enums::{InstanceRole, MessageRemoval, RbacAction};
 use semaphore_wire::types::{self as wire, MessageDto};
 use serde_json::Value;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Weak};
+use tokio::time::Instant;
 
 /// How many reactors a tooltip names: the web's `ReactionTooltip`.
 pub const REACTION_USERS_SHOWN: usize = 15;
@@ -1067,7 +1071,7 @@ impl Core {
                 .map_err(|error| failed(format!("the edit can't be sent: {error}")))?;
         let shown_spans: Vec<wire::SpanDto> = serde_json::from_value(Value::Array(spans))
             .map_err(|error| failed(format!("the edit can't be shown: {error}")))?;
-        let change = self.write(|state, now| {
+        let (change, home, drawn) = self.write(|state, now| {
             let current = state
                 .find_message(&message_id)
                 .ok_or_else(|| failed("that message isn't loaded"))?;
@@ -1079,8 +1083,21 @@ impl Core {
             }
             // A readable edit of an encrypted message would send its text unsealed.
             if !matches!(state.content_of(&current), Content::Plain(_)) {
-                return Err(failed(crate::e2ee::words::FAILED));
+                return Err(failed(words::FAILED));
             }
+            // A message that says nothing of where it is has itself read for that.
+            let home = current
+                .direct_message_group_id
+                .clone()
+                .map(|id| Conversation::DirectMessage { id })
+                .or_else(|| message_conversation(&current))
+                .unwrap_or_else(|| Conversation::Thread {
+                    parent_message_id: message_id.clone(),
+                });
+            let drawn = match state.thread_home(&home).as_ref().unwrap_or(&home) {
+                Conversation::DirectMessage { id } => state.e2ee.drawn(id).cloned(),
+                _ => None,
+            };
             let mut shown = current.clone();
             shown.spans = shown_spans.clone();
             shown.edited_at = Some(timestamp(now));
@@ -1103,7 +1120,7 @@ impl Core {
                     shown: edit_fields(&shown),
                 },
             );
-            Ok(change)
+            Ok((change, home, drawn))
         })?;
         let body = wire::UpdateMessageDto {
             // Absent leaves the attachments as they are on the server, files that finished
@@ -1116,11 +1133,10 @@ impl Core {
             spans: wire_spans,
             sealed: None,
         };
-        let result = services
-            .backend
-            .messages_controller_update(message_id.clone(), body)
-            .await
-            .map_err(|error| self.backend_refused(error));
+        let restarts = drawn.map(|seen| seen.restarts).unwrap_or_default();
+        let result = self
+            .post_edit(services, &home, restarts, message_id.clone(), body)
+            .await;
         self.write(|state, _| {
             let Some(pending) = state.actions.pending_edits.get_mut(&message_id) else {
                 return;
@@ -1151,6 +1167,74 @@ impl Core {
             }
         });
         result.map(|_| ())
+    }
+
+    /// Sends an edit the way it has to go now. The rules give leave for one try of it, under an
+    /// id of its own.
+    async fn post_edit(
+        &self,
+        services: &Services,
+        home: &Conversation,
+        restarts: BTreeMap<String, u64>,
+        message_id: String,
+        body: wire::UpdateMessageDto,
+    ) -> Result<wire::MessageDto, CoreError> {
+        let try_id = uuid::Uuid::new_v4().to_string();
+        let sending = Sending {
+            id: try_id.clone(),
+            bound: false,
+            restarts,
+            retry: false,
+        };
+        let not_sent = || failed(words::COULD_NOT_SEND);
+        let (services, id) = (services.clone(), try_id.clone());
+        let post = Box::new(move |leave| -> dm_post::Pending<_> {
+            Box::pin(async move { dm_post::edit(&services, leave, &id, message_id, body).await })
+        });
+        let until = Instant::now() + SETTLE;
+        let request = self.through(home, sending, until, post).await;
+        let result = request.map_err(|_| not_sent())?.await;
+        let encrypted = matches!(&result, Err(error) if error.code.as_str() == "CHAT_ENCRYPTED");
+        if encrypted {
+            self.dm_answered(&try_id, true);
+        }
+        // The try is over, whatever came of it.
+        self.dm_answered(&try_id, false);
+        result.map_err(|error| {
+            if encrypted {
+                not_sent()
+            } else {
+                self.backend_refused(error)
+            }
+        })
+    }
+
+    /// [`Core::guard_dm`] for something on a message, which is read if it isn't loaded.
+    async fn guard_message(&self, message_id: &str, words: &str) -> Result<(), CoreError> {
+        if self.dm_need() == Need::None {
+            return Ok(());
+        }
+        let dto = match self.read(|state| state.find_message(message_id)) {
+            Some(dto) => dto,
+            None => {
+                let services = self.services().ok_or_else(|| unavailable("the backend"))?;
+                let read = services
+                    .backend
+                    .messages_controller_find_one(message_id.to_owned());
+                let read = tokio::time::timeout(SETTLE, read).await;
+                read.map_err(|_| failed(words::COULD_NOT_SEND))?
+                    .map_err(|_| failed(words::COULD_NOT_SEND))?
+            }
+        };
+        match dto
+            .direct_message_group_id
+            .clone()
+            .map(|id| Conversation::DirectMessage { id })
+            .or_else(|| message_conversation(&dto))
+        {
+            Some(conversation) => self.guard_conversation(&conversation, words).await,
+            None => Err(failed(words::COULD_NOT_SEND)),
+        }
     }
 
     /// Deletes a message of this user's, loaded or not, begun in the session `session`.
@@ -1663,24 +1747,32 @@ impl Core {
             Some(None) => return Ok(()),
             Some(Some(events)) => events,
         };
-        let result = if add {
-            services
-                .backend
-                .messages_controller_add_reaction(wire::AddReactionDto {
-                    emoji: add_emoji.expect("parsed for this branch"),
-                    message_id: parsed,
-                })
-                .await
-        } else {
-            services
-                .backend
-                .messages_controller_remove_reaction(wire::RemoveReactionDto {
-                    emoji: remove_emoji.expect("parsed for this branch"),
-                    message_id: parsed,
-                })
-                .await
-        }
-        .map_err(|error| self.backend_failed(error));
+        // Taking a reaction back is free whatever the chat is now.
+        let allowed = match add {
+            true => self.guard_message(&message_id, words::CANT_REACT).await,
+            false => Ok(()),
+        };
+        let result = match allowed {
+            Err(refused) => Err(refused),
+            Ok(()) => if add {
+                services
+                    .backend
+                    .messages_controller_add_reaction(wire::AddReactionDto {
+                        emoji: add_emoji.expect("parsed for this branch"),
+                        message_id: parsed,
+                    })
+                    .await
+            } else {
+                services
+                    .backend
+                    .messages_controller_remove_reaction(wire::RemoveReactionDto {
+                        emoji: remove_emoji.expect("parsed for this branch"),
+                        message_id: parsed,
+                    })
+                    .await
+            }
+            .map_err(|error| self.backend_failed(error)),
+        };
         self.write(|state, _| {
             if state.session_epoch != epoch {
                 return;

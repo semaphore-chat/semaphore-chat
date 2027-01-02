@@ -161,6 +161,8 @@ fn keep_older(rows: &mut Rows, user: &str, new: &List) {
 }
 
 pub struct Server {
+    /// While true, the public settings can't be read.
+    pub settings_down: std::sync::atomic::AtomicBool,
     pub rows: Mutex<Rows>,
     pub journal: Journal,
     /// `deviceLinkNotes`: a sign-in code passes on the note about a new device's keys.
@@ -182,6 +184,7 @@ pub struct Server {
 impl Default for Server {
     fn default() -> Self {
         Self {
+            settings_down: Default::default(),
             rows: Mutex::default(),
             journal: Journal::default(),
             notes: AtomicBool::new(true),
@@ -362,6 +365,9 @@ pub struct E2eeFakes {
 impl E2eeFakes {
     pub fn settings(&self) -> Option<BackendResult<wire::PublicSettingsResponseDto>> {
         let server = self.server.lock().unwrap().clone()?;
+        if server.settings_down.load(Ordering::SeqCst) {
+            return Some(Err(super::refused()));
+        }
         server.journal.lock().unwrap().push("read settings".into());
         let mut settings = json!({
             "name": "Test", "registrationMode": "OPEN", "maxFileSizeBytes": 1000,
