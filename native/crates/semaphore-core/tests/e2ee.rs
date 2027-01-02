@@ -46,6 +46,8 @@ struct Disk {
     open: HashSet<String>,
     /// File writes that are still to fail.
     fail_files: u32,
+    /// The next save of a state that holds a claim about this user fails.
+    fail_claim: Option<&'static str>,
     /// Saves of a removed state still to work before one fails.
     fail_removed_after: Option<u32>,
     locked: bool,
@@ -146,6 +148,14 @@ impl E2eeStore for Store {
     }
 }
 
+fn claims_of(text: &str, user: &str) -> usize {
+    let file: Value = serde_json::from_str(text).unwrap();
+    let state: Value = serde_json::from_str(file["state"].as_str().unwrap()).unwrap();
+    state["people"][user]["claims"]
+        .as_array()
+        .map_or(0, Vec::len)
+}
+
 fn status_of(text: &str) -> String {
     let file: Value = serde_json::from_str(text).unwrap();
     let state: Value = serde_json::from_str(file["state"].as_str().unwrap()).unwrap();
@@ -172,6 +182,12 @@ impl E2eeAccountStore for Opened {
                 if left == 0 {
                     return Err(StoreError::Failed);
                 }
+            }
+            if let Some(user) = disk.fail_claim
+                && claims_of(&text, user) > 0
+            {
+                disk.fail_claim = None;
+                return Err(StoreError::Failed);
             }
             if disk.fail_files > 0 {
                 disk.fail_files -= 1;

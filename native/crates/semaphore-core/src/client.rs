@@ -546,9 +546,7 @@ impl State {
 
     /// Forgets the conversations least recently used that nothing depends on.
     pub fn trim_windows(&mut self) {
-        let rows = self.windows.values().flat_map(|window| window.rows());
-        self.sealed
-            .trim(rows.map(|row| row.message.dto.id.as_str()));
+        self.trim_sealed();
         let mut idle: Vec<(u64, Conversation)> = self
             .windows
             .iter()

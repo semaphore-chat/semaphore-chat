@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use semaphore_e2ee::rules::{Event, Head, Status};
+use semaphore_e2ee::rules::{Event, Head, Opening as Opens, Seals, Status};
 use semaphore_e2ee::{Kind, List, SealSecret};
 use semaphore_wire::types as wire;
 use tokio::time::Instant;
@@ -50,13 +50,13 @@ pub(super) struct Opening {
     pub(super) awaiting: HashSet<String>,
     /// Writers whose lists were asked for already: once until something is new.
     looked: HashSet<String>,
-    /// Users whose lists were stored since the keys were last looked at.
-    fresh: BTreeSet<String>,
     /// Headers the rules have heard whole, by name.
     told: HashSet<Name>,
     /// Seals reported as bad, by ref and seal.
     reported: HashSet<(String, String)>,
     news: Option<News>,
+    /// What was last said of whether this device may open.
+    may_open: Option<bool>,
     again_at: Option<Instant>,
 }
 
@@ -92,9 +92,14 @@ impl State {
 impl Run<'_> {
     /// A person's lists were read and what the rules made of them is stored.
     pub(super) fn lists_stored(&mut self, user: &str, lists: &[List]) {
-        self.opening.book.add(user, lists);
+        let state = self.device.as_ref().map(|device| &device.state);
+        self.opening.book.add(user, lists, |list| {
+            state.is_some_and(|state| state.accepts(list))
+        });
         self.opening.awaiting.remove(user);
-        self.opening.fresh.insert(user.to_owned());
+        if let Ok(id) = uuid::Uuid::parse_str(user) {
+            self.retries.done(RetryKey::Lists(id));
+        }
     }
 
     /// Something may be new on the server: what is waited for is tried again.
@@ -117,24 +122,45 @@ impl Run<'_> {
             self.opening.again_at = None;
             return;
         }
-        for user in std::mem::take(&mut self.opening.fresh) {
-            if !self.give_parked(Some(&user)).await {
-                return;
-            }
+        // A save that fails forgets the device, which makes all of it news again.
+        if self.watch_for_news() && !self.give_parked().await {
+            return;
         }
         self.take_held().await;
-        self.watch_for_news();
         self.ask_keys();
     }
 
-    /// Gives the parked headers (all, or of one writer) to the rules again: one whose writer's
+    /// Tells the rows whether this device may open: the rules' answer for a key it can read.
+    pub(super) fn say_may_open(&mut self) {
+        let Some(device) = &self.device else {
+            return;
+        };
+        let readable = Seals {
+            author_known: true,
+            sealed: true,
+            too_new: false,
+            damaged: false,
+        };
+        let may = device.state.opening("", readable) == Opens::Open;
+        if self.opening.may_open == Some(may) {
+            return;
+        }
+        self.opening.may_open = Some(may);
+        let epoch = self.key.epoch;
+        self.core.write(|state, _| {
+            if state.session_epoch == epoch {
+                state.set_may_open(may);
+            }
+        });
+    }
+
+    /// Gives the parked headers to the rules again: one whose writer's
     /// head a list now has counts whole, the heads it names for the other person too. False if
     /// the state could not be stored.
     ///
-    /// Asked with all of them before a message is let go: a claim about my own list holds every
-    /// chat.
-    pub(super) async fn give_parked(&mut self, writer: Option<&str>) -> bool {
-        for parked in self.opening.parked.of(writer) {
+    /// Asked before a message is let go: a claim about my own list holds every chat.
+    pub(super) async fn give_parked(&mut self) -> bool {
+        for parked in self.opening.parked.all() {
             let Some(device) = &self.device else {
                 return false;
             };
@@ -144,6 +170,7 @@ impl Run<'_> {
                     if !self.change(Event::Header(fact)).await {
                         return false;
                     }
+                    self.opening.told.insert(parked.name());
                 }
                 Again::Refused => {}
             }
@@ -153,17 +180,18 @@ impl Run<'_> {
     }
 
     /// Looks whether lists or this device changed: then the waiting keys are tried again, and
-    /// the removed devices are told.
-    fn watch_for_news(&mut self) {
+    /// the removed devices are told. True if something did.
+    fn watch_for_news(&mut self) -> bool {
         let Some(device) = &self.device else {
-            return;
+            return false;
         };
         let news = News {
             status: device.state.own().status,
             keys: device.keys().is_some(),
             heads: self.opening.book.heads(&device.state),
         };
-        if self.opening.news.as_ref() != Some(&news) {
+        let new = self.opening.news.as_ref() != Some(&news);
+        if new {
             self.opening.news = Some(news);
             self.opening.again_at.get_or_insert(Instant::now() + JOIN);
             self.publish_removed();
@@ -177,6 +205,7 @@ impl Run<'_> {
                 }
             });
         }
+        new
     }
 
     /// The devices the lists of the people known here say are removed.
@@ -363,8 +392,13 @@ impl Run<'_> {
                 return true;
             }
         }
+        // One that is kept for its writer's head has been heard as far as it can be.
         if let Some(fact) = read.header
             && !self.opening.told.contains(&name)
+            && !read
+                .parked
+                .as_ref()
+                .is_some_and(|parked| self.opening.parked.holds(parked))
         {
             if !self.change(Event::Header(fact)).await {
                 return false;
@@ -393,9 +427,9 @@ impl Run<'_> {
         };
         let is = device.state.opening(&name.1, read.seals);
         let key = match (is, read.key) {
-            (semaphore_e2ee::rules::Opening::Open, Some(key)) => KeyState::Open(Arc::new(key)),
-            (semaphore_e2ee::rules::Opening::TooNew, _) => KeyState::Closed(Closed::TooNew),
-            (semaphore_e2ee::rules::Opening::Damaged, _) => KeyState::Closed(Closed::Damaged),
+            (Opens::Open, Some(key)) => KeyState::Open(Arc::new(key)),
+            (Opens::TooNew, _) => KeyState::Closed(Closed::TooNew),
+            (Opens::Damaged, _) => KeyState::Closed(Closed::Damaged),
             _ => KeyState::Closed(Closed::Waiting),
         };
         self.settle(name, key);
