@@ -293,6 +293,7 @@ impl Server {
     /// A request as it arrives: in the journal, then held, refused or failed as told.
     async fn arrive(&self, op: &'static str, carried: String) -> Result<(), E2eeCallError> {
         self.journal.lock().unwrap().push(format!("call {op}"));
+        super::journal::record(&format!("e2ee {op}"), &[], None);
         self.note(op, &carried);
         let past = self.hold_after.lock().unwrap().get(op).copied();
         if past.is_some_and(|past| self.count(op) > past) {

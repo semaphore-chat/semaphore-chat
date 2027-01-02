@@ -138,6 +138,7 @@ impl W2Fakes {
             call.push_str(arg);
         }
         self.calls.lock().unwrap().push(call);
+        super::journal::record(op, args, None);
         let scripted = self
             .scripted
             .lock()

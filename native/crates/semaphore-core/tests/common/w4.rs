@@ -153,6 +153,11 @@ impl ReplayBackend for FakeBackend {
         let not_posted = self.clip_not_posted.lock().unwrap().clone();
         let posted = body.target_channel_id.is_some() && not_posted.is_none();
         self.clip_registers.lock().unwrap().push(body.clone());
+        super::journal::record(
+            "livekit_controller_register_clip",
+            &[],
+            super::journal::body(&body),
+        );
         {
             let mut errors = self.register_errors.lock().unwrap();
             if !errors.is_empty() {

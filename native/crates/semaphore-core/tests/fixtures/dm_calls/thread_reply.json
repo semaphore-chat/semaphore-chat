@@ -1,0 +1,17 @@
+[
+{"step":"one-to-one DM"},
+{"step":"parent loaded"},
+{"call":"emit_with_ack sendThreadReply","body":{"attachments":[],"clientNonce":"<random-1>","parentMessageId":"00000000-0000-4000-8000-000000000100","spans":[{"text":"in the thread","type":"PLAINTEXT"}]}},
+{"step":"parent not loaded"},
+{"call":"emit_with_ack sendThreadReply","body":{"attachments":[],"clientNonce":"<random-2>","parentMessageId":"00000000-0000-4000-8000-000000000099","spans":[{"text":"in the thread","type":"PLAINTEXT"}]}},
+{"step":"group DM"},
+{"step":"parent loaded"},
+{"call":"emit_with_ack sendThreadReply","body":{"attachments":[],"clientNonce":"<random-3>","parentMessageId":"00000000-0000-4000-8000-000000000100","spans":[{"text":"in the thread","type":"PLAINTEXT"}]}},
+{"step":"parent not loaded"},
+{"call":"emit_with_ack sendThreadReply","body":{"attachments":[],"clientNonce":"<random-4>","parentMessageId":"00000000-0000-4000-8000-000000000099","spans":[{"text":"in the thread","type":"PLAINTEXT"}]}},
+{"step":"channel"},
+{"step":"parent loaded"},
+{"call":"emit_with_ack sendThreadReply","body":{"attachments":[],"clientNonce":"<random-5>","parentMessageId":"00000000-0000-4000-8000-000000000100","spans":[{"text":"in the thread","type":"PLAINTEXT"}]}},
+{"step":"parent not loaded"},
+{"call":"emit_with_ack sendThreadReply","body":{"attachments":[],"clientNonce":"<random-6>","parentMessageId":"00000000-0000-4000-8000-000000000099","spans":[{"text":"in the thread","type":"PLAINTEXT"}]}}
+]

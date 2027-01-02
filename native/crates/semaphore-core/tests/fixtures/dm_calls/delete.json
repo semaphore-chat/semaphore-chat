@@ -1,0 +1,17 @@
+[
+{"step":"one-to-one DM"},
+{"call":"messages_controller_remove","args":["00000000-0000-4000-8000-000000000100"]},
+{"step":"refused, then again"},
+{"call":"messages_controller_remove","args":["00000000-0000-4000-8000-000000000101"]},
+{"call":"messages_controller_remove","args":["00000000-0000-4000-8000-000000000101"]},
+{"step":"group DM"},
+{"call":"messages_controller_remove","args":["00000000-0000-4000-8000-000000000100"]},
+{"step":"refused, then again"},
+{"call":"messages_controller_remove","args":["00000000-0000-4000-8000-000000000101"]},
+{"call":"messages_controller_remove","args":["00000000-0000-4000-8000-000000000101"]},
+{"step":"channel"},
+{"call":"messages_controller_remove","args":["00000000-0000-4000-8000-000000000100"]},
+{"step":"refused, then again"},
+{"call":"messages_controller_remove","args":["00000000-0000-4000-8000-000000000101"]},
+{"call":"messages_controller_remove","args":["00000000-0000-4000-8000-000000000101"]}
+]

@@ -1,0 +1,7 @@
+[
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-1>","directMessageGroupId":"00000000-0000-4000-8000-000000000001","pendingAttachments":1,"spans":[{"text":"one","type":"PLAINTEXT"}]}},
+{"call":"file_upload_controller_upload_file","body":{"content":"inside a.txt","filename":"a.txt","mimeType":"text/plain","resourceId":"00000000-0000-4000-8000-000000000200","resourceType":"MESSAGE_ATTACHMENT"}},
+{"step":"the network goes and comes back"},
+{"call":"file_upload_controller_upload_file","body":{"content":"inside a.txt","filename":"a.txt","mimeType":"text/plain","resourceId":"00000000-0000-4000-8000-000000000200","resourceType":"MESSAGE_ATTACHMENT"}},
+{"call":"messages_controller_add_attachment","args":["00000000-0000-4000-8000-000000000200"],"body":{"fileId":"<random-2>"}}
+]

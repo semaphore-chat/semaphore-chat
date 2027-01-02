@@ -1,0 +1,23 @@
+[
+{"step":"cancel one of two before the message is acked"},
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-1>","directMessageGroupId":"00000000-0000-4000-8000-000000000001","pendingAttachments":2,"spans":[{"text":"two","type":"PLAINTEXT"}]}},
+{"call":"messages_controller_add_attachment","args":["00000000-0000-4000-8000-000000000200"],"body":{}},
+{"call":"file_upload_controller_upload_file","body":{"content":"inside b.txt","filename":"b.txt","mimeType":"text/plain","resourceId":"00000000-0000-4000-8000-000000000200","resourceType":"MESSAGE_ATTACHMENT"}},
+{"call":"messages_controller_add_attachment","args":["00000000-0000-4000-8000-000000000200"],"body":{"fileId":"<random-2>"}},
+{"step":"cancel a failed one"},
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-3>","directMessageGroupId":"00000000-0000-4000-8000-000000000001","pendingAttachments":1,"spans":[{"text":"text stays","type":"PLAINTEXT"}]}},
+{"call":"file_upload_controller_upload_file","body":{"content":"inside c.txt","filename":"c.txt","mimeType":"text/plain","resourceId":"00000000-0000-4000-8000-000000000201","resourceType":"MESSAGE_ATTACHMENT"}},
+{"call":"messages_controller_add_attachment","args":["00000000-0000-4000-8000-000000000201"],"body":{}},
+{"step":"cancel the only file of a message with no text"},
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-4>","directMessageGroupId":"00000000-0000-4000-8000-000000000001","pendingAttachments":1,"spans":[{"text":"","type":"PLAINTEXT"}]}},
+{"call":"file_upload_controller_upload_file","body":{"content":"inside d.txt","filename":"d.txt","mimeType":"text/plain","resourceId":"00000000-0000-4000-8000-000000000202","resourceType":"MESSAGE_ATTACHMENT"}},
+{"call":"messages_controller_find_one","args":["00000000-0000-4000-8000-000000000202"]},
+{"call":"messages_controller_remove","args":["00000000-0000-4000-8000-000000000202"]},
+{"step":"the same, and the message can't be read first"},
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-5>","directMessageGroupId":"00000000-0000-4000-8000-000000000001","pendingAttachments":1,"spans":[{"text":"","type":"PLAINTEXT"}]}},
+{"call":"file_upload_controller_upload_file","body":{"content":"inside d.txt","filename":"d.txt","mimeType":"text/plain","resourceId":"00000000-0000-4000-8000-000000000203","resourceType":"MESSAGE_ATTACHMENT"}},
+{"call":"messages_controller_find_one","args":["00000000-0000-4000-8000-000000000203"]},
+{"call":"messages_controller_add_attachment","args":["00000000-0000-4000-8000-000000000203"],"body":{}},
+{"step":"discard a refused send that had files"},
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-6>","directMessageGroupId":"00000000-0000-4000-8000-000000000001","pendingAttachments":1,"spans":[{"text":"never","type":"PLAINTEXT"}]}}
+]
