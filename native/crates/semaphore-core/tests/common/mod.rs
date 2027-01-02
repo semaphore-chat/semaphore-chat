@@ -1005,6 +1005,7 @@ impl MessagesBackend for FakeBackend {
         &self,
         body: wire::AddReactionDto,
     ) -> BackendResult<wire::MessageReactionsDto> {
+        self.e2ee.takes_content(&body.message_id.to_string())?;
         self.fake_react(
             "add_reaction",
             body.message_id.to_string(),
@@ -1033,7 +1034,10 @@ impl MessagesBackend for FakeBackend {
         id: String,
         body: wire::UpdateMessageDto,
     ) -> BackendResult<MessageDto> {
-        self.fake_update(id, body).await
+        match self.e2ee.readable_edit(&id, &body) {
+            Some(answer) => answer,
+            None => self.fake_update(id, body).await,
+        }
     }
 
     async fn messages_controller_remove(&self, id: String) -> BackendResult<()> {
@@ -1354,6 +1358,9 @@ impl FilesBackend for FakeBackend {
         id: String,
         body: wire::AddAttachmentDto,
     ) -> BackendResult<wire::MessageDto> {
+        if body.file_id.is_some() {
+            self.e2ee.takes_content(&id)?;
+        }
         self.attaches
             .lock()
             .unwrap()
@@ -1438,6 +1445,9 @@ pub struct FakeRealtime {
     /// Every `emit` fails while set.
     pub emit_fails: Mutex<bool>,
     pub calls: Mutex<Vec<String>>,
+    /// A server with encrypted chats and who this socket is: it then takes the direct messages
+    /// and answers their acks, ahead of `acks`.
+    pub chats: Mutex<Option<(Arc<e2ee::Server>, String)>>,
 }
 
 impl FakeRealtime {
@@ -1512,7 +1522,21 @@ impl Realtime for FakeRealtime {
         payload: Value,
         _wait_ms: u64,
     ) -> Result<Vec<Value>, RealtimeError> {
-        self.sent.lock().unwrap().push((event, payload));
+        self.sent
+            .lock()
+            .unwrap()
+            .push((event.clone(), payload.clone()));
+        let chats = self.chats.lock().unwrap().clone();
+        if let Some((server, user)) = chats
+            && event == "sendDirectMessage"
+        {
+            return Ok(vec![match server.post_readable(&user, &payload) {
+                Ok(message) => json!({ "ok": true, "messageId": message.id }),
+                Err(refused) => json!({ "ok": false, "error": {
+                    "errorCode": refused.code, "message": refused.message, "retryable": false,
+                } }),
+            }]);
+        }
         let ack = self.acks.lock().unwrap().pop_front();
         match ack {
             None => Err(RealtimeError::AckTimedOut),

@@ -5,6 +5,7 @@
 //! ids use its verifiers and helpers too. The fake keeps no locks or retries of the backend's
 //! transactions: each call runs under the one e2ee lock.
 
+pub(crate) mod chat;
 pub(crate) mod keys;
 
 use crate::{Inner, lock};
@@ -104,6 +105,10 @@ pub(crate) struct E2ee {
     pub devices: Vec<DeviceRow>,
     pub notes: Vec<HandoverRow>,
     pub keys: keys::Keys,
+    /// The on/off records of each DM.
+    pub chats: HashMap<String, crate::chat_rules::Chat>,
+    /// The server takes readable content in an encrypted chat, as one that misbehaves would.
+    pub takes_readable: bool,
     next_seq: u64,
 }
 
@@ -114,6 +119,8 @@ impl E2ee {
             devices: Vec::new(),
             notes: Vec::new(),
             keys: keys::Keys::default(),
+            chats: HashMap::new(),
+            takes_readable: false,
             next_seq: 0,
         }
     }

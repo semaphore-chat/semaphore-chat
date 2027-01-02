@@ -14,6 +14,8 @@ fixtures = []
 tokio = { version = "1", features = ["macros", "rt", "sync", "time", "test-util"] }
 # Inline, not workspace, for the same reason as jiff below.
 proptest = "1.12"
+# The in-memory test server of encrypted chats checks a sealed message's signature.
+ed25519-dalek = { version = "3", default-features = false }
 
 # Keep [dependencies] last: scripts/test-policy.sh appends a dependency line to this file.
 # Rule, enforced by scripts/check-core-boundary.py: no UI crate, no desktop-only crate,

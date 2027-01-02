@@ -2,9 +2,16 @@
 //! device of a test, and each device's session in its [`E2eeFakes`]. It reads lists with the
 //! real reader, and loses, refuses or holds answers on demand.
 
+mod chat;
+/// The server's checks, the fake server's own.
+#[path = "../../../semaphore-fake-server/src/chat_rules.rs"]
+pub mod chat_rules;
+
 use super::{FakeBackend, decoded};
 use async_trait::async_trait;
-use semaphore_core::backend::{BackendResult, E2eeBackend, E2eeCallError, E2eeSession};
+use semaphore_core::backend::{
+    BackendError, BackendResult, E2eeBackend, E2eeCallError, E2eeSession,
+};
 use semaphore_e2ee::{List, UserId, base64url, from_base64url};
 use semaphore_wire::types as wire;
 use serde_json::{Value, json};
@@ -12,6 +19,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
+
+pub use chat::Chats;
 
 pub const USER: &str = "0a0a0a0a-0000-4000-8000-000000000001";
 pub const OTHER_USER: &str = "0b0b0b0b-0000-4000-8000-000000000002";
@@ -59,6 +68,8 @@ pub struct Rows {
     pub forget_before: bool,
     /// Keys a read gives beside those asked for.
     pub unasked: Vec<String>,
+    /// Records, messages and the ways to lie about them: `e2ee/chat.rs`.
+    pub chats: Chats,
 }
 
 /// One sending key: its ref, its header and a seal by device.
@@ -135,6 +146,18 @@ fn device_of(rows: &Rows, sid: &str) -> Option<String> {
         .rev()
         .find(|d| d["sessionId"] == sid)
         .map(|d| d["id"].as_str().unwrap().to_owned())
+}
+
+/// Keeps the list a newer generation replaces.
+fn keep_older(rows: &mut Rows, user: &str, new: &List) {
+    let Some(have) = rows.lists.get(user) else {
+        return;
+    };
+    let have = List::read(user_bytes(user), have).expect("a good list");
+    if have.generation() < new.generation() {
+        let row = (user.to_owned(), have.bytes().to_vec());
+        rows.chats.older_lists.push(row);
+    }
 }
 
 pub struct Server {
@@ -256,11 +279,9 @@ impl Server {
     }
 
     pub fn put_list(&self, user: &str, list: &List) {
-        self.rows
-            .lock()
-            .unwrap()
-            .lists
-            .insert(user.to_owned(), list.bytes().to_vec());
+        let mut rows = self.rows.lock().unwrap();
+        keep_older(&mut rows, user, list);
+        rows.lists.insert(user.to_owned(), list.bytes().to_vec());
     }
 
     async fn ask<T>(
@@ -341,6 +362,44 @@ impl E2eeFakes {
             .ok_or_else(|| failed(None, None))
     }
 
+    /// A readable edit of a message the server has, checked as it checks one; `None` for any
+    /// other message.
+    pub fn readable_edit(
+        &self,
+        id: &str,
+        body: &wire::UpdateMessageDto,
+    ) -> Option<BackendResult<wire::MessageDto>> {
+        let server = self.server.lock().unwrap().clone()?;
+        // Its own statement, so the rows are free again before the edit takes them.
+        let known = server
+            .rows
+            .lock()
+            .unwrap()
+            .chats
+            .messages
+            .iter()
+            .any(|m| m.id == id);
+        if !known {
+            return None;
+        }
+        let session = self.session.lock().unwrap().clone();
+        let user = session.map_or_else(|| USER.to_owned(), |s| s.user);
+        let body = serde_json::to_value(body).unwrap();
+        Some(
+            server
+                .edit_readable(&user, id, &body)
+                .map_err(backend_error),
+        )
+    }
+
+    /// Whether the server takes a reaction or a file on a message.
+    pub fn takes_content(&self, id: &str) -> BackendResult<()> {
+        match self.server.lock().unwrap().clone() {
+            Some(server) => server.takes_content(id).map_err(backend_error),
+            None => Ok(()),
+        }
+    }
+
     /// The server, if `session` is still this device's.
     fn check(&self, session: &E2eeSession) -> Result<Arc<Server>, E2eeCallError> {
         if self.session.lock().unwrap().as_ref() != Some(session) {
@@ -348,6 +407,10 @@ impl E2eeFakes {
         }
         self.server()
     }
+}
+
+fn backend_error(refused: chat_rules::Refused) -> BackendError {
+    super::api_error(refused.status, parsed(json!(refused.code)), refused.message)
 }
 
 fn parsed<T: serde::de::DeserializeOwned>(value: Value) -> T {
@@ -376,7 +439,11 @@ impl E2eeBackend for FakeBackend {
                 let mut lists: Vec<Value> = rows
                     .also
                     .iter()
-                    .chain(rows.stale.as_ref().or_else(|| rows.lists.get(&user)))
+                    .chain(
+                        chat::served_list(rows, &user)
+                            .or(rows.stale.as_ref())
+                            .or_else(|| rows.lists.get(&user)),
+                    )
                     .map(|bytes| list_row(&user, bytes))
                     .collect();
                 if rows.garbled {
@@ -472,6 +539,7 @@ impl E2eeBackend for FakeBackend {
                     // Starting over ends every other session.
                     rows.sessions.retain(|id| *id == sid);
                 }
+                keep_older(rows, &user, &list);
                 rows.lists.insert(user.clone(), bytes);
                 Ok(parsed(head_of(&user, &list)))
             })
@@ -560,8 +628,8 @@ impl E2eeBackend for FakeBackend {
                     .iter()
                     .filter_map(|id| {
                         let id = id.to_string();
-                        rows.lists
-                            .get(&id)
+                        chat::served_list(rows, &id)
+                            .or_else(|| rows.lists.get(&id))
                             .map(|bytes| parsed(list_row(&id, bytes)))
                     })
                     .collect())
@@ -661,6 +729,7 @@ impl E2eeBackend for FakeBackend {
         session: &E2eeSession,
         refs: Vec<String>,
     ) -> Result<Vec<wire::EeKeyDto>, E2eeCallError> {
+        let user = session.user.clone();
         self.e2ee
             .check(session)?
             .ask("keys", session, |rows| {
@@ -675,13 +744,11 @@ impl E2eeBackend for FakeBackend {
                     .chain(&rows.unasked)
                     .filter_map(|key_ref| by_ref.get(key_ref.as_str()))
                     .map(|key| {
-                        let seals: Vec<Value> = key
-                            .seals
-                            .iter()
-                            .map(|(device, sealed)| json!({ "device": device, "sealed": sealed }))
-                            .collect();
+                        let swapped = rows.chats.lies.headers.get(&key.key_ref);
                         parsed(json!({
-                            "ref": key.key_ref, "header": key.header, "seals": seals,
+                            "ref": key.key_ref,
+                            "header": swapped.unwrap_or(&key.header),
+                            "seals": chat::own_seals(rows, &user, key),
                         }))
                     })
                     .collect())
@@ -728,6 +795,68 @@ impl E2eeBackend for FakeBackend {
                     .collect())
             })
             .await
+    }
+
+    async fn e2ee_records(
+        &self,
+        session: &E2eeSession,
+        chat: String,
+    ) -> Result<wire::DmEncryptionDto, E2eeCallError> {
+        self.e2ee.check(session)?.records(session, chat).await
+    }
+
+    async fn e2ee_post_records(
+        &self,
+        session: &E2eeSession,
+        chat: String,
+        records: Vec<String>,
+    ) -> Result<wire::DmEncryptionDto, E2eeCallError> {
+        let server = self.e2ee.check(session)?;
+        server.take_records(session, chat, records).await
+    }
+
+    async fn e2ee_post_key(
+        &self,
+        session: &E2eeSession,
+        body: wire::PostEeKeyDto,
+    ) -> Result<wire::EeKeyStoredDto, E2eeCallError> {
+        self.e2ee.check(session)?.take_key(session, body).await
+    }
+
+    async fn e2ee_delete_seal(
+        &self,
+        session: &E2eeSession,
+        key_ref: String,
+        device: String,
+    ) -> Result<(), E2eeCallError> {
+        let server = self.e2ee.check(session)?;
+        server.drop_seal(session, key_ref, device).await
+    }
+
+    async fn e2ee_post_message(
+        &self,
+        session: &E2eeSession,
+        body: wire::CreateMessageDto,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        self.e2ee.check(session)?.take_message(session, body).await
+    }
+
+    async fn e2ee_edit_message(
+        &self,
+        session: &E2eeSession,
+        id: String,
+        body: wire::UpdateMessageDto,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        let server = self.e2ee.check(session)?;
+        server.take_edit(session, id, body).await
+    }
+
+    async fn e2ee_message(
+        &self,
+        session: &E2eeSession,
+        id: String,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        self.e2ee.check(session)?.one_message(session, id).await
     }
 
     async fn e2ee_sessions(

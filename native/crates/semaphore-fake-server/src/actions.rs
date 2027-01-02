@@ -19,6 +19,9 @@ pub(crate) struct EditBody {
     spans: Option<Vec<SendSpan>>,
     #[serde(default)]
     attachments: Option<Vec<String>>,
+    /// An encrypted message's next revision, base64url.
+    #[serde(default)]
+    pub sealed: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -43,6 +46,7 @@ fn room_payload(message: &MessageDto, removal: &str) -> Value {
 pub(crate) fn edit(inner: &Inner, id: &str, body: EditBody) -> Result<MessageDto, Refusal> {
     let me = inner.scenario.me.id.clone();
     let now = inner.now();
+    crate::e2ee::chat::takes_edit(inner, id)?;
     let mut data = lock(&inner.data);
     let message = find_message_mut(&mut data, id).ok_or(NOT_FOUND)?;
     if message.author_id.as_deref() != Some(me.as_str()) {

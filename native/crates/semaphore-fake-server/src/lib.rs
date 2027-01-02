@@ -10,6 +10,7 @@ mod actions;
 mod admin;
 mod appearance;
 mod calls;
+pub mod chat_rules;
 mod e2ee;
 mod gifs;
 mod http;
@@ -1093,6 +1094,19 @@ impl FakeServer {
         seals: &[(&str, &str, &[u8])],
     ) -> Option<String> {
         lock(&self.inner.e2ee).keys.put(dm_id, header, seals)
+    }
+
+    /// The stored on/off records of an encrypted DM, oldest first.
+    pub fn chat_records(&self, dm_id: &str) -> Vec<Vec<u8>> {
+        let e2ee = lock(&self.inner.e2ee);
+        let records = e2ee.chats.get(dm_id).into_iter().flat_map(|c| &c.records);
+        records.map(|r| r.record.bytes().to_vec()).collect()
+    }
+
+    /// Take readable messages and edits in an encrypted chat from now on, as a server that
+    /// misbehaves would. Lost answers, refusals and delays are the route controls'.
+    pub fn take_readable_in_encrypted_chats(&self, on: bool) {
+        lock(&self.inner.e2ee).takes_readable = on;
     }
 
     /// Change the stored seal of `key_ref` for `device_id`, so that it no longer opens.
