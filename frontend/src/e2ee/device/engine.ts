@@ -120,6 +120,8 @@ export const SIGN_OUT_SERVER_MS = 3_000;
 export const HISTORY_BATCH = 300;
 const KEY_REFS_PER_READ = 100;
 
+/** The longest a browser's timer holds: a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 /** The most headers and messages of other tabs that wait. */
 const MAX_HEADERS = 500;
 /** The most headers kept until their writer's head is known. */
@@ -507,7 +509,6 @@ export class DeviceEngine {
     const list = this.ownList();
     if (state === null || this.keys === null || !list) return [];
     const mine = own(state);
-    if (mine.status !== 'listed') return [];
     const head: Head = { generation: list.generation, number: list.head.number, hash: b64(list.head.hash) };
     const devices = new Set((this.newestOwn()?.entries ?? []).map((entry) => entry.device));
     return [...devices].filter(
@@ -667,6 +668,7 @@ export class DeviceEngine {
     this.heldHeaders.clear();
     this.workedHeaders.clear();
     this.ownWaiting.clear();
+    this.repair.drop();
     this.interrupt();
     if (this.leading) this.publishAs({ ...OFF_SNAPSHOT, phase: 'stopped', why: 'removed' });
     this.wake();
@@ -686,6 +688,7 @@ export class DeviceEngine {
   /** Resolves once nothing runs anymore and the lock is free. */
   async stop(): Promise<void> {
     this.stopping.abort();
+    this.repair.drop();
     this.wake();
     for (const answer of this.sent.values()) answer(null);
     await this.running;
@@ -1592,7 +1595,7 @@ export class DeviceEngine {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await new Promise<void>((resolve) => {
       this.wakeUp = resolve;
-      if (Number.isFinite(next)) timer = setTimeout(resolve, next - now);
+      if (Number.isFinite(next)) timer = setTimeout(resolve, Math.min(next - now, MAX_TIMER_MS));
     });
     clearTimeout(timer);
     this.wakeUp = null;
@@ -2487,7 +2490,6 @@ export class DeviceEngine {
     this.lasting = null;
     this.history = {};
     this.repair.clear();
-    this.listReadOn = null;
     this.askedToKeep = false;
     this.text = null;
     this.parsed = null;

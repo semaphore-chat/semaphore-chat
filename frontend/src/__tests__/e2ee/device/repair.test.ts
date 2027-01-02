@@ -1,9 +1,9 @@
 // @vitest-environment node
 /** Repair: my other devices get the seals they lack, once per connection. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { e2ee } from '@semaphore-chat/shared';
 import * as crypto from '../../../e2ee/crypto';
-import { todo } from '../../../e2ee/rules';
+import { own, todo } from '../../../e2ee/rules';
 import type { DeviceEngine, EngineDeps } from '../../../e2ee/device/engine';
 import {
   Browser,
@@ -87,6 +87,21 @@ async function devices(others = 1, deps: Partial<EngineDeps> = {}) {
 
 const sealedTo = (device: string) => server.keys.filter((key) => key.seals.has(device)).length;
 const askedFor = (device: string) => server.asked.filter((id) => id === device).length;
+
+/** Runs `act` while repair seals its first key. */
+function whileSealing(engine: DeviceEngine, act: () => void) {
+  const inner = engine as unknown as { sealFor: (...args: unknown[]) => Promise<unknown> };
+  const seal = inner.sealFor.bind(engine);
+  let first = true;
+  inner.sealFor = async (...args) => {
+    const sealed = await seal(...args);
+    if (first) {
+      first = false;
+      act();
+    }
+    return sealed;
+  };
+}
 
 async function opens(of: Browser, device: string, ref: string): Promise<boolean> {
   const keys = (await stored(of)).keys!;
@@ -302,14 +317,165 @@ describe('repair', () => {
     async (call) => {
       const { one, a, rest: [b, c] } = await devices(2, { pauses: [1, 1] });
       await makeKeys(one, 2);
-      server.faults.set(call, [BROKEN, BROKEN, BROKEN]);
+      // The first device, the second, then the first one's two further tries
+      server.faults.set(call, [BROKEN, BROKEN, BROKEN, BROKEN]);
       connect(a);
       await eventually(() => sealedTo(c.id) === 2);
       a.nudge();
       await settle();
-      expect([askedFor(b.id), sealedTo(b.id)]).toEqual([3, 0]);
+      expect([askedFor(b.id), sealedTo(b.id), askedFor(c.id)]).toEqual([3, 0, 2]);
     },
   );
+
+  it('goes to a device that has not failed before one that has', async () => {
+    const { one, a, rest: [b, c] } = await devices(2, { pauses: [200] });
+    await makeKeys(one, 2);
+    server.faults.set('missingKeys', [BROKEN]);
+    connect(a);
+    await eventually(() => sealedTo(b.id) === 2 && sealedTo(c.id) === 2);
+    expect(server.asked).toEqual([b.id, c.id, b.id]);
+  });
+
+  it('reads my list again after a refusal', async () => {
+    const { one, a } = await devices();
+    await makeKeys(one, 2);
+    server.faults.set('missingKeys', [REFUSED]);
+    const reads = server.count('me');
+    connect(a);
+    // One for the connection, one for the refusal
+    await eventually(() => server.count('me') === reads + 2);
+  });
+
+  it('asks nothing for a device whose removal is waiting for the server', async () => {
+    const { one, a, rest: [b, c] } = await devices(2, { pauses: [60_000] });
+    await makeKeys(one, 2);
+    server.faults.set('addEntries', Array.from({ length: 20 }, () => BROKEN));
+    void a.remove([b.id]);
+    await eventually(async () => own((await stored(one)).state).removing.length === 1);
+    connect(a);
+    await eventually(() => sealedTo(c.id) === 2);
+    await settle();
+    expect(server.asked).toEqual([c.id]);
+  });
+
+  it('asks nothing for a device I said no to', async () => {
+    const { one, a, session, rest: [b, c] } = await devices(2);
+    await makeKeys(one, 2);
+    await a.stop();
+    // No room to note a further removal: the no is all that holds this device back
+    const { record } = await stored(one);
+    const state = JSON.parse(record.state);
+    state.own.removing = Array.from({ length: 1024 }, (_, i) => ({ device: b.id, generation: i + 100 }));
+    await one.store.put(USER, JSON.stringify(state), record.saves, record.saves);
+    const again = one.tab(session, { socket: () => socket, historyBatch: 3 });
+    await until(again, listed);
+    await again.no(b.id);
+    expect(own((await stored(one)).state).refused).toEqual([b.id]);
+    connect(again);
+    await eventually(() => sealedTo(c.id) === 2);
+    await settle();
+    expect(server.asked).toEqual([c.id]);
+  });
+
+  it('forgets which devices it was through with when its state is deleted', async () => {
+    const { one, a, rest: [b] } = await devices();
+    await makeKeys(one, 2);
+    connect(a);
+    await eventually(() => sealedTo(b.id) === 2);
+    const inner = a as unknown as {
+      commands: (() => Promise<unknown>)[];
+      deleteState(): Promise<unknown>;
+      wake(): void;
+    };
+    const first = (await stored(one)).keys!.sign.deviceId;
+    inner.commands.push(() => inner.deleteState());
+    inner.wake();
+    await until(a, waiting);
+    await eventually(() => [...server.devices.values()].some((row) => row.status === 'waiting'));
+    expect((await stored(one)).keys!.sign.deviceId).not.toEqual(first);
+    b.engine.nudge();
+    const id = (await until(b.engine, (s) => s.waiting.length === 1)).waiting[0].id;
+    await yes(b.engine, id, false);
+    a.nudge();
+    await until(a, listed);
+    // The same connection and session as before: the other device is asked for again
+    await eventually(() => askedFor(b.id) === 2);
+  });
+
+  it.each([
+    ['a sign-out', (a: DeviceEngine) => a.signOut('delete')],
+    ['a removal', (a: DeviceEngine, device: string) => a.remove([device])],
+  ] as const)('posts nothing once %s is tapped while it seals', async (_name, tap) => {
+    const { one, a, rest: [b] } = await devices();
+    await makeKeys(one, 2);
+    let answer: Promise<unknown> | undefined;
+    whileSealing(a, () => (answer = tap(a, b.id)));
+    connect(a);
+    await eventually(() => answer !== undefined);
+    expect(await answer).toEqual({ type: 'done' });
+    await settle();
+    expect([server.count('postSeals'), sealedTo(b.id)]).toEqual([0, 0]);
+  });
+
+  it('gives nothing once another device has started over while a page is read', async () => {
+    const { one, a, rest: [b] } = await devices();
+    await makeKeys(one, 2);
+    const third = browser().tab(server.signIn());
+    await until(third, waiting);
+    server.after.set('keys', async () => {
+      server.after.clear();
+      expect(await third.startOver({ password: 'right' })).toEqual({ type: 'done' });
+      a.nudge();
+    });
+    connect(a);
+    await until(third, listed);
+    await settle();
+    expect([server.count('postSeals'), sealedTo(b.id)]).toEqual([0, 0]);
+  });
+
+  it.each([
+    ['halted', (a: DeviceEngine): void => a.halt()],
+    ['stopped', (a: DeviceEngine): void => void a.stop()],
+  ] as const)('posts nothing once %s while it seals', async (_name, end) => {
+    const { one, a } = await devices();
+    await makeKeys(one, 2);
+    whileSealing(a, () => end(a));
+    connect(a);
+    await eventually(() => server.count('keys') === 1);
+    await settle();
+    expect(server.count('postSeals')).toBe(0);
+  });
+
+  it('reads no further keys once halted while it seals', async () => {
+    const { one, a } = await devices(1, { historyBatch: undefined });
+    await makeKeys(one, 101);
+    whileSealing(a, () => a.halt());
+    connect(a);
+    await eventually(() => server.count('keys') === 1);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect([server.count('keys'), server.count('postSeals')]).toEqual([1, 0]);
+  });
+
+  it('waits no longer than an hour, whatever a 429 asks', async () => {
+    const { one, a } = await devices();
+    await makeKeys(one, 2);
+    server.faults.set('missingKeys', [{ ok: false, status: 429, code: null, retryAfterMs: 30 * 86_400_000 }]);
+    const { repair } = a as unknown as { repair: { resumes(): number } };
+    connect(a);
+    await eventually(() => repair.resumes() > 0);
+    expect(repair.resumes()).toBeLessThanOrEqual(Date.now() + 3_600_000);
+  });
+
+  it('gives no timer more than it can hold', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    const { a } = await devices(0, { pauses: [30 * 86_400_000] });
+    server.faults.set('me', [BROKEN]);
+    a.nudge();
+    await eventually(() => timers.mock.calls.some(([, ms]) => (ms ?? 0) >= 2 ** 31 - 1));
+    await settle();
+    expect(timers.mock.calls.every(([, ms]) => (ms ?? 0) <= 2 ** 31 - 1)).toBe(true);
+    timers.mockRestore();
+  });
 
   it('waits as long as a 429 asks, whatever is new', async () => {
     const { one, a, rest: [b] } = await devices();
