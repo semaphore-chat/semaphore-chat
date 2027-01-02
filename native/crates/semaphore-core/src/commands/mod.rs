@@ -360,6 +360,7 @@ impl State {
         self.w6 = Default::default();
         self.w7 = Default::default();
         self.session_epoch += 1;
+        self.sealed = Default::default();
         if self.e2ee.clear_view() {
             self.view_changed(crate::model::ViewKey::E2ee);
         }
@@ -495,7 +496,7 @@ impl State {
                     user_id: id.clone(),
                 });
                 for window in self.windows.values_mut() {
-                    window.touch_author(&id);
+                    window.touch_author(&id, &self.sealed);
                 }
                 self.reaction_users_changed(None);
                 self.view_changed(ViewKey::Voice);
@@ -659,7 +660,7 @@ impl State {
     /// resolve names from the cache read again.
     pub(crate) fn channel_mentions_changed(&mut self) {
         for window in self.windows.values_mut() {
-            window.touch_channel_mentions();
+            window.touch_channel_mentions(&self.sealed);
         }
         for key in self.cache.keys_with_op(keys::PINS) {
             if let Some(channel_id) = key.segments.get(1).cloned() {

@@ -60,6 +60,7 @@ const END_LIMIT: Duration = Duration::from_secs(30);
 
 mod devices;
 mod history;
+mod opening;
 mod recover;
 mod recovery;
 mod taps;
@@ -91,6 +92,12 @@ enum RetryKey {
     Reseal,
     /// Older messages to be moved from this device's earlier keys.
     Old,
+    /// The sending keys that rows on screen want.
+    Keys,
+    /// Seals another of my devices lacks, made without being asked.
+    Repair,
+    /// The lists of a writer that a key waits for.
+    Lists(uuid::Uuid),
     /// The post of a recovery key whose answer is not known.
     Recovery,
     Task(u64),
@@ -189,7 +196,8 @@ fn has_runner(action: &Action) -> bool {
         | Action::EndSession { .. }
         | Action::DeleteKeys
         | Action::DeleteState
-        | Action::SealHistory { .. } => true,
+        | Action::SealHistory { .. }
+        | Action::DeleteOwnSeal { .. } => true,
         // Starting over is carried out by its tap only.
         Action::StartList { proof, .. } => !proof,
         _ => false,
@@ -208,6 +216,7 @@ fn kind(action: &Action) -> &'static str {
         Action::WriteNote { .. } => "write_note",
         Action::SealHistory { .. } => "seal_history",
         Action::FetchNote => "fetch_note",
+        Action::DeleteOwnSeal { .. } => "delete_own_seal",
         _ => "other",
     }
 }
@@ -317,6 +326,10 @@ enum Answered {
         task: u64,
         result: Result<(), E2eeCallError>,
     },
+    SealDeleted {
+        task: u64,
+        result: Result<(), E2eeCallError>,
+    },
 }
 
 impl Answered {
@@ -336,7 +349,8 @@ impl Answered {
             | Self::Noted { result, .. }
             | Self::Removed { result, .. }
             | Self::Unlisted { result, .. }
-            | Self::OtherEnded { result, .. } => result.as_ref().err(),
+            | Self::OtherEnded { result, .. }
+            | Self::SealDeleted { result, .. } => result.as_ref().err(),
             Self::Lists { result, .. } => result.as_ref().err(),
             Self::Registered { result, .. }
             | Self::Created { result, .. }
@@ -460,6 +474,8 @@ impl Drop for TapWay<'_> {
             state.e2ee.recovery().clear();
             state.e2ee.set_leaving(false);
         });
+        // No run, no key: a page that waits goes on.
+        self.0.write(|state, _| state.set_keys_coming(None));
     }
 }
 
@@ -535,6 +551,7 @@ struct Run<'a> {
     off: bool,
     retries: Retries,
     server: Option<Pending<Answered>>,
+    opening: opening::Opening,
     history: history::History,
     /// The typed recovery key, while older messages are brought back with it.
     recovering: Option<recover::Recovering>,
@@ -550,6 +567,7 @@ impl Run<'_> {
         while !self.off {
             let began = Instant::now();
             let counts = *self.signals.borrow_and_update();
+            self.history.joins = counts.reconnects;
             if counts.nudges != self.nudges {
                 self.nudges = counts.nudges;
                 self.need_sync = true;
@@ -563,6 +581,7 @@ impl Run<'_> {
                 let me = self.who.user();
                 self.others
                     .extend(changed.into_iter().filter(|user| user != me));
+                self.retry_keys();
             }
             if counts.retries != self.asked_again {
                 self.asked_again = counts.retries;
@@ -577,17 +596,26 @@ impl Run<'_> {
                 .core
                 .read(|state| state.connection == ConnectionState::Suspended);
             self.cut_short_overdue();
-            if !suspended && self.ended.as_ref() != Some(&self.key.session.session) {
+            let working = !suspended && self.ended.as_ref() != Some(&self.key.session.session);
+            if working {
+                self.open_wanted().await;
                 while !self.off && (self.add_scanned().await || self.step().await) {}
             }
             self.hold_for_removal();
+            self.say_may_open();
+            self.say_keys_coming(working);
             let question_due = self.publish();
             if self.off {
                 break;
             }
             let asked_wait = self.history.waits_until().filter(|due| *due > began);
             let recovery_wait = self.recovery_wait.filter(|due| *due > began);
-            let waits = asked_wait.into_iter().chain(recovery_wait).min();
+            let keys_again = self.opening.again_at().filter(|_| working);
+            let waits = asked_wait
+                .into_iter()
+                .chain(recovery_wait)
+                .chain(keys_again)
+                .min();
             let next = [self.retries.next(began), question_due, waits]
                 .into_iter()
                 .flatten()
@@ -595,6 +623,7 @@ impl Run<'_> {
             tokio::select! {
                 brought = finished(&mut self.server) => self.apply_answer(brought).await,
                 brought = finished(&mut self.secret) => self.apply_kept(brought).await,
+                brought = self.opening.call() => self.keys_brought(brought).await,
                 Some(tapped) = self.taps.recv() => self.tapped(tapped).await,
                 changed = self.signals.changed() => if changed.is_err() {
                     return;
@@ -618,6 +647,7 @@ impl Run<'_> {
         self.named.clear();
         self.need_sessions = false;
         self.drop_call();
+        self.opening.forget();
         self.history.forget();
         self.secret = None;
     }
@@ -1018,6 +1048,9 @@ impl Run<'_> {
                 Action::RemoveSelf if self.server.is_none() && self.keys_usable() => {
                     self.look_to_leave(task.id);
                 }
+                Action::DeleteOwnSeal { key } if self.server.is_none() => {
+                    self.delete_seal(task.id, key.clone());
+                }
                 Action::EndSession { device } if self.server.is_none() && *device != own => {
                     self.end_other(task.id, device.clone());
                 }
@@ -1236,7 +1269,16 @@ impl Run<'_> {
                 }
                 Err(_) => {
                     self.reading = None;
-                    self.unread.insert(user);
+                    // Lists a key waits for are asked for again by themselves.
+                    match uuid::Uuid::parse_str(&user) {
+                        Ok(id) if self.opening.awaiting.contains(&user) => {
+                            self.retries.fail(RetryKey::Lists(id));
+                            self.others.insert(user);
+                        }
+                        _ => {
+                            self.unread.insert(user);
+                        }
+                    }
                 }
             },
             Answered::AddLook {
@@ -1248,6 +1290,10 @@ impl Run<'_> {
                 Err(error) => self.refused(task, &error).await,
             },
             Answered::Added { task, result } => self.added(task, result).await,
+            Answered::SealDeleted { task, result } => match result {
+                Ok(()) => self.done(task).await,
+                Err(error) => self.refused(task, &error).await,
+            },
             Answered::NoteLook {
                 task,
                 device,
@@ -1439,6 +1485,7 @@ impl Run<'_> {
             .iter()
             .map(|list| (list.generation.get(), list.entries.as_str()))
             .collect();
+        let mine = user.clone();
         let stored = match read_lists(&user, &rows).await {
             Err(too_new) => {
                 self.bad_list = true;
@@ -1485,6 +1532,8 @@ impl Run<'_> {
             }
         };
         if stored {
+            let lists = self.lists.clone();
+            self.lists_stored(&mine, &lists);
             self.retries.done(RetryKey::Sync);
             self.read_waiting(&me.devices);
             self.settle_pending_recovery();
@@ -1521,22 +1570,27 @@ impl Run<'_> {
             .iter()
             .map(|list| (list.generation.get(), list.entries.as_str()))
             .collect();
+        let of = user.clone();
+        let mut read = Vec::new();
         let event = match read_lists(&user, &rows).await {
             Err(too_new) => Event::BadList { user, too_new },
             Ok(lists) => {
                 let clock = self.core.now_ms() / 1000;
+                let facts = lists.iter().map(ListFact::of).collect();
+                read = lists;
                 Event::Lists {
                     user,
-                    lists: lists.iter().map(ListFact::of).collect(),
+                    lists: facts,
                     now: clock,
                     clock,
                 }
             }
         };
-        if self.change(event).await
-            && let Some(task) = task
-        {
-            self.done(task).await;
+        if self.change(event).await {
+            self.lists_stored(&of, &read);
+            if let Some(task) = task {
+                self.done(task).await;
+            }
         }
     }
 
@@ -2036,6 +2090,14 @@ impl Core {
         };
         let (way, taps) = tokio::sync::mpsc::unbounded_channel();
         let asked_again = signals.borrow().retries;
+        // Joins of connections that are gone bring no repair; the one that is up does.
+        let before = self.read(|state| {
+            if state.rooms.is_some_and(|rooms| rooms.joined) {
+                0
+            } else {
+                state.e2ee.wake.borrow().reconnects
+            }
+        });
         Run {
             _way: TapWay::open(self, key.clone(), way),
             taps,
@@ -2080,7 +2142,8 @@ impl Core {
             off: false,
             retries: Retries::default(),
             server: None,
-            history: history::History::default(),
+            opening: Default::default(),
+            history: history::History::new(before),
             recovering: None,
             typed: None,
             recovery_wait: None,

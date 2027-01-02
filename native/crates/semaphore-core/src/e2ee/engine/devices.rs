@@ -242,7 +242,12 @@ impl Run<'_> {
             }));
             return true;
         }
-        while let Some(user) = self.others.pop_first() {
+        let due = |user: &&String| {
+            let id = uuid::Uuid::parse_str(user).ok();
+            id.is_none_or(|id| self.retries.due(RetryKey::Lists(id)))
+        };
+        while let Some(user) = self.others.iter().find(due).cloned() {
+            self.others.remove(&user);
             let held = self
                 .device
                 .as_ref()
@@ -250,7 +255,8 @@ impl Run<'_> {
             let Ok(id) = uuid::Uuid::parse_str(&user) else {
                 continue;
             };
-            if !held {
+            // A writer of a sealed message may be someone the rules have not met.
+            if !held && !self.opening.awaiting.contains(&user) {
                 continue;
             }
             self.reading = Some(user.clone());

@@ -168,11 +168,11 @@ fn message_json(deleted_at: Option<&str>) -> Value {
 fn a_removed_parent_quotes_no_spans() {
     // The server's `toReplyToPreview` sends no spans for a removed message: its words are gone.
     let live: MessageDto = serde_json::from_value(message_json(None)).unwrap();
-    assert_eq!(reply_to_preview(&live).spans.len(), 1);
+    assert_eq!(reply_to_preview(&live, false).spans.len(), 1);
 
     let removed: MessageDto =
         serde_json::from_value(message_json(Some("2026-09-22T18:05:00.000Z"))).unwrap();
-    let quote = reply_to_preview(&removed);
+    let quote = reply_to_preview(&removed, false);
     assert!(quote.spans.is_empty());
     assert!(quote.deleted_at.is_some());
 }

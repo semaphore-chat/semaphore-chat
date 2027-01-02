@@ -10,9 +10,11 @@
 
 use crate::backend::BackendError;
 use crate::cache::{QueryCache, QueryKey, keys};
+use crate::e2ee::chat::opened::{Chats, Closed, Content};
+use crate::e2ee::words;
 use crate::model::{
     AttachmentKind, AttachmentView, ChannelRef, ErrorView, LinkPreviewView, ListOp, MessageRow,
-    ReactionView, ReplyToView, SendState, TextStyle, UserView, WebhookView,
+    ReactionView, ReplyToView, SealedRow, SealedState, SendState, TextStyle, UserView, WebhookView,
 };
 use crate::retry::{self, RetryClass};
 use crate::text::{SpanInput, layout_spans};
@@ -620,35 +622,72 @@ impl Window {
         true
     }
 
-    /// Asks for a row to be sent again, when something it's drawn from changed.
-    pub fn touch_author(&mut self, author_id: &str) {
+    /// Asks for each row `changed` picks to be sent again.
+    fn touch(&mut self, changed: impl Fn(&MessageDto) -> bool) {
         for row in &mut self.rows {
-            let dto = &row.message.dto;
-            let reply_author = dto
-                .reply_to
-                .as_ref()
-                .and_then(|reply| reply.author_id.as_deref());
-            if dto.author_id.as_deref() == Some(author_id) || reply_author == Some(author_id) {
+            if changed(&row.message.dto) {
                 self.revisions += 1;
                 row.revision = self.revisions;
             }
         }
     }
 
+    /// Asks for a row to be sent again, when something it's drawn from changed.
+    pub(crate) fn touch_author(&mut self, author_id: &str, chats: &Chats) {
+        let loaded: HashMap<String, String> = self
+            .rows
+            .iter()
+            .filter_map(|row| {
+                let dto = &row.message.dto;
+                let Content::Open(opened) = chats.content_of(dto) else {
+                    return None;
+                };
+                Some((dto.id.clone(), opened.author.clone()))
+            })
+            .collect();
+        self.touch(|dto| {
+            let reply_author = dto
+                .reply_to
+                .as_ref()
+                .and_then(|reply| reply.author_id.as_deref());
+            dto.author_id.as_deref() == Some(author_id)
+                || reply_author == Some(author_id)
+                || loaded.get(&dto.id).is_some_and(|id| id == author_id)
+                || chats
+                    .quoted_by(dto)
+                    .and_then(|id| loaded.get(id))
+                    .is_some_and(|id| id == author_id)
+        });
+    }
+
     /// A channel list changed: rows mentioning a channel (or quoting one) draw their name from it,
     /// so ask for them to be projected again.
-    pub fn touch_channel_mentions(&mut self) {
-        for row in &mut self.rows {
-            let dto = &row.message.dto;
+    pub(crate) fn touch_channel_mentions(&mut self, chats: &Chats) {
+        let mentions = |dto: &MessageDto| match chats.content_of(dto) {
+            Content::Plain(spans) => has_channel_mention(spans),
+            Content::Open(opened) => has_channel_mention(&opened.spans),
+            Content::Closed { .. } | Content::Deleted => false,
+        };
+        let named: HashSet<String> = self
+            .rows
+            .iter()
+            .filter(|row| mentions(&row.message.dto))
+            .map(|row| row.message.dto.id.clone())
+            .collect();
+        self.touch(|dto| {
             let reply_has_channel = dto
                 .reply_to
                 .as_ref()
                 .is_some_and(|reply| has_channel_mention(&reply.spans));
-            if has_channel_mention(&dto.spans) || reply_has_channel {
-                self.revisions += 1;
-                row.revision = self.revisions;
-            }
-        }
+            named.contains(&dto.id)
+                || reply_has_channel
+                || chats.quoted_by(dto).is_some_and(|id| named.contains(id))
+        });
+    }
+
+    /// Rows that quote one of these by what was sealed show what is now known of it.
+    pub(crate) fn touch_quoting(&mut self, ids: &HashSet<&str>, chats: &Chats) {
+        self.touch(|dto| chats.quoted_by(dto).is_some_and(|id| ids.contains(id)));
     }
 
     // --- Loading ---
@@ -1331,11 +1370,14 @@ impl Window {
 
     /// The smallest ops that take the UI from what it has to what's here. However many changes a
     /// batch made, a burst to one row is one `Replace`, and rows added and removed again are nothing.
-    pub fn take_ops(&mut self, mut project: impl FnMut(&Row) -> MessageRow) -> Vec<ListOp> {
-        let Some(shown) = self.shown.as_mut() else {
-            return Vec::new();
-        };
-        if !self.loaded || self.load.as_ref().is_some_and(|load| load.hides_rows) {
+    pub fn take_ops(
+        &mut self,
+        mut project: impl FnMut(&Row, &Window) -> MessageRow,
+    ) -> Vec<ListOp> {
+        if self.shown.is_none()
+            || !self.loaded
+            || self.load.as_ref().is_some_and(|load| load.hides_rows)
+        {
             return Vec::new();
         }
         let current: Vec<(i64, u64)> = self
@@ -1343,15 +1385,18 @@ impl Window {
             .iter()
             .map(|row| (row.seq, row.revision))
             .collect();
-        if self.send_reset {
-            self.send_reset = false;
-            *shown = current;
-            return vec![ListOp::Reset {
-                rows: self.rows.iter().map(&mut project).collect(),
-            }];
-        }
-        if *shown == current {
+        let reset = std::mem::take(&mut self.send_reset);
+        // Most writes change nothing of most windows.
+        if !reset && self.shown.as_ref() == Some(&current) {
             return Vec::new();
+        }
+        let shown = self.shown.take().unwrap_or_default();
+        let this = &*self;
+        let mut project = |row: &Row| project(row, this);
+        if reset {
+            let rows = this.rows.iter().map(&mut project).collect();
+            self.shown = Some(current);
+            return vec![ListOp::Reset { rows }];
         }
         let mut ops = Vec::new();
         let (mut old, mut new) = (0, 0);
@@ -1372,7 +1417,7 @@ impl Window {
                 }
                 ops.push(ListOp::Insert {
                     index: start as u32,
-                    rows: self.rows.range(start..new).map(&mut project).collect(),
+                    rows: this.rows.range(start..new).map(&mut project).collect(),
                 });
             } else if shown[old].1 == current[new].1 {
                 old += 1;
@@ -1389,11 +1434,11 @@ impl Window {
                 }
                 ops.push(ListOp::Replace {
                     index: start as u32,
-                    rows: self.rows.range(start..new).map(&mut project).collect(),
+                    rows: this.rows.range(start..new).map(&mut project).collect(),
                 });
             }
         }
-        *shown = current;
+        self.shown = Some(current);
         ops
     }
 }
@@ -1485,20 +1530,131 @@ fn reaction_view(reaction: &ReactionDto, me_id: &str) -> ReactionView {
     }
 }
 
+fn words_only(text: &str) -> SpanInput {
+    SpanInput {
+        kind: SpanType::Plaintext.as_str().into_owned(),
+        text: Some(text.to_owned()),
+        ..SpanInput::default()
+    }
+}
+
+/// What a quote shows as text: a channel mention by the channel's name.
+fn quote_text(spans: &[SpanDto], channels: &dyn Fn(&str) -> Option<ChannelRef>) -> String {
+    spans
+        .iter()
+        .map(|span| {
+            if span.type_ == SpanType::ChannelMention {
+                crate::text::resolve_channel_mention(span.channel_id.as_deref(), channels).0
+            } else {
+                span.text.clone().unwrap_or_default()
+            }
+        })
+        .collect()
+}
+
+/// The quote of an encrypted message, or by one. Only the loaded message says anything: nothing
+/// of what the server puts in a quote is used.
+fn sealed_quote(
+    id: &str,
+    chat: Option<&str>,
+    chats: &Chats,
+    window: Option<&Window>,
+    view_of: &mut dyn FnMut(&Option<String>) -> UserView,
+    channels: &dyn Fn(&str) -> Option<ChannelRef>,
+) -> ReplyToView {
+    let unopened = || (words::ENCRYPTED_MESSAGE.to_owned(), true);
+    let parent = window
+        .and_then(|window| window.find(id))
+        .map(|message| &message.dto)
+        .filter(|parent| parent.direct_message_group_id.as_deref() == chat);
+    let mut view = ReplyToView {
+        message_id: id.to_owned(),
+        ..ReplyToView::default()
+    };
+    let Some(parent) = parent else {
+        (view.text, view.closed) = unopened();
+        return view;
+    };
+    let mut author = &parent.author_id;
+    let opened_author;
+    view.deleted = parent.deleted_at.is_some();
+    match chats.content_of(parent) {
+        Content::Open(opened) => {
+            opened_author = Some(opened.author.clone());
+            author = &opened_author;
+            view.text = quote_text(&opened.spans, channels);
+            if view.text.is_empty() && !opened.files.is_empty() {
+                view.text = words::ATTACHMENT.to_owned();
+            }
+        }
+        Content::Plain(spans) if !view.deleted => view.text = quote_text(spans, channels),
+        Content::Closed { .. } => (view.text, view.closed) = unopened(),
+        Content::Plain(_) | Content::Deleted => {}
+    }
+    view.author = view_of(author);
+    view.author_name = crate::model::quote_author_name(None, &view.author);
+    view
+}
+
 /// A row as a UI renders it. A removed message shows what the server sent of it: the server blanks
 /// it for readers who may not see removed messages (contract rule 5), and sends it whole to
 /// moderators, who keep seeing what they removed.
-pub fn project(
+///
+/// Text is read through [`Chats::content_of`]; `window` is where a quoted message is looked for.
+pub(crate) fn project(
     row: &Row,
     me_id: &str,
     author: &mut dyn FnMut(&str) -> Option<UserView>,
     uploads: &std::collections::HashMap<String, Vec<crate::model::UploadView>>,
     channels: &dyn Fn(&str) -> Option<ChannelRef>,
+    chats: &Chats,
+    window: Option<&Window>,
 ) -> MessageRow {
     let message = &row.message;
     let dto = &message.dto;
     let removed = dto.deleted_at.is_some();
-    let spans: Vec<SpanInput> = dto.spans.iter().map(span_input).collect();
+    let content = chats.content_of(dto);
+    // Whether what the server says beside the text may be shown.
+    let plain = matches!(content, Content::Plain(_));
+    let mut author_id = &dto.author_id;
+    let opened_author;
+    let (spans, sealed): (Vec<SpanInput>, Option<SealedRow>) = match &content {
+        Content::Plain(spans) => (spans.iter().map(span_input).collect(), None),
+        Content::Open(opened) => {
+            opened_author = Some(opened.author.clone());
+            author_id = &opened_author;
+            let only_files = opened.spans.is_empty() && !opened.files.is_empty();
+            let text = only_files.then(|| words::ATTACHMENT.to_owned());
+            let spans = match &text {
+                Some(text) => vec![words_only(text)],
+                None => opened.spans.iter().map(span_input).collect(),
+            };
+            let row = SealedRow {
+                state: SealedState::Open,
+                text,
+                can_try_again: false,
+                newer_waits: opened.newer_waits,
+                removed_device: chats.is_removed(&opened.author, &opened.device),
+                files: opened.files.len() as u32,
+            };
+            (spans, Some(row))
+        }
+        Content::Closed { state, retry } => {
+            let (state, text) = match state {
+                Closed::Waiting => (SealedState::Waiting, words::ENCRYPTED_MESSAGE),
+                Closed::TooNew => (SealedState::TooNew, words::UPDATE_TO_READ),
+                Closed::Damaged => (SealedState::Damaged, words::CANT_OPEN_MESSAGE),
+            };
+            let row = SealedRow {
+                state,
+                text: Some(text.to_owned()),
+                can_try_again: *retry,
+                ..SealedRow::default()
+            };
+            (vec![words_only(text)], Some(row))
+        }
+        Content::Deleted => (Vec::new(), None),
+    };
     let (display, segs) = layout_spans(&spans, channels);
     let mut view_of = |id: &Option<String>| {
         id.as_deref()
@@ -1510,47 +1666,46 @@ pub fn project(
             })
             .unwrap_or_default()
     };
-    let reply_to = dto.reply_to.as_ref().map(|reply| {
-        let deleted = reply.deleted_at.is_some();
-        let author = view_of(&reply.author_id);
-        ReplyToView {
-            message_id: reply.id.clone(),
-            author_mark: crate::model::quote_author_mark(
-                reply.webhook.as_ref().map(|webhook| webhook.name.as_str()),
-            ),
-            author_name: crate::model::quote_author_name(
-                reply.webhook.as_ref().map(|webhook| webhook.name.as_str()),
-                &author,
-            ),
-            author,
-            text: if deleted {
-                String::new()
-            } else {
-                reply
-                    .spans
-                    .iter()
-                    .map(|span| {
-                        if span.type_ == SpanType::ChannelMention {
-                            crate::text::resolve_channel_mention(
-                                span.channel_id.as_deref(),
-                                channels,
-                            )
-                            .0
-                        } else {
-                            span.text.clone().unwrap_or_default()
-                        }
-                    })
-                    .collect()
-            },
-            deleted,
-        }
+    let chat = dto.direct_message_group_id.as_deref();
+    // A sealed message names what it answers itself; a readable one may quote a sealed one.
+    let quotes_sealed = chats.quoted_by(dto);
+    let sealed_reply =
+        quotes_sealed.map(|id| sealed_quote(id, chat, chats, window, &mut view_of, channels));
+    let readable_reply = dto
+        .reply_to
+        .as_ref()
+        .filter(|_| plain && sealed_reply.is_none());
+    let reply_to = sealed_reply.or_else(|| {
+        readable_reply.map(|reply| {
+            let deleted = reply.deleted_at.is_some();
+            let author = view_of(&reply.author_id);
+            ReplyToView {
+                message_id: reply.id.clone(),
+                author_mark: crate::model::quote_author_mark(
+                    reply.webhook.as_ref().map(|webhook| webhook.name.as_str()),
+                ),
+                author_name: crate::model::quote_author_name(
+                    reply.webhook.as_ref().map(|webhook| webhook.name.as_str()),
+                    &author,
+                ),
+                author,
+                text: if deleted {
+                    String::new()
+                } else {
+                    quote_text(&reply.spans, channels)
+                },
+                deleted,
+                closed: false,
+            }
+        })
     });
-    let author = view_of(&dto.author_id);
+    let author = view_of(author_id);
     let removed_by = dto.deleted_by.is_some().then(|| view_of(&dto.deleted_by));
     let pinned_by = dto.pinned_by.is_some().then(|| view_of(&dto.pinned_by));
     let link_previews = dto
         .link_previews
         .iter()
+        .filter(|_| plain)
         .flatten()
         // A card's click hands its link to the OS: only http(s) links are kept.
         .filter(|preview| crate::links::is_web_url(&preview.url))
@@ -1568,12 +1723,13 @@ pub fn project(
             author_name: preview.author_name.clone(),
         })
         .collect();
-    let webhook = dto.webhook.as_ref().map(|webhook| WebhookView {
+    let webhook = dto.webhook.as_ref().filter(|_| plain);
+    let webhook = webhook.map(|webhook| WebhookView {
         id: webhook.id.clone(),
         name: webhook.name.clone(),
         avatar_url: webhook.avatar_url.clone(),
     });
-    let gif = if removed {
+    let gif = if removed || matches!(content, Content::Closed { .. }) {
         None
     } else {
         crate::text::gif::lone_gif_url(&display)
@@ -1588,7 +1744,7 @@ pub fn project(
         author,
         sent_at_ms: dto.sent_at.as_millisecond(),
         edited: dto.edited_at.is_some(),
-        mine: !me_id.is_empty() && dto.author_id.as_deref() == Some(me_id),
+        mine: !me_id.is_empty() && author_id.as_deref() == Some(me_id),
         edit_pending: false,
         removed,
         removed_by: removed_by.filter(|_| removed),
@@ -1598,6 +1754,7 @@ pub fn project(
         attachments: dto
             .attachments
             .iter()
+            .filter(|_| plain)
             .map(|file| AttachmentView {
                 file_id: file.id.clone(),
                 filename: file.filename.clone(),
@@ -1633,6 +1790,7 @@ pub fn project(
         },
         pending_attachments: dto
             .pending_attachments
+            .filter(|_| plain)
             .map_or(0, |count| count.max(0) as u32),
         uploads: message
             .client_id
@@ -1642,6 +1800,7 @@ pub fn project(
             .cloned()
             .unwrap_or_default(),
         revision: row.revision,
+        sealed,
     }
 }
 

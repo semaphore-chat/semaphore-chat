@@ -10,6 +10,7 @@ mod actions;
 mod admin;
 mod appearance;
 mod calls;
+pub mod chat_rules;
 mod e2ee;
 mod gifs;
 mod http;
@@ -226,6 +227,9 @@ pub(crate) struct Inner {
     /// A real LiveKit to mint tokens for, instead of the placeholder.
     pub livekit: Mutex<Option<livekit::LiveKit>>,
     pub scenario: scenario::Scenario,
+    /// Held by a send, a sealed post or edit and a change of records, as the real server locks
+    /// the DM's row, so none passes another. Taken before any other lock.
+    chat_writes: Mutex<()>,
     pub data: Mutex<Data>,
     pub clock: Mutex<Timestamp>,
     pub records: Mutex<Vec<Record>>,
@@ -362,6 +366,7 @@ impl Inner {
             queued: _,
             notify: _,
             close: _,
+            chat_writes: _,
         } = self;
         *lock(data) = Data::seed(scenario);
         *lock(clock) = scenario.epoch;
@@ -867,6 +872,7 @@ impl FakeServer {
             base_url: format!("http://127.0.0.1:{}", address.port()),
             livekit: Mutex::new(None),
             scenario,
+            chat_writes: Mutex::default(),
             data: Mutex::new(data),
             clock: Mutex::new(epoch),
             records: Mutex::new(Vec::new()),
@@ -1093,6 +1099,19 @@ impl FakeServer {
         seals: &[(&str, &str, &[u8])],
     ) -> Option<String> {
         lock(&self.inner.e2ee).keys.put(dm_id, header, seals)
+    }
+
+    /// The stored on/off records of an encrypted DM, oldest first.
+    pub fn chat_records(&self, dm_id: &str) -> Vec<Vec<u8>> {
+        let e2ee = lock(&self.inner.e2ee);
+        let records = e2ee.chats.get(dm_id).into_iter().flat_map(|c| &c.records);
+        records.map(|r| r.record.bytes().to_vec()).collect()
+    }
+
+    /// Take readable messages and edits in an encrypted chat from now on, as a server that
+    /// misbehaves would. Lost answers, refusals and delays are the route controls'.
+    pub fn take_readable_in_encrypted_chats(&self, on: bool) {
+        lock(&self.inner.e2ee).takes_readable = on;
     }
 
     /// Change the stored seal of `key_ref` for `device_id`, so that it no longer opens.

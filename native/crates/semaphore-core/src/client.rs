@@ -271,6 +271,8 @@ pub(crate) struct State {
     pub device_link: crate::commands::device_link::DeviceLinkState,
     /// Encrypted chats' device engine (`e2ee`): what wakes it and what it shows.
     pub(crate) e2ee: crate::e2ee::Signals,
+    /// Sealed messages and what was opened of them: gone with the session.
+    pub(crate) sealed: crate::e2ee::chat::opened::Chats,
     /// Numbers each session: bumped at sign-out, so work begun in one session can tell, when it
     /// finishes, that the session it belonged to is over.
     pub session_epoch: u64,
@@ -376,6 +378,7 @@ impl State {
             auth: Default::default(),
             device_link: Default::default(),
             e2ee: Default::default(),
+            sealed: Default::default(),
             session_epoch: 0,
             next_change: 0,
             session: SessionState::SignedOut,
@@ -543,6 +546,7 @@ impl State {
 
     /// Forgets the conversations least recently used that nothing depends on.
     pub fn trim_windows(&mut self) {
+        self.trim_sealed();
         let mut idle: Vec<(u64, Conversation)> = self
             .windows
             .iter()
@@ -602,10 +606,19 @@ impl State {
         let uploads = self.upload_views();
         let editing = &self.actions.pending_edits;
         let channels = |id: &str| channel_ref(cache, id);
+        let sealed = &self.sealed;
         let mut changes = Vec::new();
         for (conversation, window) in &mut self.windows {
-            let ops = window.take_ops(|row| {
-                let mut view = project(row, &me_id, &mut author, &uploads, &channels);
+            let ops = window.take_ops(|row, window| {
+                let mut view = project(
+                    row,
+                    &me_id,
+                    &mut author,
+                    &uploads,
+                    &channels,
+                    sealed,
+                    Some(window),
+                );
                 view.edit_pending = editing.contains_key(&row.message.dto.id);
                 view
             });

@@ -198,7 +198,7 @@ impl State {
     /// A device that waits for a yes or for its note, that is starting a list, or that has
     /// chats it was never told of, knows nothing about a chat it has not seen on: it may not
     /// be readable. Records that never turned it on say nothing either.
-    pub(super) fn finishing(&self, chat: &Chat) -> bool {
+    pub(super) fn finishing_of(&self, chat: &Chat) -> bool {
         let unsure = self.own.awaits_note
             || self.own.status == Status::Waiting && !off("finishing_while_waiting")
             || self.own.left_out > 0 && !off("cut_note_holds")
@@ -211,10 +211,7 @@ impl State {
     }
 
     fn turning_on(&self, chat: &str) -> bool {
-        self.chats
-            .get(chat)
-            .and_then(|chat| chat.turning.as_ref())
-            .is_some_and(|turning| turning.on)
+        self.turning(chat) == Some(true)
     }
 
     /// 2.8, `Write`.
@@ -352,7 +349,7 @@ impl State {
             if self.turning_on(&draft.chat) && !off("hold_while_turning_on") {
                 return Err(Blocked::TurningOn);
             }
-            if !draft.encrypted && self.finishing(chat) && !off("finishing_setup") {
+            if !draft.encrypted && self.finishing_of(chat) && !off("finishing_setup") {
                 return Err(Blocked::FinishingSetup);
             }
             if !draft.encrypted || off("written_encrypted") {

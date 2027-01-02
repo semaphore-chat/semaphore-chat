@@ -595,10 +595,11 @@ impl Core {
             return Ok(Vec::new());
         }
         let services = self.services().ok_or_else(|| unavailable("search"))?;
+        let session = self.read(|state| state.session_epoch);
         let (found, _) = self
             .search_page(services, &scope, &query, limit, None)
             .await?;
-        Ok(self.write(|state, _| project_hits(state, found, &scope)))
+        Ok(self.write(|state, _| project_hits(state, found, &scope, session)))
     }
 
     /// The first page of a search, cached: `SearchResultsView` says when each page lands, and
@@ -680,7 +681,7 @@ impl Core {
             let Ok((found, next)) = &page else {
                 return true;
             };
-            let hits = project_hits(state, found.clone(), &scope);
+            let hits = project_hits(state, found.clone(), &scope, epoch);
             if let Some(pages) = state.cache.search_mut(&key) {
                 // A hit that moved onto this page keeps its place once.
                 for hit in hits {
@@ -783,11 +784,12 @@ impl Core {
         };
         let query = key.segments.get(2).cloned().unwrap_or_default();
         let services = self.services().ok_or_else(|| unavailable("search"))?;
+        let session = self.read(|state| state.session_epoch);
         let (found, next) = self
             .search_page(services, &scope, &query, Some(SEARCH_PAGE), None)
             .await?;
         Ok(crate::cache::SearchPages {
-            hits: self.write(|state, _| project_hits(state, found, &scope)),
+            hits: self.write(|state, _| project_hits(state, found, &scope, session)),
             next,
         })
     }
@@ -1085,8 +1087,13 @@ fn project_hits(
     state: &mut State,
     found: Vec<(wire::MessageDto, Option<String>)>,
     scope: &SearchScope,
+    session: u64,
 ) -> Vec<SearchHit> {
     let mut missing = Vec::new();
+    // An answer of a session that ended leaves nothing in the next one's sealed rows.
+    if state.session_epoch == session {
+        state.take_rows(found.iter().map(|(dto, _)| dto));
+    }
     let hits = found
         .into_iter()
         .filter_map(|(dto, channel_name)| {
@@ -1119,6 +1126,8 @@ fn project_hits(
                 },
                 &HashMap::new(),
                 &channels,
+                &state.sealed,
+                None,
             );
             Some(SearchHit {
                 row,
@@ -1150,4 +1159,46 @@ fn community_hit(
         message: format!("search result: {error}"),
     })?;
     Ok((message, Some(channel_name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::model::SignOutReason;
+    use crate::platform::{Clock, EventSink};
+
+    struct Quiet;
+
+    impl Clock for Quiet {
+        fn now_ms(&self) -> u64 {
+            0
+        }
+    }
+
+    impl EventSink for Quiet {
+        fn on_event(&self, _: crate::CoreEvent) {}
+    }
+
+    #[test]
+    fn a_search_answer_of_an_ended_session_leaves_no_sealed_row() {
+        let found: wire::MessageDto = serde_json::from_value(serde_json::json!({
+            "id": "m", "authorId": "them", "channelId": null, "directMessageGroupId": "chat",
+            "sentAt": "2026-09-22T18:00:00.000Z", "spans": [], "sealed": "AAAA",
+            "attachments": [], "reactions": [], "replyCount": 0, "pinned": false,
+        }))
+        .unwrap();
+        let scope = SearchScope::DirectMessage { id: "chat".into() };
+        let core = Core::new(Arc::new(Quiet), Arc::new(Quiet));
+        core.write(|state, _| {
+            let asked = state.session_epoch;
+            state.end_session(SignOutReason::SignedOut);
+            project_hits(state, vec![(found.clone(), None)], &scope, asked);
+            assert!(!state.sealed.is_sealed("chat", "m"));
+            let asked = state.session_epoch;
+            project_hits(state, vec![(found, None)], &scope, asked);
+            assert!(state.sealed.is_sealed("chat", "m"));
+        });
+    }
 }

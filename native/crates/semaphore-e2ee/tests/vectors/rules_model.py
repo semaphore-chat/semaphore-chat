@@ -301,7 +301,9 @@ class Rules:
         and knows nothing about this chat."""
         unsure = (self.own["awaits_note"] or self.own["status"] == "waiting"
                   or self.own["left_out"] > 0
-                  or self.own["status"] == "unstarted" and self.mine() is not None)
+                  # Read without making an entry: asking changes nothing.
+                  or self.own["status"] == "unstarted"
+                  and bool(self.s["people"].get(self.own["user"], {}).get("lists")))
         return bool(unsure and not c["was_on"] and not c["let_go"])
 
     # ---- what is computed
@@ -1275,6 +1277,19 @@ class Rules:
                 return bool(entry and entry["role"] == "app")
         return False
 
+    def devices_offer(self, user):
+        p = self.s["people"].get(user)
+        if p is None:
+            return None
+        gone_by = newest(p)
+        offered = None if p["offered"] is None else head_of(p["offered"])
+        claims = [claim["head"] for claim in p["claims"]]
+        if not (claims or p["claims_over"]
+                or user != self.own["user"] and offered and offered["number"] > 0):
+            return None
+        return {"user": user, "head": head_of(gone_by) if gone_by else None, "claims": claims,
+                "claims_over": p["claims_over"], "offered": offered}
+
     def nobody_can_read(self, user):
         p = self.s["people"].get(user)
         return not (p and p["lists"] and active(p["lists"][-1]))
@@ -1335,6 +1350,20 @@ def run_step(rules, step):
         return rules.mode_of(c) if c else {"type": "readable"}
     if kind == "opening":
         return rules.opening(**args)
+    if kind == "chat_ids":
+        return sorted(rules.s["chats"])
+    if kind == "drafts":
+        return sorted(rules.s["outbox"])
+    if kind == "turning":
+        turning = rules.s["chats"].get(step["chat"], {}).get("turning")
+        return ("on" if turning["on"] else "off") if turning else None
+    if kind == "finishing":
+        c = rules.s["chats"].get(step["chat"])
+        return bool(c) and rules.finishing(c)
+    if kind == "finishing_unknown":
+        return rules.finishing(new_chat(""))
+    if kind == "devices_offer":
+        return rules.devices_offer(step["user"])
     if kind in ("may_repair", "may_hand_over"):
         return getattr(rules, kind)(args["head"], args["target"])
     if kind == "seen":

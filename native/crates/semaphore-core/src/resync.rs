@@ -682,8 +682,9 @@ impl Core {
         conversation: &Conversation,
         target: &LoadTarget,
     ) -> Result<Fetched, CoreError> {
+        let session = self.read(|state| state.session_epoch);
         let LoadTarget::Around(message_id) = target else {
-            return match conversation {
+            let fetched = match conversation {
                 Conversation::Thread { parent_message_id } => self
                     .fetch_thread(parent_message_id)
                     .await
@@ -692,11 +693,12 @@ impl Core {
                     .fetch_page(conversation, None)
                     .await
                     .map(|(rows, token)| Fetched::Newest(rows, token)),
-            };
+            }?;
+            self.await_keys(fetched.rows(), session, &mut None).await;
+            return Ok(fetched);
         };
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
-        let session = self.read(|state| state.session_epoch);
-        match conversation {
+        let page = match conversation {
             Conversation::Channel { id } => {
                 services
                     .backend
@@ -723,8 +725,9 @@ impl Core {
                 });
             }
         }
-        .map(Fetched::Around)
-        .map_err(|error| self.read_failed(session, error))
+        .map_err(|error| self.read_failed(session, error))?;
+        self.await_keys(&page.messages, session, &mut None).await;
+        Ok(Fetched::Around(page))
     }
 
     /// Reads from the live edge down to where the loaded rows begin, then merges.
@@ -772,6 +775,9 @@ impl Core {
             .fetch_until(&conversation, &floor, pages, most, &wanted)
             .await;
         let failure = probe.take_probed_failure();
+        if let Ok(read) = &fetched {
+            self.await_keys(&read.rows, session, &mut None).await;
+        }
         // Enough missed by a reader at the newest to take them to the first of it, which the counts
         // say. A client that follows its newest row would show, and read, only the end.
         let far_behind = |state: &State, rows: &[MessageDto]| {
@@ -798,7 +804,14 @@ impl Core {
             if let Some(missed) = &behind {
                 state.count_missed(&conversation, missed.count);
             }
+            if let Ok(read) = &fetched
+                && wanted_in(state)
+            {
+                state.take_rows(&read.rows);
+            }
             let (mut added, mut replaced) = (false, false);
+            // Rows the server no longer has.
+            let mut deleted: Vec<String> = Vec::new();
             let current;
             let unbridged = {
                 let Some(window) = state
@@ -834,6 +847,8 @@ impl Core {
                             !window.at_end && !matches!(conversation, Conversation::Thread { .. });
                         window.apply_resync(read.rows.clone(), read.token.is_none(), stays)
                     };
+                    let gone = before.iter().filter(|id| window.is_tombstoned(id));
+                    deleted.extend(gone.cloned());
                     match outcome {
                         ResyncOutcome::Merged => {
                             log::debug!("resync window outcome=merged rows={}", read.rows.len());
@@ -863,6 +878,11 @@ impl Core {
                     false
                 }
             };
+            if let Conversation::DirectMessage { id: chat } = &conversation {
+                for id in &deleted {
+                    state.forget_sealed(chat, id);
+                }
+            }
             if unbridged {
                 state.reset_unbridged(&conversation);
             }
@@ -954,6 +974,15 @@ enum Fetched {
     /// Newest first, and the token after them.
     Newest(Vec<MessageDto>, Option<String>),
     Thread(Vec<MessageDto>),
+}
+
+impl Fetched {
+    fn rows(&self) -> &[MessageDto] {
+        match self {
+            Self::Around(page) => &page.messages,
+            Self::Newest(rows, _) | Self::Thread(rows) => rows,
+        }
+    }
 }
 
 /// Ends a load exactly once: with what it read, or as a failure if its call is dropped first.
@@ -1060,6 +1089,10 @@ impl State {
                 }
                 return Err(error);
             }
+        };
+        self.take_rows(fetched.rows());
+        let Some(window) = self.windows.get_mut(conversation) else {
+            return Ok(());
         };
         match fetched {
             Fetched::Around(page) => {

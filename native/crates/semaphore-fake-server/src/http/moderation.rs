@@ -79,11 +79,30 @@ async fn find_one(State(inner): State<Arc<Inner>>, Path(id): Path<String>) -> Re
     }
 }
 
-async fn edit(State(inner): State<Arc<Inner>>, Path(id): Path<String>, body: Bytes) -> Response {
+async fn edit(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
     let body: EditBody = match typed(&body) {
         Ok(body) => body,
         Err(response) => return response,
     };
+    if let Some(sealed) = &body.sealed {
+        let token = super::bearer_token(&headers);
+        let session = token.and_then(crate::e2ee::jwt_sid);
+        let editor = inner.user_of(token);
+        let result = crate::e2ee::chat::edit_sealed(
+            &inner,
+            &editor,
+            session.as_deref(),
+            &id,
+            sealed,
+            body.has_readable(),
+        );
+        return super::e2ee::answer(&inner, StatusCode::OK, result);
+    }
     match actions::edit(&inner, &id, body) {
         Ok(message) => json_response(
             StatusCode::OK,

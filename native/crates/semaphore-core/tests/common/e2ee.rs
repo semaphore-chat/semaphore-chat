@@ -2,9 +2,16 @@
 //! device of a test, and each device's session in its [`E2eeFakes`]. It reads lists with the
 //! real reader, and loses, refuses or holds answers on demand.
 
+mod chat;
+/// The server's checks, the fake server's own.
+#[path = "../../../semaphore-fake-server/src/chat_rules.rs"]
+pub mod chat_rules;
+
 use super::{FakeBackend, decoded};
 use async_trait::async_trait;
-use semaphore_core::backend::{BackendResult, E2eeBackend, E2eeCallError, E2eeSession};
+use semaphore_core::backend::{
+    BackendError, BackendResult, E2eeBackend, E2eeCallError, E2eeSession,
+};
 use semaphore_e2ee::{List, UserId, base64url, from_base64url};
 use semaphore_wire::types as wire;
 use serde_json::{Value, json};
@@ -12,6 +19,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
+
+pub use chat::Chats;
 
 pub const USER: &str = "0a0a0a0a-0000-4000-8000-000000000001";
 pub const OTHER_USER: &str = "0b0b0b0b-0000-4000-8000-000000000002";
@@ -59,6 +68,8 @@ pub struct Rows {
     pub forget_before: bool,
     /// Keys a read gives beside those asked for.
     pub unasked: Vec<String>,
+    /// Records, messages and the ways to lie about them: `e2ee/chat.rs`.
+    pub chats: Chats,
 }
 
 /// One sending key: its ref, its header and a seal by device.
@@ -135,6 +146,18 @@ fn device_of(rows: &Rows, sid: &str) -> Option<String> {
         .rev()
         .find(|d| d["sessionId"] == sid)
         .map(|d| d["id"].as_str().unwrap().to_owned())
+}
+
+/// Keeps the list a newer generation replaces.
+fn keep_older(rows: &mut Rows, user: &str, new: &List) {
+    let Some(have) = rows.lists.get(user) else {
+        return;
+    };
+    let have = List::read(user_bytes(user), have).expect("a good list");
+    if have.generation() < new.generation() {
+        let row = (user.to_owned(), have.bytes().to_vec());
+        rows.chats.older_lists.push(row);
+    }
 }
 
 pub struct Server {
@@ -256,20 +279,21 @@ impl Server {
     }
 
     pub fn put_list(&self, user: &str, list: &List) {
-        self.rows
-            .lock()
-            .unwrap()
-            .lists
-            .insert(user.to_owned(), list.bytes().to_vec());
+        let mut rows = self.rows.lock().unwrap();
+        keep_older(&mut rows, user, list);
+        rows.lists.insert(user.to_owned(), list.bytes().to_vec());
     }
 
-    async fn ask<T>(
-        &self,
-        op: &'static str,
-        session: &E2eeSession,
-        work: impl FnOnce(&mut Rows) -> Result<T, E2eeCallError>,
-    ) -> Result<T, E2eeCallError> {
+    /// A request in the journal, with what it carried.
+    pub(crate) fn note(&self, op: &str, carried: &str) {
+        let line = format!("sent {op} {carried}");
+        self.journal.lock().unwrap().push(line);
+    }
+
+    /// A request as it arrives: in the journal, then held, refused or failed as told.
+    async fn arrive(&self, op: &'static str, carried: String) -> Result<(), E2eeCallError> {
         self.journal.lock().unwrap().push(format!("call {op}"));
+        self.note(op, &carried);
         let past = self.hold_after.lock().unwrap().get(op).copied();
         if past.is_some_and(|past| self.count(op) > past) {
             self.hold(op);
@@ -282,6 +306,29 @@ impl Server {
         if let Some(error) = self.next.lock().unwrap().get_mut(op).and_then(Vec::pop) {
             return Err(error);
         }
+        Ok(())
+    }
+
+    /// Whether the answer to a request that was done is lost.
+    fn lost(&self, op: &'static str) -> bool {
+        let mut lose = self.lose.lock().unwrap();
+        match lose.get_mut(op) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    async fn ask<T>(
+        &self,
+        op: &'static str,
+        session: &E2eeSession,
+        carried: String,
+        work: impl FnOnce(&mut Rows) -> Result<T, E2eeCallError>,
+    ) -> Result<T, E2eeCallError> {
+        self.arrive(op, carried).await?;
         let answer = {
             let mut rows = self.rows.lock().unwrap();
             if !rows.sessions.contains(&session.session) {
@@ -289,11 +336,7 @@ impl Server {
             }
             work(&mut rows)
         };
-        let mut lose = self.lose.lock().unwrap();
-        if let Some(left) = lose.get_mut(op)
-            && *left > 0
-        {
-            *left -= 1;
+        if self.lost(op) {
             return Err(failed(None, None));
         }
         answer
@@ -341,6 +384,61 @@ impl E2eeFakes {
             .ok_or_else(|| failed(None, None))
     }
 
+    /// A readable edit of a message the server has, checked as it checks one; `None` for any
+    /// other message.
+    pub fn readable_edit(
+        &self,
+        id: &str,
+        body: &wire::UpdateMessageDto,
+    ) -> Option<BackendResult<wire::MessageDto>> {
+        let server = self.server.lock().unwrap().clone()?;
+        let body = serde_json::to_value(body).unwrap();
+        let carried = format!("{} {id} {body}", chat::form(&body));
+        server.note("update_message", &carried);
+        // Its own statement, so the rows are free again before the edit takes them.
+        let known = server
+            .rows
+            .lock()
+            .unwrap()
+            .chats
+            .messages
+            .iter()
+            .any(|m| m.id == id);
+        if !known {
+            return None;
+        }
+        let session = self.session.lock().unwrap().clone();
+        let user = session.map_or_else(|| USER.to_owned(), |s| s.user);
+        Some(
+            server
+                .edit_readable(&user, id, &body)
+                .map_err(backend_error),
+        )
+    }
+
+    /// Put a request of the ordinary backend in the server's journal.
+    pub fn sent(&self, op: &str, carried: String) {
+        if let Some(server) = self.server.lock().unwrap().clone() {
+            server.note(op, &carried);
+        }
+    }
+
+    /// Whether the server takes a file on a message.
+    pub fn takes_file(&self, id: &str) -> BackendResult<()> {
+        match self.server.lock().unwrap().clone() {
+            Some(server) => server.takes_file(id).map_err(backend_error),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the server takes a reaction on a message.
+    pub fn takes_content(&self, id: &str) -> BackendResult<()> {
+        match self.server.lock().unwrap().clone() {
+            Some(server) => server.takes_content(id).map_err(backend_error),
+            None => Ok(()),
+        }
+    }
+
     /// The server, if `session` is still this device's.
     fn check(&self, session: &E2eeSession) -> Result<Arc<Server>, E2eeCallError> {
         if self.session.lock().unwrap().as_ref() != Some(session) {
@@ -348,6 +446,10 @@ impl E2eeFakes {
         }
         self.server()
     }
+}
+
+fn backend_error(refused: chat_rules::Refused) -> BackendError {
+    super::api_error(refused.status, parsed(json!(refused.code)), refused.message)
 }
 
 fn parsed<T: serde::de::DeserializeOwned>(value: Value) -> T {
@@ -371,12 +473,18 @@ impl E2eeBackend for FakeBackend {
         let user = session.user.clone();
         let server = self.e2ee.check(session)?;
         let answer = server
-            .ask("me", session, |rows| {
+            .ask("me", session, String::new(), |rows| {
                 let devices = device_rows(rows, &user);
+                let stale = rows.stale.as_ref();
+                let stale = stale.filter(|_| !rows.chats.lies.lists.contains_key(&user));
+                let own = match stale {
+                    Some(stale) => vec![stale],
+                    None => chat::served_lists(rows, &user),
+                };
                 let mut lists: Vec<Value> = rows
                     .also
                     .iter()
-                    .chain(rows.stale.as_ref().or_else(|| rows.lists.get(&user)))
+                    .chain(own)
                     .map(|bytes| list_row(&user, bytes))
                     .collect();
                 if rows.garbled {
@@ -405,7 +513,7 @@ impl E2eeBackend for FakeBackend {
         let user = session.user.clone();
         self.e2ee
             .check(session)?
-            .ask("register", session, |rows| {
+            .ask("register", session, body.to_string(), |rows| {
                 rows.registered.push(body.clone());
                 let listed = rows.lists.get(&user).map(|bytes| {
                     let list = List::read(user_bytes(&user), bytes).unwrap();
@@ -456,7 +564,7 @@ impl E2eeBackend for FakeBackend {
         let password = body["password"].as_str().map(str::to_owned);
         self.e2ee
             .check(session)?
-            .ask("create_list", session, |rows| {
+            .ask("create_list", session, body.to_string(), |rows| {
                 rows.created.push(entries.clone());
                 let bytes = from_base64url(&entries).unwrap().to_vec();
                 let list = List::read(user_bytes(&user), &bytes)
@@ -472,6 +580,7 @@ impl E2eeBackend for FakeBackend {
                     // Starting over ends every other session.
                     rows.sessions.retain(|id| *id == sid);
                 }
+                keep_older(rows, &user, &list);
                 rows.lists.insert(user.clone(), bytes);
                 Ok(parsed(head_of(&user, &list)))
             })
@@ -491,7 +600,8 @@ impl E2eeBackend for FakeBackend {
         }
         let (to, of) = (self.e2ee.check(session)?, session.clone());
         let sent = async move {
-            to.ask("add_entries", &of, move |rows| {
+            let carried = format!("{user_id} {body}");
+            to.ask("add_entries", &of, carried, move |rows| {
                 rows.added.push(body.clone());
                 let conflict = || failed(Some(409), Some("CONFLICT"));
                 let have = rows.lists.get(&user_id).ok_or_else(conflict)?.clone();
@@ -554,15 +664,15 @@ impl E2eeBackend for FakeBackend {
     ) -> Result<Vec<wire::EeDeviceListDto>, E2eeCallError> {
         self.e2ee
             .check(session)?
-            .ask("lists", session, |rows| {
+            .ask("lists", session, format!("{user_ids:?}"), |rows| {
                 Ok(user_ids
                     .unwrap_or_default()
                     .iter()
-                    .filter_map(|id| {
+                    .flat_map(|id| {
                         let id = id.to_string();
-                        rows.lists
-                            .get(&id)
-                            .map(|bytes| parsed(list_row(&id, bytes)))
+                        chat::served_lists(rows, &id)
+                            .into_iter()
+                            .map(move |bytes| parsed(list_row(&id, bytes)))
                     })
                     .collect())
             })
@@ -581,7 +691,7 @@ impl E2eeBackend for FakeBackend {
             .to_owned();
         self.e2ee
             .check(session)?
-            .ask("put_note", session, |rows| {
+            .ask("put_note", session, format!("{device_id} {note}"), |rows| {
                 if rows.notes.get(&device_id).is_some_and(|have| *have != note) {
                     return Err(failed(Some(409), Some("CONFLICT")));
                 }
@@ -601,7 +711,7 @@ impl E2eeBackend for FakeBackend {
         let sid = session.session.clone();
         self.e2ee
             .check(session)?
-            .ask("get_note", session, |rows| {
+            .ask("get_note", session, device_id.clone(), |rows| {
                 if device_of(rows, &sid).as_deref() != Some(device_id.as_str()) {
                     return Err(failed(Some(403), Some("FORBIDDEN")));
                 }
@@ -626,7 +736,7 @@ impl E2eeBackend for FakeBackend {
         let user = session.user.clone();
         self.e2ee
             .check(session)?
-            .ask("missing", session, |rows| {
+            .ask("missing", session, format!("{device} {before:?}"), |rows| {
                 let bad = || failed(Some(400), Some("BAD_REQUEST"));
                 let active = active_of(rows, &user);
                 if !active.contains(&device) {
@@ -650,7 +760,11 @@ impl E2eeBackend for FakeBackend {
                     .filter(|key| !key.seals.contains_key(&device))
                     .filter(|key| active.iter().any(|id| key.seals.contains_key(id)))
                     .take(limit)
-                    .map(|key| parsed(json!({ "ref": key.key_ref, "header": key.header })))
+                    .map(|key| {
+                        let swapped = rows.chats.lies.headers.get(&key.key_ref);
+                        let header = swapped.unwrap_or(&key.header);
+                        parsed(json!({ "ref": key.key_ref, "header": header }))
+                    })
                     .collect())
             })
             .await
@@ -661,9 +775,10 @@ impl E2eeBackend for FakeBackend {
         session: &E2eeSession,
         refs: Vec<String>,
     ) -> Result<Vec<wire::EeKeyDto>, E2eeCallError> {
+        let user = session.user.clone();
         self.e2ee
             .check(session)?
-            .ask("keys", session, |rows| {
+            .ask("keys", session, refs.join(" "), |rows| {
                 rows.most_read = rows.most_read.max(refs.len());
                 let by_ref: HashMap<&str, &FakeKey> = rows
                     .keys
@@ -675,13 +790,11 @@ impl E2eeBackend for FakeBackend {
                     .chain(&rows.unasked)
                     .filter_map(|key_ref| by_ref.get(key_ref.as_str()))
                     .map(|key| {
-                        let seals: Vec<Value> = key
-                            .seals
-                            .iter()
-                            .map(|(device, sealed)| json!({ "device": device, "sealed": sealed }))
-                            .collect();
+                        let swapped = rows.chats.lies.headers.get(&key.key_ref);
                         parsed(json!({
-                            "ref": key.key_ref, "header": key.header, "seals": seals,
+                            "ref": key.key_ref,
+                            "header": swapped.unwrap_or(&key.header),
+                            "seals": chat::own_seals(rows, &user, key),
                         }))
                     })
                     .collect())
@@ -696,9 +809,14 @@ impl E2eeBackend for FakeBackend {
         seals: Vec<wire::EeKeyRefSealDto>,
     ) -> Result<Vec<wire::EeKeySealResultDto>, E2eeCallError> {
         let user = session.user.clone();
+        let posted: Vec<Value> = seals
+            .iter()
+            .map(|seal| json!({ "ref": seal.key_ref, "sealed": seal.sealed.to_string() }))
+            .collect();
+        let carried = format!("{device} {}", json!(posted));
         self.e2ee
             .check(session)?
-            .ask("seals", session, |rows| {
+            .ask("seals", session, carried, |rows| {
                 if !active_of(rows, &user).contains(&device) {
                     return Err(failed(Some(400), Some("BAD_REQUEST")));
                 }
@@ -718,6 +836,7 @@ impl E2eeBackend for FakeBackend {
                                     "present"
                                 } else {
                                     key.seals.insert(device.clone(), seal.sealed.to_string());
+                                    rows.chats.owners.insert(device.clone(), user.clone());
                                     "stored"
                                 }
                             }
@@ -730,6 +849,68 @@ impl E2eeBackend for FakeBackend {
             .await
     }
 
+    async fn e2ee_records(
+        &self,
+        session: &E2eeSession,
+        chat: String,
+    ) -> Result<wire::DmEncryptionDto, E2eeCallError> {
+        self.e2ee.check(session)?.records(session, chat).await
+    }
+
+    async fn e2ee_post_records(
+        &self,
+        session: &E2eeSession,
+        chat: String,
+        records: Vec<String>,
+    ) -> Result<wire::DmEncryptionDto, E2eeCallError> {
+        let server = self.e2ee.check(session)?;
+        server.take_records(session, chat, records).await
+    }
+
+    async fn e2ee_post_key(
+        &self,
+        session: &E2eeSession,
+        body: wire::PostEeKeyDto,
+    ) -> Result<wire::EeKeyStoredDto, E2eeCallError> {
+        self.e2ee.check(session)?.take_key(session, body).await
+    }
+
+    async fn e2ee_delete_seal(
+        &self,
+        session: &E2eeSession,
+        key_ref: String,
+        device: String,
+    ) -> Result<(), E2eeCallError> {
+        let server = self.e2ee.check(session)?;
+        server.drop_seal(session, key_ref, device).await
+    }
+
+    async fn e2ee_post_message(
+        &self,
+        session: &E2eeSession,
+        body: wire::CreateMessageDto,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        self.e2ee.check(session)?.take_message(session, body).await
+    }
+
+    async fn e2ee_edit_message(
+        &self,
+        session: &E2eeSession,
+        id: String,
+        body: wire::UpdateMessageDto,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        let server = self.e2ee.check(session)?;
+        server.take_edit(session, id, body).await
+    }
+
+    async fn e2ee_message(
+        &self,
+        session: &E2eeSession,
+        id: String,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        self.e2ee.check(session)?.one_message(session, id).await
+    }
+
     async fn e2ee_sessions(
         &self,
         session: &E2eeSession,
@@ -737,7 +918,7 @@ impl E2eeBackend for FakeBackend {
         let own = session.session.clone();
         self.e2ee
             .check(session)?
-            .ask("sessions", session, |rows| {
+            .ask("sessions", session, String::new(), |rows| {
                 Ok(rows
                     .sessions
                     .iter()
@@ -762,7 +943,7 @@ impl E2eeBackend for FakeBackend {
     ) -> Result<wire::RevokeSessionResponseDto, E2eeCallError> {
         self.e2ee
             .check(session)?
-            .ask("end_session", session, |rows| {
+            .ask("end_session", session, session_id.clone(), |rows| {
                 rows.sessions.retain(|id| *id != session_id);
                 Ok(parsed(json!({ "message": "ok" })))
             })

@@ -10,6 +10,8 @@
 use super::mention_rank;
 use crate::cache::{CacheValue, keys};
 use crate::client::{Core, State};
+use crate::e2ee::chat::opened::is_stand_in;
+use crate::e2ee::words;
 use crate::model::{
     DmList, DmPersonPresence, DmPresence, DmPreview, DmRow, LoadState, MentionCandidate,
     MentionKind, UserView,
@@ -75,12 +77,32 @@ impl State {
             is_group: group.is_group,
             members,
             last_message: group.last_message.as_ref().map(|message| {
-                let spans: Vec<_> = message.spans.iter().map(span_input).collect();
                 let channel_name =
                     |id: &str| channel_ref(&self.cache, id).map(|channel| channel.name);
+                let text_of = |spans: &[wire::SpanDto]| {
+                    let spans: Vec<_> = spans.iter().map(span_input).collect();
+                    spans_to_text(&spans, Some(&channel_name))
+                };
+                let mut author = message.author_id.clone();
+                let sealed = message.sealed.is_some()
+                    || is_stand_in(&message.spans)
+                    || self.sealed.is_sealed(&group.id, &message.id);
+                let text = match self.sealed.opened_in(&group.id, &message.id) {
+                    Some(opened) => {
+                        author = Some(opened.author.clone());
+                        let text = text_of(&opened.spans);
+                        if text.is_empty() && !opened.files.is_empty() {
+                            words::SENT_AN_ATTACHMENT.to_owned()
+                        } else {
+                            text
+                        }
+                    }
+                    None if sealed => words::ENCRYPTED_MESSAGE.to_owned(),
+                    None => text_of(&message.spans),
+                };
                 DmPreview {
-                    author_id: message.author_id.clone().unwrap_or_default(),
-                    text: spans_to_text(&spans, Some(&channel_name)),
+                    author_id: author.unwrap_or_default(),
+                    text,
                     sent_at_ms: message.sent_at.as_millisecond(),
                 }
             }),
@@ -168,11 +190,15 @@ impl State {
             return;
         }
         // A reaction or a pin goes through here too, and changes nothing the row shows.
-        let same = serde_json::to_value(&last.spans).ok() == serde_json::to_value(&dto.spans).ok();
+        let same = serde_json::to_value(&last.spans).ok() == serde_json::to_value(&dto.spans).ok()
+            && last.sealed == dto.sealed
+            && last.revision == dto.revision;
         if same {
             return;
         }
         last.spans = dto.spans.clone();
+        last.sealed = dto.sealed.clone();
+        last.revision = dto.revision;
         self.note_direct_update(&key);
         self.view_changed(crate::model::ViewKey::DirectMessages);
     }

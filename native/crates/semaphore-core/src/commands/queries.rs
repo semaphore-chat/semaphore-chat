@@ -102,6 +102,11 @@ impl Core {
                     };
                     let channels = matches!(value, CacheValue::Channels(_));
                     state.cache.set(key.clone(), value, now);
+                    // Who a sealed message is from is checked against the list of chats.
+                    if key.op() == keys::DMS {
+                        state.take_previews();
+                        state.e2ee.wake();
+                    }
                     if channels {
                         state.sync_channel_bitrate();
                     }

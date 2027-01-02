@@ -96,6 +96,16 @@ pub(super) fn step(state: &mut State, step: &Value) -> Value {
             Value::Null
         }
         "mode" => json!(state.mode(&text("chat"))),
+        "chat_ids" => json!(state.chat_ids()),
+        "drafts" => json!(state.drafts()),
+        "turning" => json!(
+            state
+                .turning(&text("chat"))
+                .map(|on| if on { "on" } else { "off" })
+        ),
+        "finishing" => json!(state.finishing(&text("chat"))),
+        "finishing_unknown" => json!(state.finishing_unknown()),
+        "devices_offer" => json!(state.devices_offer(&text("user"))),
         "opening" => json!(state.opening(&text("key"), from::<Seals>(&step["found"]))),
         "may_repair" => json!(state.may_repair(&from::<Head>(&step["head"]), &text("target"))),
         "may_hand_over" => {

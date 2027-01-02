@@ -38,10 +38,11 @@ use semaphore_core::model::{
     Landing, LinkPreviewView, ListOp, LoadState, LocalMediaView, LocalShare, MemberList,
     MemberView, MentionCandidate, MentionKind, MessageDraft, MessageLink, MessageRow, OutgoingFile,
     OutgoingFileView, OutgoingState, OutgoingView, ParticipantView, PinnedList, PinnedRow,
-    RailCounts, ReactionUsers, ReactionView, ReplyToView, SearchHit, SearchScope, SegKind,
-    SendState, SessionState, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, TextSeg, TextStyle,
-    ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand, VideoTrackView, ViewKey,
-    VoiceEndReason, VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
+    RailCounts, ReactionUsers, ReactionView, ReplyToView, SealedRow, SealedState, SearchHit,
+    SearchScope, SegKind, SendState, SessionState, ShareVideoCodec, ShareVideoFormat,
+    ShareVp8Reason, TextSeg, TextStyle, ThreadInfo, UnreadMarker, UploadView, UserView,
+    VideoDemand, VideoTrackView, ViewKey, VoiceEndReason, VoiceEnded, VoiceJoinOptions,
+    VoiceStatus, VoiceView, WebhookView,
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOutReason};
 use semaphore_core::model::{
@@ -255,6 +256,26 @@ pub struct ReplyToView {
     pub author_mark: String,
     pub text: String,
     pub deleted: bool,
+    #[uniffi(default = false)]
+    pub closed: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum SealedState {
+    Open,
+    Waiting,
+    TooNew,
+    Damaged,
+}
+
+#[uniffi::remote(Record)]
+pub struct SealedRow {
+    pub state: SealedState,
+    pub text: Option<String>,
+    pub can_try_again: bool,
+    pub newer_waits: bool,
+    pub removed_device: bool,
+    pub files: u32,
 }
 
 #[uniffi::remote(Record)]
@@ -315,6 +336,8 @@ pub struct MessageRow {
     pub revision: u64,
     pub author_name: String,
     pub mentions_me: bool,
+    #[uniffi(default = None)]
+    pub sealed: Option<SealedRow>,
 }
 
 #[uniffi::remote(Record)]

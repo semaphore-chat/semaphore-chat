@@ -11,6 +11,8 @@ mod edges;
 mod history;
 #[path = "e2ee/limits.rs"]
 mod limits;
+#[path = "e2ee/opening.rs"]
+mod opening;
 #[path = "e2ee/recovery.rs"]
 mod recovery_make;
 #[path = "e2ee/recovery_use.rs"]
@@ -44,6 +46,8 @@ struct Disk {
     open: HashSet<String>,
     /// File writes that are still to fail.
     fail_files: u32,
+    /// The next save of a state that holds a claim about this user fails.
+    fail_claim: Option<&'static str>,
     /// Saves of a removed state still to work before one fails.
     fail_removed_after: Option<u32>,
     locked: bool,
@@ -144,6 +148,14 @@ impl E2eeStore for Store {
     }
 }
 
+fn claims_of(text: &str, user: &str) -> usize {
+    let file: Value = serde_json::from_str(text).unwrap();
+    let state: Value = serde_json::from_str(file["state"].as_str().unwrap()).unwrap();
+    state["people"][user]["claims"]
+        .as_array()
+        .map_or(0, Vec::len)
+}
+
 fn status_of(text: &str) -> String {
     let file: Value = serde_json::from_str(text).unwrap();
     let state: Value = serde_json::from_str(file["state"].as_str().unwrap()).unwrap();
@@ -170,6 +182,12 @@ impl E2eeAccountStore for Opened {
                 if left == 0 {
                     return Err(StoreError::Failed);
                 }
+            }
+            if let Some(user) = disk.fail_claim
+                && claims_of(&text, user) > 0
+            {
+                disk.fail_claim = None;
+                return Err(StoreError::Failed);
             }
             if disk.fail_files > 0 {
                 disk.fail_files -= 1;
@@ -279,6 +297,22 @@ impl Phone {
     }
 
     async fn start_as(server: &Arc<Server>, store: &Store, user: &str, sid: &str) -> Self {
+        Self::start_on(server, store, user, sid, Vec::new()).await
+    }
+
+    /// With the socket in its rooms before the engine starts.
+    async fn start_joined(server: &Arc<Server>, store: &Store, sid: &str) -> Self {
+        Self::start_on(server, store, USER, sid, vec![subscribed()]).await
+    }
+
+    /// `socket`: what it reported after it connected and before the engine started.
+    async fn start_on(
+        server: &Arc<Server>,
+        store: &Store,
+        user: &str,
+        sid: &str,
+        socket: Vec<semaphore_core::realtime::RealtimeEvent>,
+    ) -> Self {
         let rig = Rig::new();
         *rig.backend.e2ee.server.lock().unwrap() = Some(server.clone());
         *rig.backend.e2ee.session.lock().unwrap() = Some(session(user, sid));
@@ -286,7 +320,18 @@ impl Phone {
         rig.backend
             .w3
             .answer("sign_in_methods", methods(true, true));
-        let rig = rig.signed_in().await;
+        // Signed in and connected, the rooms not joined: repair, which comes once per joined
+        // connection, then runs only where a test reconnects.
+        rig.core
+            .sign_in("http://server".into(), "me".into(), "pw".into())
+            .await
+            .unwrap();
+        rig.core.run_until_idle().await;
+        rig.core.ingest(connected());
+        for event in socket {
+            rig.core.ingest(event);
+        }
+        rig.events.take();
         let (core, stores) = (rig.core.clone(), Arc::new(store.clone()));
         let engine = tokio::spawn(async move { core.drive_e2ee(stores).await });
         Self {

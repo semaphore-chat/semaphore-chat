@@ -1196,10 +1196,14 @@ impl ConversationPane {
         let note = |rows: &[MessageRow], replies: &mut HashMap<i64, ReplyPreview>| -> bool {
             let mut noted = false;
             for row in rows {
-                if let Some(reply) = &row.reply_to {
-                    replies.insert(row.seq, ReplyPreview::from(reply));
-                    noted = true;
-                }
+                // An edit of a sealed message can take its quote away.
+                noted |= match &row.reply_to {
+                    Some(reply) => {
+                        replies.insert(row.seq, ReplyPreview::from(reply));
+                        true
+                    }
+                    None => replies.remove(&row.seq).is_some(),
+                };
             }
             noted
         };
@@ -1488,7 +1492,7 @@ mod tests {
     use super::*;
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt as _;
-    use semaphore_core::model::{AttachmentKind, MessageDraft};
+    use semaphore_core::model::{AttachmentKind, MessageDraft, ReplyToView};
     use semaphore_ui::messages::MessageListEvent;
     use std::prelude::rust_2024::test;
 
@@ -1535,6 +1539,32 @@ mod tests {
             },
         );
         rig.draw(cx);
+    }
+
+    /// An edit of a sealed message can name no message it answers, where the one before did.
+    #[gpui_kit::test]
+    fn a_row_that_loses_its_quote_is_drawn_without_it(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let quoting = MessageRow {
+            reply_to: Some(ReplyToView::default()),
+            ..message_row(1, "a")
+        };
+        open_with_rows(&rig, cx, channel("c"), vec![quoting]);
+        assert!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.replies.contains_key(&1))
+        );
+        rig.send_core(
+            cx,
+            CoreEvent::MessagesChanged {
+                conversation: channel("c"),
+                ops: vec![ListOp::Replace {
+                    index: 0,
+                    rows: vec![message_row(1, "a")],
+                }],
+            },
+        );
+        assert!(rig.pane.read_with(cx, |pane, _| pane.replies.is_empty()));
     }
 
     fn open_pane_thread(

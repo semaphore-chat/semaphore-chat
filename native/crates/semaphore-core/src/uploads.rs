@@ -396,7 +396,12 @@ impl State {
 /// Nothing left to keep the message for: no text, files or replies. One already removed isn't ours
 /// to delete.
 fn is_bare(dto: &wire::MessageDto) -> bool {
-    dto.deleted_at.is_none() && dto.attachments.is_empty() && dto.reply_count <= 0 && !has_text(dto)
+    // An encrypted message's text is not in its spans.
+    dto.sealed.is_none()
+        && dto.deleted_at.is_none()
+        && dto.attachments.is_empty()
+        && dto.reply_count <= 0
+        && !has_text(dto)
 }
 
 pub(crate) fn has_text(dto: &wire::MessageDto) -> bool {
@@ -690,7 +695,14 @@ impl Core {
             .messages_controller_find_one(message_id.clone())
             .await
         {
-            Ok(dto) => Some(dto).filter(is_bare),
+            Ok(dto) => {
+                self.write(|state, _| {
+                    if state.session_epoch == session {
+                        state.take_sealed(&dto);
+                    }
+                });
+                Some(dto).filter(is_bare)
+            }
             Err(error) => {
                 log::warn!("reading a message before deleting it failed: {error}");
                 None
@@ -841,5 +853,23 @@ mod file_tests {
                 "{status}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sealed_message_is_never_removed_as_empty() {
+        let mut dto: wire::MessageDto = serde_json::from_value(serde_json::json!({
+            "id": "m", "authorId": "me", "channelId": null, "directMessageGroupId": "chat",
+            "sentAt": "2026-09-22T18:00:00.000Z", "spans": [], "attachments": [],
+            "reactions": [], "replyCount": 0, "pinned": false,
+        }))
+        .unwrap();
+        assert!(is_bare(&dto));
+        dto.sealed = Some("AAAA".into());
+        assert!(!is_bare(&dto));
     }
 }

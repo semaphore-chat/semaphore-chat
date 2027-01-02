@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 axum = { version = "0.8", features = ["multipart", "ws"] }
 base64 = "0.22"
+# The signature of a sealed message, which the server checks (`chat_rules.rs`).
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 # Its clock and every timestamp it serves: RFC 3339 through the wire types, offsets included.
 jiff = { version = "0.2", default-features = false, features = ["serde", "std", "tz-system"] }
 futures-util = "0.3"

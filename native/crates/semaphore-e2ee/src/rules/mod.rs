@@ -251,6 +251,19 @@ impl Head {
     }
 }
 
+/// What the server has of a person's devices that this device does not go by, as drawn on a
+/// screen. [`Event::TapUseServerDevices`] takes the same values back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DevicesOffer {
+    pub user: Id,
+    /// The head gone by.
+    pub head: Option<Head>,
+    pub claims: Vec<Head>,
+    pub claims_over: bool,
+    /// The head of an offered list; number 0 if the server has none.
+    pub offered: Option<Head>,
+}
+
 /// A head somebody named, and who did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claim {
@@ -812,6 +825,64 @@ impl State {
 
     pub fn draft(&self, message: &str) -> Option<&Draft> {
         self.outbox.get(message)
+    }
+
+    /// The chats this device knows of.
+    pub fn chat_ids(&self) -> Vec<Id> {
+        self.chats.keys().cloned().collect()
+    }
+
+    /// The messages being sent.
+    pub fn drafts(&self) -> Vec<Id> {
+        self.outbox.keys().cloned().collect()
+    }
+
+    /// The tap on this device whose record is not back: `true` for "on". `None` if there is
+    /// none.
+    pub fn turning(&self, chat: &str) -> Option<bool> {
+        let turning = self.chats.get(chat)?.turning.as_ref()?;
+        Some(turning.on)
+    }
+
+    /// Whether this device can't tell yet if a chat it knows of is encrypted.
+    pub fn finishing(&self, chat: &str) -> bool {
+        self.chats
+            .get(chat)
+            .is_some_and(|chat| self.finishing_of(chat))
+    }
+
+    /// What [`State::finishing`] would say of a chat nothing is known of yet.
+    pub fn finishing_unknown(&self) -> bool {
+        self.finishing_of(&Chat::new(Id::new()))
+    }
+
+    /// Whether a list is one this device accepted, or a shorter form of one.
+    pub fn accepts(&self, list: &crate::List) -> bool {
+        let head = Head::from(list.head());
+        self.people
+            .get(&facts::text(&list.user()))
+            .is_some_and(|person| person.lists.iter().any(|ours| ours.contains(&head)))
+    }
+
+    /// The devices of `user` that a tap on [`Event::TapUseServerDevices`] would take, as the
+    /// screen shows them. `None` if there is nothing of this person's to use.
+    pub fn devices_offer(&self, user: &str) -> Option<DevicesOffer> {
+        let person = self.people.get(user)?;
+        let offered = person.offered.as_ref().map(List::head);
+        let usable = !person.claims.is_empty()
+            || person.claims_over
+            || user != self.own.user && offered.as_ref().is_some_and(|head| head.number > 0);
+        usable.then(|| DevicesOffer {
+            user: user.to_owned(),
+            head: person.newest().map(List::head),
+            claims: person
+                .claims
+                .iter()
+                .map(|claim| claim.head.clone())
+                .collect(),
+            claims_over: person.claims_over,
+            offered,
+        })
     }
 
     /// What is to be done, in order, one at a time per subject.

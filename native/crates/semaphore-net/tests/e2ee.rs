@@ -432,3 +432,182 @@ async fn every_call_uses_its_route_and_method() {
         );
     }
 }
+
+const CHAT: &str = "22222222-2222-2222-2222-222222222222";
+const MESSAGE: &str = "33333333-3333-4333-8333-333333333333";
+
+fn message_json() -> String {
+    json!({
+        "attachments": [], "authorId": "user-1", "clientNonce": MESSAGE,
+        "directMessageGroupId": CHAT, "id": MESSAGE, "pinned": false, "reactions": [],
+        "replyCount": 0, "revision": 1,
+        "sealed": "c2VhbGVk", "sentAt": "2026-12-01T00:00:00Z", "spans": [],
+    })
+    .to_string()
+}
+
+/// Every call that reads or writes a chat, once; each answer is checked.
+async fn call_the_chat_routes(
+    backend: &HttpBackend,
+    session: &E2eeSession,
+) -> Vec<Result<(), E2eeCallError>> {
+    let sealed =
+        |message: wire::MessageDto| assert_eq!(message.sealed.as_deref(), Some("c2VhbGVk"));
+    let post_key = wire::PostEeKeyDto {
+        device: "dev".into(),
+        dm: CHAT.parse().unwrap(),
+        header: "aGVhZGVy".parse().unwrap(),
+        seals: Vec::new(),
+    };
+    let post_message = serde_json::from_value(json!({
+        "attachments": [], "clientNonce": MESSAGE, "directMessageGroupId": CHAT,
+        "sealed": "c2VhbGVk", "spans": [],
+    }))
+    .unwrap();
+    let edit = wire::UpdateMessageDto {
+        sealed: Some("c2VhbGVk".into()),
+        ..Default::default()
+    };
+    vec![
+        backend
+            .e2ee_records(session, CHAT.into())
+            .await
+            .map(|chat| assert!(chat.records.is_empty())),
+        backend
+            .e2ee_post_records(session, CHAT.into(), vec!["one".into(), "two".into()])
+            .await
+            .map(|chat| assert!(chat.records.is_empty())),
+        backend
+            .e2ee_post_key(session, post_key)
+            .await
+            .map(|stored| assert_eq!(stored.ref_, "ref")),
+        backend
+            .e2ee_delete_seal(session, "ref".into(), "dev".into())
+            .await,
+        backend
+            .e2ee_post_message(session, post_message)
+            .await
+            .map(sealed),
+        backend
+            .e2ee_edit_message(session, MESSAGE.into(), edit)
+            .await
+            .map(sealed),
+        backend
+            .e2ee_message(session, MESSAGE.into())
+            .await
+            .map(sealed),
+    ]
+}
+
+#[tokio::test]
+async fn the_chat_calls_use_their_route_method_and_body() {
+    let access = jwt("user-1", Some("sid-1"), "one");
+    let (stub, backend, session) = backend_with(&access, &access, |request| {
+        let records = request.head.contains("/encryption ");
+        Some(if records {
+            (200, r#"{"records":[],"times":[]}"#.to_owned())
+        } else if request.is("post /api/e2ee/keys ") {
+            (200, r#"{"header":"aGVhZGVy","ref":"ref"}"#.to_owned())
+        } else if request.is("delete /api/e2ee/keys/") {
+            (204, String::new())
+        } else if request.is("post /api/messages/dm ") {
+            (201, message_json())
+        } else if request.head.contains(" /api/messages/") {
+            (200, message_json())
+        } else {
+            return None;
+        })
+    })
+    .await;
+
+    let answers = call_the_chat_routes(&backend, &session).await;
+    assert_eq!(answers, vec![Ok(()); 7]);
+
+    let chat = format!("/api/direct-messages/{CHAT}/encryption ");
+    let expected: [(String, Value); 7] = [
+        (format!("get {chat}"), Value::Null),
+        (format!("post {chat}"), json!({ "records": ["one", "two"] })),
+        (
+            "post /api/e2ee/keys ".into(),
+            json!({ "device": "dev", "dm": CHAT, "header": "aGVhZGVy", "seals": [] }),
+        ),
+        (
+            "delete /api/e2ee/keys/seals/ref?device=dev ".into(),
+            Value::Null,
+        ),
+        (
+            "post /api/messages/dm ".into(),
+            json!({
+                "attachments": [], "clientNonce": MESSAGE, "directMessageGroupId": CHAT,
+                "sealed": "c2VhbGVk", "spans": [],
+            }),
+        ),
+        (
+            format!("patch /api/messages/{MESSAGE} "),
+            json!({ "sealed": "c2VhbGVk" }),
+        ),
+        (format!("get /api/messages/{MESSAGE} "), Value::Null),
+    ];
+    for (route, body) in expected {
+        let sent = stub.to(&route);
+        assert_eq!(sent.len(), 1, "{route}");
+        let sent_body: Value = serde_json::from_str(&sent[0].body).unwrap_or(Value::Null);
+        assert_eq!(sent_body, body, "{route}");
+    }
+}
+
+#[tokio::test]
+async fn the_chat_calls_send_nothing_for_a_moved_session() {
+    let access = jwt("user-1", Some("sid-1"), "one");
+    let (stub, backend, session) = backend_with(&access, &access, |_| None).await;
+    backend.auth_controller_login(credentials()).await.unwrap();
+    let before = stub.requests().len();
+
+    let answers = call_the_chat_routes(&backend, &session).await;
+
+    assert_eq!(answers, vec![Err(E2eeCallError::NotSent); 7]);
+    assert_eq!(stub.requests().len(), before, "nothing was sent");
+}
+
+#[tokio::test]
+async fn a_refused_chat_call_keeps_the_servers_code() {
+    let access = jwt("user-1", Some("sid-1"), "one");
+    let (_stub, backend, session) = backend_with(&access, &access, |_| {
+        Some((
+            409,
+            r#"{"statusCode":409,"message":"no","errorCode":"CHAT_ENCRYPTED","retryable":false}"#
+                .to_owned(),
+        ))
+    })
+    .await;
+
+    let refused = E2eeCallError::Failed {
+        status: Some(409),
+        code: Some("CHAT_ENCRYPTED".into()),
+        retry_after_ms: None,
+    };
+    let answers = call_the_chat_routes(&backend, &session).await;
+    assert_eq!(answers, vec![Err(refused); 7]);
+}
+
+#[tokio::test]
+async fn a_record_longer_than_the_server_takes_is_not_sent() {
+    let access = jwt("user-1", Some("sid-1"), "one");
+    let (stub, backend, session) = backend_with(&access, &access, |_| None).await;
+    let before = stub.requests().len();
+
+    let error = backend
+        .e2ee_post_records(&session, CHAT.into(), vec!["a".repeat(4097)])
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        E2eeCallError::Failed {
+            status: Some(400),
+            code: None,
+            retry_after_ms: None,
+        }
+    );
+    assert_eq!(stub.requests().len(), before, "nothing was sent");
+}

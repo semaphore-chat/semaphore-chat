@@ -162,6 +162,7 @@ impl Core {
     /// Loads older rows, sent as `ListOp::Insert { index: 0, .. }`. A no-op at the start.
     pub async fn load_older(&self, conversation: Conversation) -> Result<(), CoreError> {
         // Asked again while a gap opens under it.
+        let mut deadline = None;
         loop {
             let begun = self.write(|state, _| {
                 let window = state.windows.get_mut(&conversation)?;
@@ -175,8 +176,17 @@ impl Core {
             let Some((epoch, gaps, cursor)) = begun else {
                 return Ok(());
             };
+            let session = self.read(|state| state.session_epoch);
             let page = self.fetch_page(&conversation, cursor.clone()).await;
+            if let Ok((rows, _)) = &page {
+                self.await_keys(rows, session, &mut deadline).await;
+            }
             let again = self.write(|state, _| {
+                if let Ok((rows, _)) = &page
+                    && state.session_epoch == session
+                {
+                    state.take_rows(rows);
+                }
                 let Some(window) = state
                     .windows
                     .get_mut(&conversation)
@@ -208,6 +218,7 @@ impl Core {
     /// Loads newer rows into a window that has moved away from the live edge, sent as a `ListOp::Insert`
     /// at the end. A no-op at the live edge. [`Core::at_live_edge`] turns true with the last page.
     pub async fn load_newer(&self, conversation: Conversation) -> Result<(), CoreError> {
+        let mut deadline = None;
         loop {
             let begun = self.write(|state, _| {
                 // Coming back down from the history: this page may drop the divider's row.
@@ -231,6 +242,7 @@ impl Core {
             let Some((epoch, gaps, cursor)) = begun else {
                 return Ok(());
             };
+            let session = self.read(|state| state.session_epoch);
             let page = self
                 .fetch_page_toward(
                     &conversation,
@@ -238,7 +250,15 @@ impl Core {
                     Some(MessagePageDirection::Newer),
                 )
                 .await;
+            if let Ok((rows, _)) = &page {
+                self.await_keys(rows, session, &mut deadline).await;
+            }
             let again = self.write(|state, _| {
+                if let Ok((rows, _)) = &page
+                    && state.session_epoch == session
+                {
+                    state.take_rows(rows);
+                }
                 let mut out_of_room = false;
                 let mut again = false;
                 let mut behind = false;

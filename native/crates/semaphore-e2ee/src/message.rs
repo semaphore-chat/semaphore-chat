@@ -244,6 +244,12 @@ impl Content {
         }
     }
 
+    /// Whether this can be sealed: within the limits of a message, and its JSON fits in one.
+    /// [`seal_message`] refuses exactly what this says no to for its content.
+    pub fn fits(&self) -> bool {
+        self.within_limits() && self.to_json().is_some()
+    }
+
     /// The limits of 2.5, for the sender and the reader.
     fn within_limits(&self) -> bool {
         match self {
@@ -629,5 +635,33 @@ mod tests {
         let full = body(MAX_JSON - empty).to_json().unwrap();
         assert_eq!((full.len(), full.capacity()), (MAX_JSON, MAX_JSON));
         assert!(body(MAX_JSON - empty + 1).to_json().is_none());
+    }
+
+    /// `fits` at each limit, on both sides of it.
+    #[test]
+    fn what_fits() {
+        let span = |text: usize| Span {
+            kind: "PLAINTEXT".to_owned(),
+            text: Some("x".repeat(text)),
+            ..Span::default()
+        };
+        let fits = |spans| {
+            Content::Message(Body {
+                spans,
+                ..Body::default()
+            })
+            .fits()
+        };
+        assert!(!fits(Vec::new()), "nothing to send");
+        assert!(fits(vec![span(MAX_TEXT)]));
+        assert!(!fits(vec![span(MAX_TEXT + 1)]));
+        assert!(fits(vec![span(1); MAX_SPANS]));
+        assert!(!fits(vec![span(1); MAX_SPANS + 1]));
+        // Within every count, and too long as JSON.
+        let long = Span {
+            user_id: Some("u".repeat(MAX_JSON)),
+            ..span(1)
+        };
+        assert!(!fits(vec![long]));
     }
 }
