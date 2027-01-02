@@ -895,3 +895,57 @@ async fn a_bound_message_never_goes_readable() {
     assert_eq!(left(), Vec::<String>::new());
     world.stop().await;
 }
+
+/// A DM list that answers one message late doesn't let the one written after it go first. The
+/// chat is one neither this device nor its list of chats knows yet, so each message asks.
+#[tokio::test(start_paused = true)]
+async fn a_message_still_asking_who_the_chat_is_with_is_not_overtaken() {
+    const NEW: &str = "06060606-0606-4606-8606-060606060606";
+    let world = World::writing().await;
+    let mut listed = without_me(dms(OTHER_USER));
+    listed[0]["id"] = json!(NEW);
+    world.phone.rig.backend.w2.answer("dms", listed);
+    let held = world.phone.rig.backend.w2.hold("dms");
+    left();
+    let mut written = Vec::new();
+    for text in ["first", "second"] {
+        let to = Conversation::DirectMessage { id: NEW.into() };
+        written.push(world.core().send_message(to, words(text)).await.unwrap());
+        sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(left(), Vec::<String>::new());
+    held.send(()).unwrap();
+    hours().await;
+    assert_eq!(world.phone.rig.realtime.sent_nonces(), written);
+    world.stop().await;
+}
+
+/// What waited for the settings leaves in the order it was written, in each chat.
+#[tokio::test(start_paused = true)]
+async fn messages_waiting_for_the_settings_keep_their_order_in_each_chat() {
+    for on in [false, true] {
+        let server = server();
+        server.settings_down.store(true, Ordering::SeqCst);
+        *server.setting.lock().unwrap() = Some(on);
+        let listed = without_me(dms(OTHER_USER));
+        let world = World::on(&server, &Store::new(&server), SID, listed).await;
+        hours().await;
+        let mut written = [Vec::new(), Vec::new()];
+        for (n, chat) in [0, 1, 0, 0, 1].into_iter().enumerate() {
+            let id = [CHAT, OTHER_CHAT][chat].to_owned();
+            let to = Conversation::DirectMessage { id };
+            let draft = words(&format!("in line {n}"));
+            written[chat].push(world.core().send_message(to, draft).await.unwrap());
+        }
+        sleep(Duration::from_secs(1)).await;
+        server.settings_down.store(false, Ordering::SeqCst);
+        world.phone.reconnect();
+        hours().await;
+        let sent = world.phone.rig.realtime.sent_nonces();
+        for chat in written {
+            let order: Vec<String> = sent.iter().filter(|n| chat.contains(n)).cloned().collect();
+            assert_eq!(order, chat, "{on}");
+        }
+        world.stop().await;
+    }
+}

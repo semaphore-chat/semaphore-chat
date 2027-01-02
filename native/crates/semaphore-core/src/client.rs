@@ -225,6 +225,11 @@ pub(crate) struct State {
     /// The host's own "notify on this device" switch ([`Core::set_device_notifications`]).
     pub device_notifications: Option<bool>,
     pub sends: HashMap<String, PendingSend>,
+    /// How many sends were begun: each takes its number from this.
+    pub(crate) send_count: u64,
+    /// Held by the DM send whose turn it is, per conversation. Waiters are served in the order
+    /// they came, so a later message doesn't overtake one that still waits to leave.
+    pub(crate) send_turns: HashMap<Conversation, Arc<tokio::sync::Mutex<()>>>,
     /// Slow-mode waits, by channel.
     pub slowmode: crate::commands::slowmode::SlowmodeMarks,
     /// Sends that were still unsettled when a session ended: gone from [`Self::sends`] without
@@ -355,6 +360,8 @@ impl State {
             focused: true,
             device_notifications: None,
             sends: HashMap::new(),
+            send_count: 0,
+            send_turns: HashMap::new(),
             slowmode: Default::default(),
             ended_sends: Default::default(),
             uploads: HashMap::new(),

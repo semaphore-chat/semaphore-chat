@@ -8,7 +8,7 @@
 use crate::client::{Core, Effect, State};
 use crate::dm_post;
 use crate::e2ee::chat::opened::Content;
-use crate::e2ee::chat::way::{SETTLE, Sending};
+use crate::e2ee::chat::way::{NotSent, SETTLE, Sending};
 use crate::e2ee::words;
 use crate::model::{Conversation, ErrorView, MessageDraft};
 use crate::platform::CoreError;
@@ -21,7 +21,7 @@ use semaphore_wire::events::{SEND_DIRECT_MESSAGE, SEND_MESSAGE, SEND_THREAD_REPL
 use semaphore_wire::types::{MessageDto, ReplyToPreviewDto, SendAckDto};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout_at};
 
 /// How long the server gets to answer: the web's `SEND_ACK_TIMEOUT_MS`.
 pub const SEND_ACK_TIMEOUT_MS: u64 = 10_000;
@@ -62,6 +62,8 @@ pub struct PendingSend {
     /// An attempt went unanswered, so the server may hold the message since the first one.
     pub unanswered: bool,
     pub client_id: String,
+    /// The order it was written in. A retry keeps it, as its row stays where it is.
+    pub(crate) number: u64,
     pub(crate) draft: SendDraft,
     /// Per member, how often they had started over on the screen it was written on.
     pub(crate) restarts: BTreeMap<String, u64>,
@@ -441,18 +443,19 @@ impl State {
         }
     }
 
-    /// The socket is back: send what was waiting for it.
+    /// The socket is back: send what was waiting for it, in the order it was written.
     pub fn release_parked_sends(&mut self) {
-        let nonces: Vec<String> = self
+        let mut parked: Vec<(u64, String)> = self
             .sends
             .iter_mut()
             .filter(|(_, send)| send.parked_since.is_some())
             .map(|(nonce, send)| {
                 send.parked_since = None;
-                nonce.clone()
+                (send.number, nonce.clone())
             })
             .collect();
-        for nonce in nonces {
+        parked.sort_unstable();
+        for (_, nonce) in parked {
             self.push_effect(Effect::Send(nonce));
         }
     }
@@ -581,6 +584,7 @@ impl Core {
                 Conversation::DirectMessage { id } => state.e2ee.drawn(id).cloned(),
                 _ => None,
             };
+            state.send_count += 1;
             state.sends.insert(
                 nonce.clone(),
                 PendingSend {
@@ -589,6 +593,7 @@ impl Core {
                     first_attempt_at: None,
                     unanswered: false,
                     client_id: client_id.clone(),
+                    number: state.send_count,
                     draft: written,
                     bound: drawn.as_ref().is_some_and(|seen| seen.encrypted),
                     restarts: drawn.map(|seen| seen.restarts).unwrap_or_default(),
@@ -654,9 +659,16 @@ impl Core {
                 retry: std::mem::replace(&mut send.tried, true),
             };
             let (event, payload) = wire_send(&send.conversation, &send.draft, &nonce);
-            Some((send.conversation.clone(), sending, event, payload))
+            let conversation = send.conversation.clone();
+            // A channel never waits, so nothing in it can be overtaken.
+            let turn = (!matches!(conversation, Conversation::Channel { .. })).then(|| {
+                let chat = state.thread_home(&conversation);
+                let chat = chat.unwrap_or_else(|| conversation.clone());
+                state.send_turns.entry(chat).or_default().clone()
+            });
+            Some((conversation, sending, event, payload, turn))
         });
-        let Some((conversation, sending, event, payload)) = job else {
+        let Some((conversation, sending, event, payload, turn)) = job else {
             return;
         };
         let session = self.read(|state| state.session_epoch);
@@ -665,7 +677,20 @@ impl Core {
             Box::pin(async move { dm_post::post(&services, leave, event, payload).await })
         });
         let until = Instant::now() + SETTLE;
-        let answer = match self.through(&conversation, sending, until, post).await {
+        let request = async {
+            // Held until the request is on its way. A free turn is taken without waiting.
+            let _turn = match turn {
+                Some(turn) => Some(match turn.clone().try_lock_owned() {
+                    Ok(held) => held,
+                    Err(_) => timeout_at(until, turn.lock_owned())
+                        .await
+                        .map_err(|_| NotSent { encrypted: false })?,
+                }),
+                None => None,
+            };
+            self.through(&conversation, sending, until, post).await
+        };
+        let answer = match request.await {
             Ok(request) => request.await,
             Err(why) => {
                 self.write(|state, now| {
