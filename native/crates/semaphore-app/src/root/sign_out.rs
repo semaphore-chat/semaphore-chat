@@ -91,6 +91,15 @@ impl AppRoot {
         })
     }
 
+    /// Notes whose session this server has, for [`Self::keys_kept_for`] once it is over.
+    pub(super) fn remember_account(&mut self, id: &ServerId, cx: &App) {
+        if let Some(core) = self.server_root_of(id, cx).and_then(|s| s.read(cx).core())
+            && let SessionState::SignedIn { me } = core.session()
+        {
+            self.signed_out_of.insert(id.clone(), me.id);
+        }
+    }
+
     /// Whether this device keeps encryption keys or state for its account on this server. Also
     /// without a session: the account is the one the list names, or the one signed out of here.
     pub(super) fn keys_kept_for(&self, id: &ServerId, cx: &App) -> bool {
@@ -125,6 +134,8 @@ impl AppRoot {
         if self.leaving.is_some() {
             return;
         }
+        // The list forgets the account as soon as the session ends.
+        self.remember_account(&id, cx);
         let name = self.server_name(&id, cx);
         let server = (!remove && self.has_several()).then(|| name.clone());
         let dialog = cx.new(|_| SignOutDialog::new(server, remove.then_some(name)));
@@ -209,9 +220,11 @@ impl AppRoot {
         // The server ended the session meanwhile: there is nothing left to ask.
         let over = self.session_over(&id, cx);
         let done = matches!(answer, E2eeAnswer::Taken | E2eeAnswer::KeptKeys);
-        // Keep deletes nothing, whatever it answers.
+        // Keep deletes nothing, whatever it answers. Core itself may have, as for a device
+        // that another one took off the list.
         if promised {
-            self.leave_now(id, remove, true, window, cx);
+            let kept = self.keys_kept_for(&id, cx);
+            self.leave_now(id, remove, kept, window, cx);
             return;
         }
         if waiting {
@@ -243,7 +256,8 @@ impl AppRoot {
             if delete {
                 self.say_keys_not_deleted(&id, cx);
             }
-            self.leave_now(id, remove, !delete, window, cx);
+            let kept = !delete && self.keys_kept_for(&id, cx);
+            self.leave_now(id, remove, kept, window, cx);
             return;
         }
         match choice {

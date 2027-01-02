@@ -862,6 +862,7 @@ fn a_session_that_ended_under_a_delete_says_the_keys_were_not_deleted(cx: &mut T
 fn a_session_that_ended_as_core_was_asked_says_the_keys_stay(cx: &mut TestAppContext) {
     let (two, rig) = encrypted(cx);
     let (_, b) = two.ids.clone();
+    keys_here(cx, &rig, &two, &b);
     press_remove(cx, &rig, &b);
     end_session(cx, &rig, &two, &b);
     core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::Failed);
@@ -870,4 +871,50 @@ fn a_session_that_ended_as_core_was_asked_says_the_keys_stay(cx: &mut TestAppCon
     });
     let text = toast(cx, &rig, &format!("e2ee-keys-kept-{b:?}")).expect("said");
     assert!(text.starts_with("Beta: This device keeps"), "{text}");
+}
+
+/// Another device took this one off the list: core deletes the keys and the session ends.
+#[gpui_kit::test]
+fn a_session_that_ended_with_the_keys_gone_says_nothing_of_keeping(cx: &mut TestAppContext) {
+    let (two, rig) = encrypted(cx);
+    let (_, b) = two.ids.clone();
+    press_remove(cx, &rig, &b);
+    end_session(cx, &rig, &two, &b);
+    core_says(cx, &rig, E2eeSignOut::Ask, E2eeAnswer::Failed);
+    until(cx, &rig, "removed", |root, cx| {
+        root.server_root_of(&b, cx).is_none() && root.several.removing.is_none()
+    });
+    assert_eq!(toast(cx, &rig, &format!("e2ee-keys-kept-{b:?}")), None);
+}
+
+/// A removal that promised the keys stay, answered once they are or are not there.
+fn promised_removal_says(cx: &mut TestAppContext, keys_stay: bool) {
+    let (two, rig) = encrypted(cx);
+    let (_, b) = two.ids.clone();
+    keys_here(cx, &rig, &two, &b);
+    rig.root
+        .update(cx, |root, cx| core_of(root, &b, cx))
+        .ingest(common::dropped());
+    cx.run_until_parked();
+    open_remove(cx, &rig, &b);
+    click(cx, &rig, "remove-server-confirm");
+    if !keys_stay {
+        std::fs::remove_dir_all(two.dir.join(STATE_FOLDER)).expect("gone");
+    }
+    core_says(cx, &rig, E2eeSignOut::Keep, E2eeAnswer::Taken);
+    until(cx, &rig, "removed", |root, cx| {
+        root.server_root_of(&b, cx).is_none() && root.several.removing.is_none()
+    });
+    let said = toast(cx, &rig, &format!("e2ee-keys-kept-{b:?}"));
+    assert_eq!(said.is_some(), keys_stay, "{said:?}");
+}
+
+#[gpui_kit::test]
+fn a_promise_is_repeated_while_the_keys_are_there(cx: &mut TestAppContext) {
+    promised_removal_says(cx, true);
+}
+
+#[gpui_kit::test]
+fn a_promise_is_not_repeated_once_the_keys_are_gone(cx: &mut TestAppContext) {
+    promised_removal_says(cx, false);
 }
