@@ -3,6 +3,9 @@
 package app.semaphorechat.android.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +47,7 @@ import app.semaphorechat.android.kit.Dialog
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.IconSize
+import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.PasswordField
 import app.semaphorechat.android.kit.Pill
@@ -67,6 +71,10 @@ object E2eeTags {
     fun way(way: E2eeWay) = "e2ee-way-${way.name}"
     fun row(device: String) = "e2ee-row-$device"
     const val LISTED = "e2ee-listed"
+    const val RECOVERY = "e2ee-recovery"
+    const val KEY_SHOWN = "e2ee-key-shown"
+    const val GROUPS_FIELD = "e2ee-groups"
+    fun recovery(action: E2eeRecoveryAction) = "e2ee-recovery-${action.name}"
 }
 
 private fun phoneName(name: String) =
@@ -75,7 +83,7 @@ private fun phoneName(name: String) =
 /** Why encrypted chats are not working here or what is still missing, and the ways out. */
 @Composable
 internal fun E2eeThisDevice(section: E2eeSection, actions: E2eeActions) {
-    if (section.state == null && section.older == null && !section.retry && section.ways.isEmpty()) return
+    if (section.state == null && section.older == null && !section.retry && section.ways.isEmpty() && section.recovery == null) return
     Column(
         modifier = Modifier.testTag(E2eeTags.THIS_DEVICE),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
@@ -95,6 +103,32 @@ internal fun E2eeThisDevice(section: E2eeSection, actions: E2eeActions) {
                 loading = way.busy,
                 wrap = true,
                 modifier = Modifier.testTag(E2eeTags.way(way.way)),
+            )
+        }
+        section.recovery?.let { RecoveryBlock(section.text.recoveryKey, it, actions) }
+    }
+}
+
+/** Where my recovery key stands, and what can be done with it. */
+@Composable
+private fun RecoveryBlock(title: String, block: E2eeRecoveryBlock, actions: E2eeActions) {
+    Column(
+        modifier = Modifier.testTag(E2eeTags.RECOVERY),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+    ) {
+        Text(title, variant = TextVariant.BodyStrong, heading = true)
+        Text(block.line, variant = TextVariant.Meta, tone = TextTone.Secondary)
+        block.warning?.let { Alert(AlertSeverity.Warning, it, announce = false) }
+        block.buttons.forEach { button ->
+            val quiet = button.action == E2eeRecoveryAction.Later || button.action == E2eeRecoveryAction.Remove
+            Button(
+                button.label,
+                { actions.onRecovery(button.action) },
+                variant = if (quiet) ButtonVariant.Ghost else ButtonVariant.Soft,
+                fullWidth = true,
+                loading = button.busy,
+                wrap = true,
+                modifier = Modifier.testTag(E2eeTags.recovery(button.action)),
             )
         }
     }
@@ -211,6 +245,14 @@ internal fun E2eeDialogs(section: E2eeSection, actions: E2eeActions) {
     val words = section.text
     when (val dialog = section.dialog) {
         null -> Unit
+        is E2eeDialog.KeyWarning,
+        E2eeDialog.KeyMaking,
+        is E2eeDialog.KeyFailed,
+        is E2eeDialog.KeyShown,
+        is E2eeDialog.KeyCheck,
+        E2eeDialog.KeySent,
+        is E2eeDialog.KeyRemove,
+        -> RecoveryKeyDialogs(words, dialog, actions)
         is E2eeDialog.Recover -> RecoverDialog(words, dialog, actions)
         is E2eeDialog.Choose -> Dialog(
             open = true,
@@ -292,6 +334,239 @@ internal fun E2eeDialogs(section: E2eeSection, actions: E2eeActions) {
                 )
             }
         }
+    }
+}
+
+/** A tap beside a dialog that has the key on it must not lose the key: the scrim takes nothing. */
+private val SCRIM_KEEPS = Modifier.pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(pass = PointerEventPass.Initial).consume()
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            event.changes.forEach { it.consume() }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
+/** The key, its groups two to a line. A screen reader reads it when it gets there; nothing announces it. */
+@Composable
+private fun KeyBlock(key: E2eeSecret) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Kit.palette.ground, RoundedCornerShape(Tokens.Radius.Island))
+            .padding(Tokens.Space.Md)
+            .testTag(E2eeTags.KEY_SHOWN)
+            .semantics(mergeDescendants = true) {},
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+    ) {
+        key.reveal().split('-').chunked(2).forEach { pair ->
+            Text(pair.joinToString("  "), variant = TextVariant.Digits, centred = true)
+        }
+    }
+}
+
+/** Making a recovery key, the key, its check and removing it. */
+@Composable
+private fun RecoveryKeyDialogs(words: E2eeText, dialog: E2eeDialog, actions: E2eeActions) {
+    val cancel: @Composable () -> Unit = {
+        Button(words.cancel, actions.onClose, variant = ButtonVariant.Ghost, fullWidth = true)
+    }
+    when (dialog) {
+        is E2eeDialog.KeyWarning -> {
+            val make = if (dialog.replaces) words.recoveryMakeNew else words.recoveryMake
+            Dialog(
+                open = true,
+                onClose = actions.onClose,
+                title = make,
+                scroll = true,
+                content = {
+                    if (dialog.replaces) Alert(AlertSeverity.Warning, words.recoveryReplaces, announce = false)
+                    if (dialog.olderFirst) Alert(AlertSeverity.Warning, words.recoveryOlderFirst, announce = false)
+                },
+            ) {
+                cancel()
+                Button(make, actions.onMakeKey, variant = ButtonVariant.Primary, fullWidth = true, wrap = true)
+            }
+        }
+        E2eeDialog.KeyMaking -> Dialog(
+            open = true,
+            onClose = actions.onClose,
+            title = words.recoveryKey,
+            content = {
+                Column(Modifier.semantics { contentDescription = words.checking }) { Skeleton(SkeletonShape.TextLines(3)) }
+            },
+        ) { cancel() }
+        is E2eeDialog.KeyFailed -> Dialog(
+            open = true,
+            onClose = actions.onClose,
+            title = words.recoveryKey,
+            scroll = true,
+            content = { NewLine(dialog.line) },
+        ) { cancel() }
+        is E2eeDialog.KeyShown -> Dialog(
+            open = true,
+            onClose = actions.onClose,
+            title = words.recoveryKey,
+            scroll = true,
+            scrimModifier = SCRIM_KEEPS,
+            content = {
+                Text(words.recoveryWriteDown)
+                KeyBlock(dialog.key)
+                if (dialog.replaces) Alert(AlertSeverity.Warning, words.recoveryReplaces, announce = false)
+                Text(words.recoveryHouseKey, tone = TextTone.Secondary)
+            },
+        ) {
+            cancel()
+            Button(words.copy, { actions.onCopyKey(dialog.key) }, variant = ButtonVariant.Soft, fullWidth = true)
+            Button(words.recoveryWroteIt, actions.onWroteKey, variant = ButtonVariant.Primary, fullWidth = true, wrap = true)
+        }
+        is E2eeDialog.KeyCheck -> {
+            // Kept here only: not in saved state, and gone with the step.
+            var typed by remember { mutableStateOf("") }
+            val submit = { if (!dialog.busy && typed.isNotBlank()) actions.onConfirmKey(typed) }
+            Dialog(
+                open = true,
+                // Back goes to the key, as the button does.
+                onClose = { if (dialog.busy) actions.onClose() else actions.onBackToKey() },
+                title = words.recoveryKey,
+                scroll = true,
+                scrimModifier = SCRIM_KEEPS,
+                content = {
+                    TextField(
+                        typed,
+                        { typed = it.replace("\n", "") },
+                        label = words.recoveryCheck,
+                        type = TextFieldType.Secret,
+                        enabled = !dialog.busy,
+                        imeAction = ImeAction.Done,
+                        onImeAction = submit,
+                        modifier = Modifier.testTag(E2eeTags.GROUPS_FIELD),
+                    )
+                    dialog.line?.let { NewLine(it) }
+                },
+            ) {
+                cancel()
+                Button(words.back, actions.onBackToKey, variant = ButtonVariant.Soft, fullWidth = true, enabled = !dialog.busy)
+                Button(
+                    words.done,
+                    { submit() },
+                    variant = ButtonVariant.Primary,
+                    fullWidth = true,
+                    loading = dialog.busy,
+                    enabled = typed.isNotBlank() || dialog.busy,
+                )
+            }
+        }
+        E2eeDialog.KeySent -> Dialog(
+            open = true,
+            onClose = actions.onClose,
+            title = words.recoveryKey,
+            scroll = true,
+            content = { Alert(AlertSeverity.Warning, words.recoverySent) },
+        ) {
+            Button(words.done, actions.onClose, variant = ButtonVariant.Primary, fullWidth = true)
+        }
+        is E2eeDialog.KeyRemove -> {
+            val guard = pressGuard(rested(dialog.id, dialog.rest), 0)
+            Dialog(
+                open = true,
+                onClose = actions.onClose,
+                title = words.removeRecoveryKey,
+                scroll = true,
+                content = {
+                    Alert(AlertSeverity.Warning, words.recoveryRemoveAsk, announce = false)
+                    if (dialog.olderFirst) Alert(AlertSeverity.Warning, words.recoveryOlderFirst, announce = false)
+                    dialog.line?.let { NewLine(it) }
+                },
+            ) {
+                cancel()
+                Button(
+                    words.removeRecoveryKey,
+                    { if (guard.allows()) actions.onRemoveKey() },
+                    variant = ButtonVariant.Danger,
+                    fullWidth = true,
+                    wrap = true,
+                    loading = dialog.busy,
+                    enabled = guard.isReady,
+                    modifier = guard.modifier,
+                )
+            }
+        }
+        else -> Unit
+    }
+}
+
+/** The question about this device's keys when signing out, their deletion, and what became of them. */
+@Composable
+internal fun SignOutKeysDialog(
+    phase: SignOutPhase,
+    onChoose: (SignOutChoice) -> Unit,
+    onTryAgain: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    when (phase) {
+        is SignOutPhase.Keys -> {
+            val ready = rested(Unit, phase.rest)
+            // The scrim and Back cancel by the same rule as a button is pressed.
+            val scrim = pressGuard(ready, 0)
+            Dialog(
+                open = true,
+                onClose = { if (scrim.allows() && phase.busy == null) onCancel() },
+                scrimModifier = scrim.modifier,
+                title = SettingsText.SIGN_OUT_TITLE,
+                scroll = true,
+                content = {
+                    phase.warning?.let { Alert(AlertSeverity.Warning, it, announce = false) }
+                    phase.notReady?.let { Alert(AlertSeverity.Warning, it, announce = false) }
+                    phase.line?.let { NewLine(it) }
+                },
+            ) {
+                Button(phase.cancel, onCancel, variant = ButtonVariant.Ghost, fullWidth = true, enabled = phase.busy == null)
+                GuardedButton(
+                    phase.keep,
+                    ready,
+                    0,
+                    { onChoose(SignOutChoice.Keep) },
+                    ButtonVariant.Soft,
+                    loading = phase.busy == SignOutChoice.Keep,
+                    enabled = phase.busy != SignOutChoice.Delete,
+                )
+                GuardedButton(
+                    phase.delete,
+                    ready,
+                    0,
+                    { onChoose(SignOutChoice.Delete) },
+                    ButtonVariant.Danger,
+                    loading = phase.busy == SignOutChoice.Delete,
+                    enabled = phase.busy != SignOutChoice.Keep,
+                )
+            }
+        }
+        // The keys are going: nothing is left to choose, and nothing closes it.
+        is SignOutPhase.Deleting -> Dialog(
+            open = true,
+            onClose = {},
+            title = SettingsText.SIGN_OUT_TITLE,
+            scroll = true,
+            content = {
+                Text(phase.line)
+                Skeleton(SkeletonShape.TextLines(2))
+            },
+        ) {
+            phase.tryAgain?.let { Button(it, onTryAgain, variant = ButtonVariant.Soft, fullWidth = true) }
+        }
+        is SignOutPhase.Said -> Dialog(
+            open = true,
+            onClose = onCancel,
+            title = SettingsText.SIGN_OUT,
+            scroll = true,
+            content = { Text(phase.line) },
+        ) {
+            Button(phase.done, onCancel, variant = ButtonVariant.Primary, fullWidth = true)
+        }
+        else -> Unit
     }
 }
 
@@ -432,12 +707,14 @@ fun E2eeQuestionDialog(asking: E2eeAsking, guardMs: Long, actions: E2eeActions) 
             content = {
                 DeviceBlock(asking.name, asking.signedIn, asking.phone)
                 asking.olderLabel?.let { label ->
+                    val guard = pressGuard(ready, asking.revision)
                     Switch(
                         checked = asking.older,
-                        onCheckedChange = { actions.onOlder(it) },
+                        onCheckedChange = { if (guard.allows()) actions.onOlder(it) },
                         label = label,
                         description = asking.olderHint,
                         enabled = ready && !busy,
+                        modifier = guard.modifier,
                     )
                 }
                 asking.warning?.let { Alert(AlertSeverity.Warning, it, announce = false) }
@@ -498,6 +775,8 @@ private class PressGuard(private val ready: State<Boolean>, private val revision
             }
         }
     }
+
+    val isReady: Boolean get() = ready.value
 
     fun allows(): Boolean {
         val on = began

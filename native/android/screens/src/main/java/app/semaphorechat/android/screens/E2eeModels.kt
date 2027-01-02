@@ -31,6 +31,20 @@ data class E2eeText(
     val done: String,
     val password: String,
     val checking: String,
+    val recoveryKey: String,
+    val recoveryMake: String,
+    val recoveryMakeNew: String,
+    val recoveryReplaces: String,
+    val recoveryOlderFirst: String,
+    val recoveryWriteDown: String,
+    val recoveryHouseKey: String,
+    val recoveryWroteIt: String,
+    val recoveryCheck: String,
+    val recoverySent: String,
+    val recoveryRemoveAsk: String,
+    val removeRecoveryKey: String,
+    val copy: String,
+    val back: String,
 )
 
 /** One way out of a state this device can't go on in, in core's order. */
@@ -81,6 +95,24 @@ sealed interface E2eeStartStage {
     data class Failed(val line: String) : E2eeStartStage
 }
 
+/** A new recovery key, as it is to be written down. Nothing prints it. */
+class E2eeSecret(private val value: String) {
+    fun reveal(): String = value
+    override fun toString() = "E2eeSecret(..)"
+}
+
+/** What can be done with the recovery key from the page. */
+enum class E2eeRecoveryAction { Make, Later, AddOlder, MakeNew, Remove }
+
+data class E2eeRecoveryButton(val action: E2eeRecoveryAction, val label: String, val busy: Boolean = false)
+
+/** "Recovery key" on the page: where it stands and what can be done. [warning]: with the offer. */
+data class E2eeRecoveryBlock(
+    val line: String,
+    val warning: String? = null,
+    val buttons: List<E2eeRecoveryButton> = emptyList(),
+)
+
 /** A dialog the person opened. */
 sealed interface E2eeDialog {
     data class Recover(val line: String? = null, val busy: Boolean = false) : E2eeDialog
@@ -96,6 +128,33 @@ sealed interface E2eeDialog {
         val doubt: String = "",
         val rest: Long = 0,
     ) : E2eeDialog
+
+    /** What making a new recovery key costs, said before it is made. */
+    data class KeyWarning(val replaces: Boolean, val olderFirst: Boolean) : E2eeDialog
+
+    /** The key is being made. */
+    data object KeyMaking : E2eeDialog
+
+    /** No key was made. */
+    data class KeyFailed(val line: String) : E2eeDialog
+
+    /** The new key. [draft] is core's number for it. */
+    data class KeyShown(val draft: Long, val key: E2eeSecret, val replaces: Boolean) : E2eeDialog
+
+    /** Its last two groups are typed back; [shown] is the step to go back to. */
+    data class KeyCheck(val shown: KeyShown, val line: String? = null, val busy: Boolean = false) : E2eeDialog
+
+    /** It was sent, and the server's answer is not known. */
+    data object KeySent : E2eeDialog
+
+    /** "Remove your recovery key?", for the key [id]. */
+    data class KeyRemove(
+        val id: String,
+        val olderFirst: Boolean,
+        val line: String? = null,
+        val busy: Boolean = false,
+        val rest: Long = 0,
+    ) : E2eeDialog
 }
 
 /** What encrypted chats add to Settings > Sessions. Null where the server has them off. */
@@ -109,6 +168,7 @@ data class E2eeSection(
     val ways: List<E2eeWayButton> = emptyList(),
     val devices: List<E2eeDeviceRow> = emptyList(),
     val dialog: E2eeDialog? = null,
+    val recovery: E2eeRecoveryBlock? = null,
     /** Core's names for screen readers of a row's buttons. */
     val answerFor: (String) -> String = { it },
     val sendOlderTo: (String) -> String = { it },
@@ -165,4 +225,12 @@ class E2eeActions(
     val onNo: (String) -> Unit = {},
     val onCloseQuestion: (String, Long) -> Unit = { _, _ -> },
     val onOlder: (Boolean) -> Unit = {},
+    val onRecovery: (E2eeRecoveryAction) -> Unit = {},
+    /** "Make" on the warning. */
+    val onMakeKey: () -> Unit = {},
+    val onCopyKey: (E2eeSecret) -> Unit = {},
+    val onWroteKey: () -> Unit = {},
+    val onBackToKey: () -> Unit = {},
+    val onConfirmKey: (String) -> Unit = {},
+    val onRemoveKey: () -> Unit = {},
 )

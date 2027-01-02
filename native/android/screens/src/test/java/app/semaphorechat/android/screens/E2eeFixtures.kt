@@ -28,6 +28,20 @@ val TEST_E2EE_TEXT = E2eeText(
     done = "Done",
     password = "Password",
     checking = "Checking",
+    recoveryKey = "Recovery key",
+    recoveryMake = "Make a recovery key",
+    recoveryMakeNew = "Make a new recovery key",
+    recoveryReplaces = "Your old recovery key will stop working. An old copy of the server's data still opens with it.",
+    recoveryOlderFirst = "Some older messages aren't here yet. Type your recovery key first, or you may lose them.",
+    recoveryWriteDown = "Write this down and keep it somewhere safe. It's shown only once.",
+    recoveryHouseKey = "Keep it like a house key. Whoever finds it and can get into your account can read your encrypted messages.",
+    recoveryWroteIt = "I wrote it down",
+    recoveryCheck = "Type the last two groups.",
+    recoverySent = "It was already sent. Keep what you wrote down.",
+    recoveryRemoveAsk = "Remove your recovery key? If you lose all your devices, your encrypted messages can't be brought back.",
+    removeRecoveryKey = "Remove recovery key",
+    copy = "Copy",
+    back = "Back",
 )
 
 internal const val LONG_DEVICE_NAME = "Alexandria's very old work laptop in the back office · Semaphore Desktop on Windows 11"

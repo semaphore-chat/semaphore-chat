@@ -457,7 +457,17 @@ private fun SettingsSection.icon() = when (this) {
 
 /** The confirm Sign out… opens (the web's `signOutConfirm`). */
 @Composable
-fun SignOutDialog(phase: SignOutPhase, onConfirm: () -> Unit, onCancel: () -> Unit) {
+fun SignOutDialog(
+    phase: SignOutPhase,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    onChoose: (SignOutChoice) -> Unit = {},
+    onTryAgain: () -> Unit = {},
+) {
+    if (phase is SignOutPhase.Keys || phase is SignOutPhase.Deleting || phase is SignOutPhase.Said) {
+        SignOutKeysDialog(phase, onChoose, onTryAgain, onCancel)
+        return
+    }
     ConfirmDialog(
         open = phase.open,
         title = SettingsText.SIGN_OUT_TITLE,

@@ -244,6 +244,7 @@ class AppModel(
         scope,
         onSigningOut = { deliberateSignOut = true },
         onFailed = { deliberateSignOut = false },
+        keys = store.e2ee,
     )
 
     /** Guards [wasSignedIn] against [pendingLink], so a tap made while signing in is opened once. */
@@ -952,7 +953,8 @@ class AppModel(
                 onSignedOut()
                 allOpenState.value = false
                 // Signing out on purpose is not "Your session ended".
-                val notice = if (deliberateSignOut) null else noticeForLastSignOut()
+                val notice = if (deliberateSignOut || signOut.underWay) null else noticeForLastSignOut()
+                signOut.sessionEnded()
                 deliberateSignOut = false
                 if (url == null) toConnect("", notice) else scope.launch { refused(url, notice) }
             }
