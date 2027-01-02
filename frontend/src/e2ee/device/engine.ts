@@ -75,6 +75,7 @@ import {
   signRecord,
   namedHead,
   takeHeader,
+  type HeadUnknown,
   type ChatHost,
   type Outcome,
   type TabHeader,
