@@ -986,6 +986,12 @@ pub(super) mod tests {
             shell: None,
             settings_save: None,
             saving: Default::default(),
+            leaving: None,
+            leaves: 0,
+            signed_out_of: Default::default(),
+            core_asked: None,
+            #[cfg(test)]
+            core_for_leaving: None,
             settings_notice: None,
             call_refresh: None,
             shown: None,

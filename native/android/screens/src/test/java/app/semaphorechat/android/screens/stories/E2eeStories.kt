@@ -18,7 +18,11 @@ import app.semaphorechat.android.screens.E2eeNoticeItem
 import app.semaphorechat.android.screens.E2eeNotices
 import app.semaphorechat.android.screens.E2eeOlderLine
 import app.semaphorechat.android.screens.E2eeQuestionDialog
+import app.semaphorechat.android.screens.E2eeRecoveryAction
+import app.semaphorechat.android.screens.E2eeRecoveryBlock
+import app.semaphorechat.android.screens.E2eeRecoveryButton
 import app.semaphorechat.android.screens.E2eeSaid
+import app.semaphorechat.android.screens.E2eeSecret
 import app.semaphorechat.android.screens.E2eeSection
 import app.semaphorechat.android.screens.E2eeSendOlder
 import app.semaphorechat.android.screens.E2eeStartStage
@@ -31,6 +35,9 @@ import app.semaphorechat.android.screens.SessionItem
 import app.semaphorechat.android.screens.SessionsActions
 import app.semaphorechat.android.screens.SessionsModel
 import app.semaphorechat.android.screens.SessionsScreen
+import app.semaphorechat.android.screens.SignOutChoice
+import app.semaphorechat.android.screens.SignOutDialog
+import app.semaphorechat.android.screens.SignOutPhase
 import app.semaphorechat.android.screens.TEST_E2EE_TEXT
 
 private val words = TEST_E2EE_TEXT
@@ -94,6 +101,42 @@ private fun Dialog(dialog: E2eeDialog) = Page(WAITING.copy(dialog = dialog))
 private fun Question(asking: E2eeAsking) {
     Page(LISTED)
     E2eeQuestionDialog(asking, 0, E2eeActions())
+}
+
+private const val KEY = "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789"
+private const val WHAT = "It brings your encrypted messages back if you lose all your devices."
+private const val LOSS =
+    "If you lose all your devices and your recovery key, nobody can bring these messages back for you. Keep a copy of anything important somewhere else."
+private val SHOWN = E2eeDialog.KeyShown(1, E2eeSecret(KEY), replaces = false)
+
+private fun button(action: E2eeRecoveryAction, label: String, busy: Boolean = false) = E2eeRecoveryButton(action, label, busy)
+private val MAKE = button(E2eeRecoveryAction.Make, "Make a recovery key")
+private val LATER = button(E2eeRecoveryAction.Later, "Later")
+private val ADD_OLDER = button(E2eeRecoveryAction.AddOlder, "Add older messages from this device")
+private val MAKE_NEW = button(E2eeRecoveryAction.MakeNew, "Make a new recovery key")
+private val REMOVE_KEY = button(E2eeRecoveryAction.Remove, "Remove recovery key")
+
+/** The section alone, without the other devices, so that it is on the first screen. */
+@Composable
+private fun Recovery(line: String, vararg buttons: E2eeRecoveryButton, warning: String? = null) = Page(
+    E2eeSection(text = words, reads = true, recovery = E2eeRecoveryBlock(line, warning, buttons.toList())),
+    SESSIONS.take(1),
+)
+
+@Composable
+private fun KeyDialog(dialog: E2eeDialog) = Dialog(dialog)
+
+private val LAST_DEVICE = SignOutPhase.Keys(
+    warning = "This is your last device. If you sign out, your encrypted messages can't be opened again without your recovery key.",
+    keep = "Sign out and keep this device's keys",
+    delete = "Sign out and delete them",
+    cancel = "Cancel",
+)
+
+@Composable
+private fun SigningOut(phase: SignOutPhase) {
+    Page(LISTED)
+    SignOutDialog(phase, {}, {})
 }
 
 private const val LOST = "Your encrypted messages can't be brought back."
@@ -244,6 +287,68 @@ val E2EE_STORIES: List<Story> = listOf(
             ),
         )
     },
+    Story("e2ee-recovery-none") { Recovery(WHAT, MAKE) },
+    Story("e2ee-recovery-offer", ALL_STORY_SIZES) { Recovery(WHAT, MAKE, LATER, warning = LOSS) },
+    Story("e2ee-recovery-offer-large-font") { LargestFont { Recovery(WHAT, MAKE, LATER.copy(busy = true), warning = LOSS) } },
+    Story("e2ee-recovery-turning-on") { Recovery("Turning it on…") },
+    Story("e2ee-recovery-saving") {
+        Recovery("Adding your older messages. Keep this device until that's done.", MAKE_NEW, REMOVE_KEY)
+    },
+    Story("e2ee-recovery-on") { Recovery("Your recovery key is ready.", ADD_OLDER, MAKE_NEW, REMOVE_KEY) },
+    Story("e2ee-recovery-some-missing") {
+        Recovery("Some older messages aren't in it. Add them from a device that has them.", ADD_OLDER.copy(busy = true), MAKE_NEW, REMOVE_KEY)
+    },
+    Story("e2ee-recovery-elsewhere") { Recovery("You have a recovery key.", MAKE_NEW, REMOVE_KEY) },
+    Story("e2ee-key-warning") { KeyDialog(E2eeDialog.KeyWarning(replaces = true, olderFirst = true)) },
+    Story("e2ee-key-warning-large-font", ALL_STORY_SIZES) {
+        LargestFont { KeyDialog(E2eeDialog.KeyWarning(replaces = true, olderFirst = true)) }
+    },
+    Story("e2ee-key-making") { KeyDialog(E2eeDialog.KeyMaking) },
+    Story("e2ee-key-failed") { KeyDialog(E2eeDialog.KeyFailed("Still trying. You can close this.")) },
+    Story("e2ee-key-shown", ALL_STORY_SIZES) { KeyDialog(SHOWN) },
+    Story("e2ee-key-shown-replaces-large-font", ALL_STORY_SIZES) { LargestFont { KeyDialog(SHOWN.copy(replaces = true)) } },
+    Story("e2ee-key-check", ALL_STORY_SIZES) { KeyDialog(E2eeDialog.KeyCheck(SHOWN)) },
+    Story("e2ee-key-check-mismatch-large-font", ALL_STORY_SIZES) {
+        LargestFont { KeyDialog(E2eeDialog.KeyCheck(SHOWN, line = "That doesn't match. Check what you wrote down.")) }
+    },
+    Story("e2ee-key-check-busy") { KeyDialog(E2eeDialog.KeyCheck(SHOWN, busy = true)) },
+    Story("e2ee-key-sent") { KeyDialog(E2eeDialog.KeySent) },
+    Story("e2ee-key-remove") { KeyDialog(E2eeDialog.KeyRemove("rk", olderFirst = false)) },
+    Story("e2ee-key-remove-older-large-font", ALL_STORY_SIZES) {
+        LargestFont { KeyDialog(E2eeDialog.KeyRemove("rk", olderFirst = true, line = "Couldn't do that. Try again.")) }
+    },
+    Story("e2ee-key-said") {
+        E2eeNotices(
+            emptyList(),
+            listOf(
+                E2eeSaid("This recovery key was not turned on. Don't keep it.", about = "a"),
+                E2eeSaid("It was already sent. Keep what you wrote down.", about = "b"),
+            ),
+            {},
+            {},
+            {},
+        )
+    },
+    Story("e2ee-sign-out-last-device", ALL_STORY_SIZES) { SigningOut(LAST_DEVICE) },
+    Story("e2ee-sign-out-not-ready-large-font", ALL_STORY_SIZES) {
+        LargestFont {
+            SigningOut(LAST_DEVICE.copy(notReady = "Your recovery key isn't ready yet. Some older messages would be lost."))
+        }
+    },
+    Story("e2ee-sign-out-sending") {
+        SigningOut(
+            LAST_DEVICE.copy(
+                warning = "Older messages are still being sent to your other device.",
+                busy = SignOutChoice.Keep,
+            ),
+        )
+    },
+    Story("e2ee-sign-out-failed") { SigningOut(LAST_DEVICE.copy(warning = null, line = "Couldn't delete this device's keys.")) },
+    Story("e2ee-sign-out-deleting") { SigningOut(SignOutPhase.Deleting("Deleting this device's keys…")) },
+    Story("e2ee-sign-out-deleting-again-large-font", ALL_STORY_SIZES) {
+        LargestFont { SigningOut(SignOutPhase.Deleting("Deleting this device's keys…", "Try again")) }
+    },
+    Story("e2ee-sign-out-said") { SigningOut(SignOutPhase.Said("This device keeps its encryption keys.", "Done")) },
     Story("e2ee-notices") {
         E2eeNotices(
             listOf(

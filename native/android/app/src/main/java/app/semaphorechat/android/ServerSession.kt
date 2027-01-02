@@ -399,6 +399,7 @@ class ServerSession private constructor(
                 scope = modelScope,
                 lastCommunity = device.lastCommunity,
                 lastServer = started.lastServer(),
+                dataDir = serverFiles.core.path,
                 networks = connectivity?.let(::connectivityWatch) ?: NetworkWatch.None,
                 onSignedIn = { server ->
                     // While the session can say which server it is on: its sign-out asks too.

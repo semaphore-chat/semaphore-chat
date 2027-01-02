@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,6 +20,7 @@ import app.semaphorechat.android.kit.LocalSheetWatch
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.E2eeActions
 import app.semaphorechat.android.screens.E2eeDialog
+import app.semaphorechat.android.screens.E2eeSecret
 import app.semaphorechat.android.screens.E2eeStartStage
 import app.semaphorechat.android.screens.E2eeNotices
 import app.semaphorechat.android.screens.E2eeQuestionDialog
@@ -29,7 +31,8 @@ import kotlinx.coroutines.delay
 /** How long a notice that is no warning stays while the app is on screen. */
 internal const val E2EE_NOTICE_MS = 8_000L
 
-internal fun e2eeActions(store: E2eeStore) = E2eeActions(
+internal fun e2eeActions(store: E2eeStore, onCopyKey: (E2eeSecret) -> Unit = {}) = E2eeActions(
+    onCopyKey = onCopyKey,
     onAnswer = store::answer,
     onSendOlder = store::sendOlder,
     onRemove = store::remove,
@@ -47,7 +50,17 @@ internal fun e2eeActions(store: E2eeStore) = E2eeActions(
     onNo = store::no,
     onCloseQuestion = { device, revision -> store.closeQuestion(device, revision) },
     onOlder = store::setOlder,
+    onRecovery = store::recovery,
+    onMakeKey = store::makeKey,
+    onWroteKey = store::wroteKey,
+    onBackToKey = store::backToKey,
+    onConfirmKey = store::confirmKey,
+    onRemoveKey = store::removeKey,
 )
+
+/** To the clipboard, marked sensitive: Android's preview and keyboards don't show it. */
+internal fun copyRecoveryKey(context: Context, key: E2eeSecret, copied: String) =
+    copyToClipboard(context, "recovery key", key.reveal(), copied, sensitive = true)
 
 /**
  * Whether the question may be up. It waits for any open sheet, dialog, shared screen or picture,
@@ -76,7 +89,10 @@ internal fun E2eeQuestionHost(store: E2eeStore, route: Route, inCall: Boolean, r
 /** No screenshot, and a blank Recents thumbnail, while a recovery key or a password may be on screen. */
 @Composable
 internal fun E2eeSecureWindow(dialog: E2eeDialog?) = SecureWindow(
-    dialog is E2eeDialog.Recover || (dialog as? E2eeDialog.StartOver)?.stage is E2eeStartStage.Password,
+    dialog is E2eeDialog.Recover ||
+        // Already while the key is made, so the flag is there when it is first drawn.
+        dialog == E2eeDialog.KeyMaking || dialog is E2eeDialog.KeyShown || dialog is E2eeDialog.KeyCheck ||
+        (dialog as? E2eeDialog.StartOver)?.stage is E2eeStartStage.Password,
 )
 
 /** Core's notices and how a tap went, among the app-wide rows. */

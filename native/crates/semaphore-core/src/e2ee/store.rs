@@ -4,6 +4,8 @@
 //! goes in one file per account. The file names the current device, so it decides which keys are
 //! current.
 
+use std::path::Path;
+
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -47,6 +49,19 @@ impl Account {
             .map(|byte| format!("{byte:02x}"))
             .collect()
     }
+}
+
+/// The folder of the account files, under an app's data directory.
+pub const STATE_FOLDER: &str = "e2ee";
+
+/// Whether this device has an encryption state file for `user_id` on that server. A look at the
+/// file system alone: nothing is read, and no secret store is asked.
+pub fn has_state_file(data_dir: &Path, server_url: &str, user_id: &str) -> bool {
+    let stem = Account::new(server_url, user_id).file_stem();
+    data_dir
+        .join(STATE_FOLDER)
+        .join(format!("{stem}.json"))
+        .exists()
 }
 
 /// Why a store didn't do what it was asked. It carries no text: a store's own may hold names.

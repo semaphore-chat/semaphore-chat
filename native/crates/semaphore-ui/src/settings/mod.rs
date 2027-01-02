@@ -25,6 +25,8 @@ mod desktop;
 mod e2ee;
 #[cfg(any(test, feature = "stories"))]
 pub(crate) mod e2ee_fixtures;
+#[cfg(test)]
+mod e2ee_recovery_tests;
 mod e2ee_rows;
 #[cfg(feature = "stories")]
 mod e2ee_stories;
@@ -46,7 +48,10 @@ mod voice;
 
 pub use appearance::{accent_name, base_presets, input_of, picked_themes, theme_input};
 pub use camera_test::{CameraTestEvent, CameraTestState};
-pub use e2ee::{E2eeScreens, E2eeTap, E2eeUiEvent, PRESS_GUARD, Secret};
+pub use e2ee::{
+    E2eeScreens, E2eeTap, E2eeUiEvent, MadeKey, PRESS_GUARD, Secret, SignOutChoice, SignOutDialog,
+    SignOutEvent,
+};
 pub use key_capture::{Capture, ptt_key_from, ptt_key_label};
 pub use language::{LanguageEvent, LanguageSettings, LanguageState};
 pub use notice::{SettingsNotice, settings_notice};

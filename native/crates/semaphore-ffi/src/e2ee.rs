@@ -5,12 +5,14 @@
 //! revision it is for was first drawn, and the first focus is on the text, never on a button.
 
 use crate::{Abandoned, SemaphoreCore};
+use semaphore_core::e2ee::store::has_state_file;
 use semaphore_core::e2ee::{question, words};
 use semaphore_core::model::{
     E2eeAnswer, E2eeAsk, E2eeBusy, E2eeDevice, E2eeNotice, E2eeOlder, E2eePhase, E2eeQuestion,
     E2eeRecovery, E2eeRecoveryMade as Made, E2eeRecoveryOlder, E2eeRole, E2eeSignOut, E2eeStep,
     E2eeStopped, E2eeUnavailable, E2eeView, E2eeWaiting, E2eeWayOut, RecoveryText,
 };
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 #[uniffi::remote(Enum)]
@@ -303,6 +305,7 @@ pub struct E2eeWords {
     pub recovery_some_missing: String,
     pub recovery_add_older: String,
     pub recovery_sent: String,
+    pub recovery_not_turned_on: String,
     pub recovery_older_first: String,
     pub some_not_sent: String,
     pub recovery_use: String,
@@ -333,6 +336,13 @@ pub struct E2eeWords {
     pub cancel: String,
     pub password: String,
     pub checking: String,
+    pub copy: String,
+    pub recovery_copied: String,
+    pub back: String,
+    pub signing_out_here: String,
+    pub keys_kept: String,
+    pub keys_being_deleted: String,
+    pub remove_server_keeps_keys: String,
     pub disagree: String,
     pub done: String,
 }
@@ -382,6 +392,7 @@ pub fn e2ee_words() -> E2eeWords {
         recovery_some_missing: words::RECOVERY_SOME_MISSING.to_owned(),
         recovery_add_older: words::RECOVERY_ADD_OLDER.to_owned(),
         recovery_sent: words::RECOVERY_SENT.to_owned(),
+        recovery_not_turned_on: words::RECOVERY_NOT_TURNED_ON.to_owned(),
         recovery_older_first: words::RECOVERY_OLDER_FIRST.to_owned(),
         some_not_sent: words::SOME_NOT_SENT.to_owned(),
         recovery_use: words::RECOVERY_USE.to_owned(),
@@ -412,6 +423,13 @@ pub fn e2ee_words() -> E2eeWords {
         cancel: words::CANCEL.to_owned(),
         password: words::PASSWORD.to_owned(),
         checking: words::CHECKING.to_owned(),
+        copy: words::COPY.to_owned(),
+        recovery_copied: words::RECOVERY_COPIED.to_owned(),
+        back: words::BACK.to_owned(),
+        signing_out_here: words::SIGNING_OUT_HERE.to_owned(),
+        keys_kept: words::KEYS_KEPT.to_owned(),
+        keys_being_deleted: words::KEYS_BEING_DELETED.to_owned(),
+        remove_server_keeps_keys: words::REMOVE_SERVER_KEEPS_KEYS.to_owned(),
         disagree: words::DISAGREE.to_owned(),
         done: words::DONE.to_owned(),
     }
@@ -450,6 +468,13 @@ pub fn e2ee_sending_older_to(device: String) -> String {
 #[uniffi::export]
 pub fn e2ee_signed_out_still_listed(device: String) -> String {
     words::signed_out_still_listed(&device)
+}
+
+/// Whether this device has an encryption state file for `user_id` on that server, also without a
+/// session: the desktop's rule ([`has_state_file`]). `data_dir` is the one core was started with.
+#[uniffi::export]
+pub fn e2ee_keys_kept(data_dir: String, server_url: String, user_id: String) -> bool {
+    has_state_file(Path::new(&data_dir), &server_url, &user_id)
 }
 
 #[uniffi::export]
@@ -596,6 +621,23 @@ impl SemaphoreCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use semaphore_core::e2ee::store::{Account, STATE_FOLDER};
+
+    #[test]
+    fn keys_kept_are_those_of_the_account_asked_about() {
+        let dir = std::env::temp_dir().join(format!("semaphore-keys-kept-{}", std::process::id()));
+        let folder = dir.join(STATE_FOLDER);
+        std::fs::create_dir_all(&folder).expect("the folder");
+        let stem = Account::new("https://s.example", "me").file_stem();
+        std::fs::write(folder.join(format!("{stem}.json")), "{}").expect("the file");
+        let kept = |url: &str, user: &str| {
+            e2ee_keys_kept(dir.display().to_string(), url.to_owned(), user.to_owned())
+        };
+        assert!(kept("https://s.example", "me"));
+        assert!(!kept("https://s.example", "someone else"));
+        assert!(!kept("https://other.example", "me"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn the_text_of_a_new_key_is_given_once() {

@@ -15,13 +15,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
 use semaphore_core::e2ee::account::saves_of;
-use semaphore_core::e2ee::store::{Account, E2eeAccountStore, E2eeStore, StoreError};
+use semaphore_core::e2ee::store::{Account, E2eeAccountStore, E2eeStore, STATE_FOLDER, StoreError};
 use semaphore_core::platform::CoreError;
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::backend::{SecretChange, Secrets};
-
-const FOLDER: &str = "e2ee";
 
 /// The lock files of the accounts open in this process. Some platforms have no file locks, and
 /// there the app is one process.
@@ -223,7 +221,7 @@ pub(crate) struct DeviceStore {
 impl DeviceStore {
     pub(crate) fn new(data_dir: &Path, secrets: Secrets) -> Self {
         Self {
-            folder: data_dir.join(FOLDER),
+            folder: data_dir.join(STATE_FOLDER),
             secrets,
         }
     }

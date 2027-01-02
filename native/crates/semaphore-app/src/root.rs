@@ -68,6 +68,7 @@ pub mod quit;
 mod recent_emoji;
 pub mod rejoin;
 pub mod replay;
+mod sign_out;
 #[cfg(test)]
 pub(crate) use replay::save_clip;
 #[cfg(test)]
@@ -198,6 +199,17 @@ pub struct AppRoot {
     server_root: Entity<ServerRoot>,
     /// The other servers, and what is kept about all of them (`several`).
     several: several::Several,
+    /// A sign-out that core has a say in (`sign_out.rs`), and how many there were.
+    leaving: Option<sign_out::Leaving>,
+    leaves: u64,
+    /// The accounts signed out of, or asked to be, in this run: the server list no longer names
+    /// one whose session is over.
+    signed_out_of: std::collections::HashMap<ServerId, String>,
+    /// What a test was asked to answer for core, once set.
+    #[cfg(test)]
+    core_asked: Option<Vec<semaphore_core::model::E2eeSignOut>>,
+    #[cfg(test)]
+    core_for_leaving: Option<std::sync::Arc<semaphore_core::Core>>,
     /// Set once a second server is open: links in messages then look for their server.
     opens_servers: Rc<std::cell::Cell<bool>>,
     /// Every server's files, for the picture resolver.
@@ -429,6 +441,13 @@ impl AppRoot {
             activity,
             server_root,
             several: Default::default(),
+            leaving: None,
+            leaves: 0,
+            signed_out_of: Default::default(),
+            #[cfg(test)]
+            core_asked: None,
+            #[cfg(test)]
+            core_for_leaving: None,
             opens_servers,
             medias: Default::default(),
             awake: None,
@@ -1985,7 +2004,7 @@ impl AppRoot {
             | ShellEvent::SetChannelLevel { .. } => self
                 .server_root
                 .update(cx, |server, cx| server.channel_action(event, window, cx)),
-            ShellEvent::SignOut => self.sign_out(cx),
+            ShellEvent::SignOut => self.sign_out_pressed(window, cx),
             ShellEvent::OpenShortcuts => self.u9_toggle_sheet(window, cx),
             ShellEvent::OpenAbout => self.open_about(window, cx),
             ShellEvent::LastChannel {
@@ -2085,10 +2104,34 @@ impl AppRoot {
         }
     }
 
+    /// "Sign out", once confirmed: of the server on screen. Where core has a say, it is asked
+    /// first.
+    fn sign_out_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // One that is under way has its own dialog.
+        if self.leaving.is_some() {
+            return;
+        }
+        let id = self.server_id(cx);
+        if self.has_keys_to_ask_about(&id, cx) {
+            self.ask_to_leave(id, false, false, window, cx);
+        } else {
+            self.sign_out(cx);
+        }
+    }
+
     fn sign_out(&mut self, cx: &mut Context<Self>) {
-        let only = self.has_several().then(|| self.server_id(cx));
+        let id = self.server_id(cx);
+        self.sign_out_of(&id, cx);
+    }
+
+    pub(super) fn sign_out_of(&mut self, id: &ServerId, cx: &mut Context<Self>) {
+        self.remember_account(id, cx);
+        let only = self.has_several().then(|| id.clone());
         self.cancel_downloads(only.as_ref(), cx);
-        if let Some(services) = self.services(cx) {
+        let services = self
+            .server_root_of(id, cx)
+            .and_then(|server| server.read(cx).services.clone());
+        if let Some(services) = services {
             let core = services.core.clone();
             services.exec.fire(async move {
                 if let Err(error) = core.sign_out().await {
@@ -2697,8 +2740,10 @@ impl AppRoot {
             .dialog
             .as_ref()
             .map(manage::ServerDialog::element);
+        let leaving = self.leaving_element(cx);
         self.render_screen(window, cx)
             .children(server)
+            .children(leaving)
             .children(question)
     }
 

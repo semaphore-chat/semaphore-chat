@@ -3,6 +3,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.E2eeDialog
+import app.semaphorechat.android.screens.E2eeSecret
 import app.semaphorechat.android.screens.E2eeSection
 import app.semaphorechat.android.screens.E2eeStartStage
 import app.semaphorechat.android.screens.E2eeWay
@@ -26,6 +27,7 @@ import uniffi.semaphore.E2eePhase
 import uniffi.semaphore.E2eeQuestion
 import uniffi.semaphore.E2eeRecovery
 import uniffi.semaphore.E2eeRole
+import uniffi.semaphore.E2eeSignOut
 import uniffi.semaphore.E2eeStep
 import uniffi.semaphore.E2eeStopped
 import uniffi.semaphore.E2eeView
@@ -112,6 +114,14 @@ internal val E2EE_WORDS = E2eeWords(
     checking = "checking",
     disagree = "disagree",
     done = "done",
+    recoveryNotTurnedOn = "recoveryNotTurnedOn",
+    copy = "copy",
+    recoveryCopied = "recoveryCopied",
+    back = "back",
+    signingOutHere = "signingOutHere",
+    keysKept = "keysKept",
+    keysBeingDeleted = "keysBeingDeleted",
+    removeServerKeepsKeys = "removeServerKeepsKeys",
 )
 
 internal fun aView(
@@ -125,10 +135,13 @@ internal fun aView(
     older: E2eeOlder? = null,
     waysOut: List<E2eeWayOut> = emptyList(),
     doubt: String? = null,
-) = E2eeView(phase, "me", devices, waiting, question, notices, line, canRetry, E2eeRecovery.Unavailable, older, waysOut, doubt)
+    recovery: E2eeRecovery = E2eeRecovery.Unavailable,
+) = E2eeView(phase, "me", devices, waiting, question, notices, line, canRetry, recovery, older, waysOut, doubt)
 
 private fun device(id: String, session: String? = "s-$id", thisDevice: Boolean = false, note: String? = null, canSend: Boolean = false) =
     E2eeDevice(id, session, "Device $id", null, E2eeRole.APP, thisDevice, "me", false, note, false, canSend)
+
+internal const val NEW_KEY = "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789"
 
 internal fun question(revision: Int = 1, older: Boolean = true) = E2eeQuestion(
     "new", revision.toULong(), "title", "Phone", null, true, null, "older".takeIf { older }, null,
@@ -144,10 +157,28 @@ internal class FakeE2ee : E2eeBackend {
     /** Run once, after [view] has been read and before it is handed over. */
     var whileReading: (() -> Unit)? = null
 
+    /** What the view is once a call is answered: core changes it before it answers. */
+    var viewOnAnswer: Pair<String, E2eeView>? = null
+    var seen: ((E2eeView) -> Unit)? = null
+    var over = false
+    var cancelAnswer: E2eeAnswer = E2eeAnswer.Taken
+    var made: RecoveryMade = RecoveryMade.Shown(7, E2eeSecret(NEW_KEY), replaces = false)
+
+    /** Answers for the calls of one name, in order, before [answers]. */
+    val queued = mutableMapOf<String, ArrayDeque<E2eeAnswer>>()
+
     private suspend fun run(call: String): E2eeAnswer {
         calls += call
         gate?.await()
-        return answers[call.substringBefore(':')] ?: E2eeAnswer.Taken
+        val name = call.substringBefore(':')
+        viewOnAnswer?.let { (on, next) ->
+            if (on == name) {
+                view = next
+                viewOnAnswer = null
+                seen?.invoke(next)
+            }
+        }
+        return queued[name]?.removeFirstOrNull() ?: answers[name] ?: E2eeAnswer.Taken
     }
 
     override fun view(): E2eeView {
@@ -177,6 +208,20 @@ internal class FakeE2ee : E2eeBackend {
     override suspend fun useServerDevices(doubt: String) = run("useServerDevices:$doubt")
     override suspend fun setUpAgain() = run("setUpAgain")
     override suspend fun startOver(password: String?) = run("startOver:$password")
+    override suspend fun recoveryMake(): RecoveryMade {
+        calls += "make"
+        gate?.await()
+        return made
+    }
+    override suspend fun recoveryConfirm(draft: Long, lastGroups: String) = run("confirm:$draft:$lastGroups")
+    override fun recoveryCancel(draft: Long): E2eeAnswer {
+        calls += "cancel:$draft"
+        return cancelAnswer
+    }
+    override suspend fun recoveryLater() = run("later")
+    override suspend fun recoveryRemove(id: String) = run("removeKey:$id")
+    override suspend fun signOut(choice: E2eeSignOut) = run("signOut:$choice")
+    override fun signedOut() = over
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

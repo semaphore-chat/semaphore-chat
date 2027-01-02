@@ -62,7 +62,7 @@ import uniffi.semaphore.UserView
 /** The settings' stores over a fake backend: no core, no clock but the test's. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsStoreTest {
-    private class FakeBackend : SettingsBackend {
+    internal class FakeBackend : SettingsBackend {
         var notify = NotificationSettingsView(LoadState.Ready, aSettings())
         var sessionsView = SessionsView(LoadState.Ready, emptyList(), false)
         var appearanceView = AppearanceView(LoadState.Ready, anAppearance())

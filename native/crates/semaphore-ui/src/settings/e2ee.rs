@@ -5,6 +5,13 @@
 //!
 //! Nothing is drawn while the server has encrypted chats off.
 
+mod recovery;
+mod sign_out;
+
+pub use recovery::MadeKey;
+pub(super) use recovery::key_of;
+pub use sign_out::{SignOutChoice, SignOutDialog, SignOutEvent};
+
 use crate::kit::{
     Alert, Button, Dialog, DialogSize, PasswordField, Pill, PillTone, RadioGroup, RadioOption,
     Severity, Skeleton, Switch, TextField, Variant, other_layer_open, spacing, submit_on_enter,
@@ -77,12 +84,22 @@ pub enum E2eeTap {
     SetUpAgain,
     /// `Core::e2ee_older_seen`.
     OlderSeen,
+    /// `Core::e2ee_recovery_confirm`.
+    RecoveryConfirm { draft: u64, typed: Secret },
+    /// `Core::e2ee_recovery_cancel`.
+    RecoveryCancel { draft: u64 },
+    /// `Core::e2ee_recovery_remove`.
+    RecoveryRemove { id: String },
+    /// `Core::e2ee_recovery_later`.
+    RecoveryLater,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum E2eeUiEvent {
     /// Run `tap`, then [`E2eeScreens::answered`] with `seq`.
     Tap { seq: u64, tap: E2eeTap },
+    /// `Core::e2ee_recovery_make`, then [`E2eeScreens::made`] with `seq`.
+    MakeKey { seq: u64 },
     /// A toast; `danger` for what failed.
     Say { text: String, danger: bool },
     /// End a session whose device could not be taken off the list, then say it is still listed.
@@ -125,10 +142,18 @@ enum Pending {
     Recover,
     SetUp,
     UseServer,
+    RecoveryConfirm,
+    /// `warn`: the screen of the key closed by itself.
+    RecoveryCancel {
+        warn: bool,
+    },
+    RecoveryRemove,
+    RecoveryLater,
 }
 
 /// A dialog the person opened. `busy` is the tap under way.
 enum Own {
+    Recovery(recovery::Stage),
     Recover {
         input: Entity<InputState>,
         line: Option<&'static str>,
@@ -186,7 +211,11 @@ struct Guard {
 }
 
 impl Guard {
-    fn new(key: String, window: &mut Window, cx: &mut Context<E2eeScreens>) -> Self {
+    fn ready(&self, cx: &App) -> bool {
+        self.standing.read(cx).ready
+    }
+
+    fn new<T: 'static>(key: String, window: &mut Window, cx: &mut Context<T>) -> Self {
         let key = SharedString::from(key);
         let standing = window.use_keyed_state(ElementId::Name(key.clone()), cx, |_, cx| {
             let timer = cx.spawn(async move |this, cx| {
@@ -318,16 +347,17 @@ impl E2eeScreens {
             self.asked = asked;
         }
         self.view = view;
-        self.follow_view();
+        self.follow_view(cx);
         cx.notify();
     }
 
     /// Closes a dialog whose way out is gone, unless its tap is under way.
-    fn follow_view(&mut self) {
+    fn follow_view(&mut self, cx: &mut Context<Self>) {
         let has = |way: E2eeWayOut| self.view.ways_out.contains(&way);
         let off = self.view.phase == E2eePhase::Off;
         let stays = match &mut self.own {
             None => return,
+            Some(Own::Recovery(stage)) => stage.stays(&self.view.recovery),
             Some(Own::Recover { busy, .. }) => busy.is_some() || has(E2eeWayOut::UseRecoveryKey),
             Some(Own::Choose { .. }) => has(E2eeWayOut::UseRecoveryKey),
             Some(Own::StartOver { stage, .. }) => {
@@ -355,14 +385,54 @@ impl E2eeScreens {
             }
         };
         if off || !stays {
-            self.own = None;
+            self.take_back(cx);
         }
     }
 
-    /// Closes what the person opened, and drops what was typed: the server left the screen.
-    pub fn close_dialogs(&mut self, cx: &mut Context<Self>) {
-        if self.own.take().is_some() {
+    /// [`Self::close_dialogs`] for a server that left the screen, which the person did not ask
+    /// of the dialog: a new key that goes with it is said not to count.
+    pub fn leave_screen(&mut self, cx: &mut Context<Self>) {
+        if self.own.is_some() {
+            self.take_back(cx);
             cx.notify();
+        }
+    }
+
+    /// Closes the dialog by itself. A new key that was on it was not turned on, and that is
+    /// said: now if it was never sent, else once core says it was dropped unsent.
+    fn take_back(&mut self, cx: &mut Context<Self>) {
+        let (unsent, sending) = match &self.own {
+            Some(Own::Recovery(recovery::Stage::Show { .. })) => (true, false),
+            Some(Own::Recovery(recovery::Stage::Check { busy, .. })) => {
+                (busy.is_none(), busy.is_some())
+            }
+            _ => (false, false),
+        };
+        self.close_own_warning(sending, cx);
+        if unsent {
+            self.say(words::RECOVERY_NOT_TURNED_ON, true, cx);
+        }
+    }
+
+    /// Closes what the person opened, and drops what was typed.
+    pub fn close_dialogs(&mut self, cx: &mut Context<Self>) {
+        if self.own.is_some() {
+            self.close_own(cx);
+            cx.notify();
+        }
+    }
+
+    /// Drops the open dialog with what it holds: a typed key, and a new key's draft.
+    fn close_own(&mut self, cx: &mut Context<Self>) {
+        self.close_own_warning(false, cx);
+    }
+
+    fn close_own_warning(&mut self, warn: bool, cx: &mut Context<Self>) {
+        self.typed = None;
+        if let Some(Own::Recovery(stage)) = self.own.take()
+            && let Some(draft) = stage.draft()
+        {
+            self.cancel_draft(draft, warn, cx);
         }
     }
 
@@ -455,6 +525,14 @@ impl E2eeScreens {
         self.pending.values().any(
             |pending| matches!(pending, Pending::Row { device: of, .. } if of.as_str() == device),
         )
+    }
+
+    pub(super) fn that_was_me_running(&self) -> bool {
+        (self.pending.values()).any(|pending| matches!(pending, Pending::ThatWasMe))
+    }
+
+    pub(super) fn later_running(&self) -> bool {
+        (self.pending.values()).any(|pending| matches!(pending, Pending::RecoveryLater))
     }
 
     /// Whether "Sign out all other devices" still takes their entries off the list.
@@ -617,6 +695,10 @@ impl E2eeScreens {
         else {
             return;
         };
+        // The list may have changed under the dialog.
+        if !(self.view.devices.iter()).any(|d| d.id == *device && !still_moving_from(d)) {
+            return;
+        }
         let (key, device) = (key.clone(), device.clone());
         self.open_recover(None, window, cx);
         let seq = self.next + 1;
@@ -680,6 +762,7 @@ impl E2eeScreens {
     /// Whether the open dialog waits for `seq`.
     fn waits(&self, seq: u64) -> bool {
         match &self.own {
+            Some(Own::Recovery(stage)) => stage.waits(seq),
             Some(Own::Recover { busy, .. })
             | Some(Own::SetUp { busy, .. })
             | Some(Own::Devices { busy, .. }) => *busy == Some(seq),
@@ -740,6 +823,33 @@ impl E2eeScreens {
                     self.say_answer(answer, cx);
                 }
             }
+            Pending::RecoveryConfirm => self.confirmed(answer, waited, cx),
+            // Taken: nothing was sent, which is news only if the person did not close it.
+            Pending::RecoveryCancel { warn } => match answer {
+                E2eeAnswer::Underway => self.say(words::RECOVERY_SENT, true, cx),
+                E2eeAnswer::Taken if warn => self.say(words::RECOVERY_NOT_TURNED_ON, true, cx),
+                _ => {}
+            },
+            Pending::RecoveryLater => {
+                if answer != E2eeAnswer::Taken {
+                    self.say_answer(answer, cx);
+                }
+            }
+            Pending::RecoveryRemove if waited => match answer {
+                E2eeAnswer::Taken => self.own = None,
+                _ => {
+                    if let Some(Own::Recovery(recovery::Stage::Remove { line, busy, .. })) =
+                        &mut self.own
+                    {
+                        *line = words::answer_line(answer);
+                        *busy = None;
+                    }
+                    self.follow_view(cx);
+                    if self.own.is_none() {
+                        self.say_answer(answer, cx);
+                    }
+                }
+            },
             Pending::StartOver if waited => self.start_answered(answer, window, cx),
             Pending::Recover if waited => self.recover_answered(answer, typed, window, cx),
             Pending::SetUp | Pending::UseServer if waited => match answer {
@@ -757,14 +867,18 @@ impl E2eeScreens {
                     }
                     // The view came ahead of the answer, while the dialog was busy: it is taken
                     // up now.
-                    self.follow_view();
+                    self.follow_view(cx);
                     if self.own.is_none() {
                         self.say_answer(answer, cx);
                     }
                 }
             },
             // Its dialog was closed while it ran. A question for a password is moot then.
-            Pending::StartOver | Pending::Recover | Pending::SetUp | Pending::UseServer => {
+            Pending::StartOver
+            | Pending::Recover
+            | Pending::SetUp
+            | Pending::UseServer
+            | Pending::RecoveryRemove => {
                 let moot = matches!(
                     answer,
                     E2eeAnswer::NeedsProof { .. } | E2eeAnswer::StartOverInBrowser
@@ -1042,7 +1156,7 @@ impl E2eeScreens {
             let button = Button::new("e2ee-question-no", no.clone())
                 .soft()
                 .loading(busy == Some(E2eeBusy::No))
-                .disabled(held || busy == Some(E2eeBusy::Yes));
+                .unavailable(held || busy == Some(E2eeBusy::Yes));
             let question = question.clone();
             dialog = dialog
                 .action(self.guarded(button, guard, cx, move |this, cx| this.no(&question, cx)));
@@ -1051,7 +1165,7 @@ impl E2eeScreens {
             let button = Button::new("e2ee-question-yes", yes.clone())
                 .primary()
                 .loading(busy == Some(E2eeBusy::Yes))
-                .disabled(held || busy == Some(E2eeBusy::No));
+                .unavailable(held || busy == Some(E2eeBusy::No));
             let question = question.clone();
             dialog = dialog
                 .action(self.guarded(button, guard, cx, move |this, cx| this.yes(&question, cx)));
@@ -1069,10 +1183,11 @@ impl E2eeScreens {
         }
     }
 
-    fn cancel(&self, cx: &mut Context<Self>, disabled: bool) -> Button {
+    /// `waits`: a tap that can't be taken back runs.
+    fn cancel(&self, cx: &mut Context<Self>, waits: bool) -> Button {
         Button::new("e2ee-cancel", words::CANCEL)
             .ghost()
-            .disabled(disabled)
+            .unavailable(waits)
             .on_click(cx.listener(|this, _, _, cx| this.close_dialogs(cx)))
     }
 
@@ -1109,6 +1224,7 @@ impl E2eeScreens {
         let sem = cx.sem().clone();
         let column = || div().w_full().flex().flex_col().gap(spacing(1.5));
         match own {
+            Own::Recovery(stage) => self.recovery_dialog(stage, guard, cx),
             Own::Recover {
                 input,
                 line: said,
@@ -1166,9 +1282,10 @@ impl E2eeScreens {
                             .label_hidden()
                             .on_change(move |index, window, cx| pick(&index, window, cx)),
                     );
+                let can = at.is_some_and(|at| !still_moving_from(apps[at]));
                 let remove = Button::new("e2ee-choose-remove", words::REMOVE)
                     .danger()
-                    .disabled(at.is_none())
+                    .disabled(!can)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.remove_and_recover(window, cx)),
                     );
@@ -1402,6 +1519,11 @@ impl E2eeScreens {
         self.answered(waiting, answer, window, cx);
     }
 
+    #[cfg(test)]
+    pub(super) fn holds_typed(&self) -> bool {
+        self.typed.is_some()
+    }
+
     /// The choice of a device to remove, as after a full list.
     pub(super) fn show_full(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.own = Some(Own::Choose {
@@ -1422,6 +1544,11 @@ impl Render for E2eeScreens {
                 let guard = match own {
                     Own::Devices { doubt, .. } => Some(Guard::new(
                         format!("e2ee-devices-guard-{doubt}"),
+                        window,
+                        cx,
+                    )),
+                    Own::Recovery(recovery::Stage::Remove { id, .. }) => Some(Guard::new(
+                        format!("e2ee-key-removal-guard-{id}"),
                         window,
                         cx,
                     )),

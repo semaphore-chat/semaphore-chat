@@ -3,6 +3,8 @@
 package app.semaphorechat.android
 
 import android.app.Application
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -19,6 +21,7 @@ import app.semaphorechat.android.kit.LocalSheetWatch
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.SheetWatch
 import app.semaphorechat.android.screens.E2eeDialog
+import app.semaphorechat.android.screens.E2eeSecret
 import app.semaphorechat.android.screens.E2eeStartStage
 import app.semaphorechat.android.screens.Route
 import kotlinx.coroutines.CoroutineScope
@@ -96,6 +99,19 @@ class E2eeHostRobolectricTest {
     }
 
     @Test
+    fun theCopiedKeyIsMarkedSensitive() {
+        val context = rule.activity
+        rule.runOnUiThread { copyRecoveryKey(context, E2eeSecret(NEW_KEY), "copied") }
+        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip!!
+        assertEquals(NEW_KEY, clip.getItemAt(0).text.toString())
+        assertEquals(true, clip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun theCopiedKeyIsMarkedSensitiveOnOlderAndroidToo() = theCopiedKeyIsMarkedSensitive()
+
+    @Test
     fun aRecoveryKeyOrAPasswordKeepsTheWindowOutOfScreenshots() {
         var dialog by mutableStateOf<E2eeDialog?>(null)
         rule.setContent { E2eeSecureWindow(dialog) }
@@ -105,6 +121,11 @@ class E2eeHostRobolectricTest {
             E2eeDialog.StartOver(E2eeStartStage.Browser) to false,
             E2eeDialog.Recover(busy = true) to true,
             E2eeDialog.SetUp(deletesKeys = false) to false,
+            E2eeDialog.KeyWarning(replaces = true, olderFirst = false) to false,
+            E2eeDialog.KeyMaking to true,
+            E2eeDialog.KeyShown(1, E2eeSecret(NEW_KEY), false) to true,
+            E2eeDialog.KeyCheck(E2eeDialog.KeyShown(1, E2eeSecret(NEW_KEY), false)) to true,
+            E2eeDialog.KeySent to false,
         )
         cases.forEach { (shown, expected) ->
             dialog = shown

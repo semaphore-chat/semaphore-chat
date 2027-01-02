@@ -35,6 +35,7 @@ import app.semaphorechat.android.screens.SignInMethodsModel
 import app.semaphorechat.android.screens.SettingsNotice
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SettingsText
+import app.semaphorechat.android.screens.SignOutChoice
 import app.semaphorechat.android.screens.SignOutPhase
 import app.semaphorechat.android.screens.ThemeCustomModel
 import app.semaphorechat.android.screens.ThemeGridModel
@@ -42,6 +43,7 @@ import app.semaphorechat.android.screens.ThemesModel
 import app.semaphorechat.android.screens.sessionDetail
 import app.semaphorechat.android.screens.validTime
 import app.semaphorechat.android.screens.validateProfile
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.ImageBitmap
@@ -82,6 +84,8 @@ import uniffi.semaphore.themeGrid
 import uniffi.semaphore.themePickPatch
 import app.semaphorechat.android.screens.ReplayVoiceModel
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import uniffi.semaphore.E2eeSignOut
 
 /** The calls the settings make on core; a fake in the unit tests. */
 interface SettingsBackend {
@@ -1127,29 +1131,186 @@ class SignOutStore(
     private val scope: CoroutineScope,
     private val onSigningOut: () -> Unit = {},
     private val onFailed: () -> Unit = {},
+    /** Null, or nothing to ask about: encrypted chats are off, and signing out is done at once. */
+    private val keys: SignOutKeys? = null,
+    /** A look, taken while signed in, at whether that account's keys are still on this device. */
+    private val keysLook: () -> (() -> Boolean) = { { false } },
 ) {
     private val state = MutableStateFlow<SignOutPhase>(SignOutPhase.Idle)
 
     val phase: StateFlow<SignOutPhase> = state
 
-    fun ask() = state.compareAndSetLoop { if (it is SignOutPhase.Working) it else SignOutPhase.Confirming }
+    /**
+     * Core is at work on this device's keys because the person is signing out: a session that
+     * ends meanwhile may be that (the server ends the session of a device taken off the list).
+     * Where the session is over, [sessionEnded] clears it, not what core answered.
+     */
+    @Volatile
+    var underWay = false
+        private set
 
-    fun cancel() = state.compareAndSetLoop { if (it is SignOutPhase.Working) it else SignOutPhase.Idle }
+    /** What is sent to hear how far a deletion is; "Try again" sends delete. */
+    @Volatile
+    private var deletion = E2eeSignOut.ASK
+    private var offer: Job? = null
+
+    /** How many sessions have ended. */
+    private val ends = AtomicInteger()
+
+    /** A sign-out that core has a say in: its session, and the look at that account's keys. */
+    private inner class Leaving(val keys: SignOutKeys) {
+        private val of = ends.get()
+        val kept = keysLook()
+
+        /** Its session has ended, also where another one has begun since. */
+        fun over() = ends.get() != of || keys.over()
+
+        /** What to say of keys that were to be deleted and may not be. */
+        fun stillHere() = if (kept()) keys.notDeleted() else null
+    }
+
+    @Volatile
+    private var leaving: Leaving? = null
+
+    private fun busy(phase: SignOutPhase) = phase is SignOutPhase.Working || phase is SignOutPhase.Deleting ||
+        (phase as? SignOutPhase.Keys)?.busy != null
+
+    fun ask() = state.compareAndSetLoop { if (busy(it) || it is SignOutPhase.Keys) it else SignOutPhase.Confirming }
+
+    fun cancel() = state.compareAndSetLoop { if (busy(it)) it else SignOutPhase.Idle }
+
+    /**
+     * The session is over. A question with nothing chosen goes, there being nothing to ask, and
+     * nothing more is sent to core for a sign-out of it.
+     */
+    fun sessionEnded() {
+        ends.incrementAndGet()
+        underWay = false
+        state.compareAndSetLoop { if (it is SignOutPhase.Keys && it.busy == null) SignOutPhase.Idle else it }
+    }
+
+    /** A new session: nothing of a sign-out before it is under way. */
+    fun signedIn() {
+        underWay = false
+    }
 
     fun confirm() {
-        if (state.value is SignOutPhase.Working) return
-        state.value = SignOutPhase.Working
+        val before = state.value
+        if (before != SignOutPhase.Confirming && before !is SignOutPhase.Failed && before != SignOutPhase.Idle) return
+        if (!state.compareAndSet(before, SignOutPhase.Working)) return
         scope.launch {
-            onSigningOut()
-            try {
-                backend.signOut()
-            } catch (_: CoreException) {
-                onFailed()
-                state.value = SignOutPhase.Failed(SettingsText.SIGN_OUT_FAILED)
-                return@launch
+            val keys = keys
+            if (keys == null || !keys.asks()) {
+                signOut(then = SignOutPhase.Idle)
+            } else {
+                underWay = true
+                val now = Leaving(keys).also { leaving = it }
+                answered(now, E2eeSignOut.ASK, keys.signOut(E2eeSignOut.ASK), asked = null)
             }
-            state.value = SignOutPhase.Idle
         }
+    }
+
+    /** Keep or delete, on core's question. */
+    fun choose(choice: SignOutChoice) {
+        val now = leaving ?: return
+        val asked = state.value as? SignOutPhase.Keys ?: return
+        if (asked.busy != null) return
+        val chosen = asked.copy(busy = choice, line = null)
+        if (!state.compareAndSet(asked, chosen)) return
+        underWay = true
+        val sent = if (choice == SignOutChoice.Keep) E2eeSignOut.KEEP else E2eeSignOut.DELETE
+        scope.launch { answered(now, sent, now.keys.signOut(sent), chosen) }
+    }
+
+    /** "Try again" while the keys are deleted: core takes it up where it stopped. */
+    fun tryAgain() {
+        val keys = keys ?: return
+        val before = state.value
+        if ((before as? SignOutPhase.Deleting)?.tryAgain == null) return
+        // The wait may end meanwhile: then the progress must not come back.
+        if (!state.compareAndSet(before, keys.deleting(tryAgain = false))) return
+        deletion = E2eeSignOut.DELETE
+        offerLater(keys)
+    }
+
+    /** What core answered: on with the sign-out, or the person is asked. */
+    private suspend fun answered(now: Leaving, sent: E2eeSignOut, answer: E2eeAnswer, asked: SignOutPhase.Keys?) {
+        val keys = now.keys
+        val over = now.over()
+        when {
+            answer == E2eeAnswer.Taken -> leave(now, said = null)
+            answer == E2eeAnswer.KeptKeys -> leave(now, said = keys.kept())
+            // Core goes on by itself while the session lasts.
+            answer == E2eeAnswer.Underway && sent != E2eeSignOut.KEEP ->
+                if (over) leave(now, said = now.stillHere()) else awaitDeletion(now, sent)
+            // Nothing was changed, and the session is over: it is said what became of the keys.
+            over -> leave(now, said = if (sent == E2eeSignOut.DELETE) keys.notDeleted() else keys.kept())
+            else -> {
+                state.value = if (asked == null) keys.question(answer) else keys.failed(asked, sent)
+                underWay = false
+            }
+        }
+    }
+
+    /** Nothing can be chosen anymore: ask core until it is done. */
+    private suspend fun awaitDeletion(now: Leaving, sent: E2eeSignOut) {
+        val keys = now.keys
+        deletion = sent
+        state.value = keys.deleting(tryAgain = false)
+        offerLater(keys)
+        var done = false
+        var said: SignOutPhase.Said? = null
+        while (!done) {
+            delay(DELETING_POLL_MS)
+            // A session that ended takes no tap, and with encrypted chats off none finishes this.
+            if (now.over() || !keys.asks()) break
+            val answer = keys.signOut(deletion)
+            if (answer == E2eeAnswer.KeptKeys) said = keys.kept()
+            done = answer == E2eeAnswer.Taken || answer == E2eeAnswer.KeptKeys
+        }
+        offer?.cancel()
+        leave(now, if (done) said else now.stillHere())
+    }
+
+    private fun offerLater(keys: SignOutKeys) {
+        offer?.cancel()
+        offer = scope.launch {
+            delay(DELETING_RETRY_MS)
+            state.compareAndSetLoop { if (it is SignOutPhase.Deleting) keys.deleting(tryAgain = true) else it }
+        }
+    }
+
+    /** Nothing is left to ask; [said] is what became of the keys, where that is news. */
+    private suspend fun leave(now: Leaving, said: SignOutPhase.Said?) {
+        val then = said ?: SignOutPhase.Idle
+        if (now.over()) {
+            // [underWay] stays until the app has heard of the end ([sessionEnded]).
+            state.value = then
+        } else {
+            state.value = SignOutPhase.Working
+            signOut(then)
+            underWay = false
+        }
+    }
+
+    private suspend fun signOut(then: SignOutPhase) {
+        onSigningOut()
+        try {
+            backend.signOut()
+        } catch (_: CoreException) {
+            onFailed()
+            state.value = SignOutPhase.Failed(SettingsText.SIGN_OUT_FAILED)
+            return
+        }
+        state.value = then
+    }
+
+    private companion object {
+        /** How often a deletion that is not done yet is asked about. */
+        const val DELETING_POLL_MS = 2_000L
+
+        /** When "Try again" is offered for one. */
+        const val DELETING_RETRY_MS = 30_000L
     }
 
     private inline fun MutableStateFlow<SignOutPhase>.compareAndSetLoop(next: (SignOutPhase) -> SignOutPhase) {
@@ -1240,12 +1401,12 @@ class SettingsStore(
     }
 
     /** The section is still the route but off screen (a recreation): its draft stays for the return. */
-    fun hide(section: SettingsSection) {
+    fun hide(section: SettingsSection, recreating: Boolean = false) {
         when (section) {
             SettingsSection.Notifications -> notifications.hide()
             SettingsSection.Sessions -> {
                 sessions.hide()
-                e2ee?.hide()
+                e2ee?.hide(recreating)
             }
             SettingsSection.Profile -> profile.hide()
             SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates, SettingsSection.About -> Unit
@@ -1258,7 +1419,7 @@ class SettingsStore(
             SettingsSection.Notifications -> notifications.close()
             SettingsSection.Sessions -> {
                 sessions.close()
-                e2ee?.close()
+                e2ee?.leave()
             }
             SettingsSection.Profile -> profile.close()
             SettingsSection.Privacy -> replayVoice.close()

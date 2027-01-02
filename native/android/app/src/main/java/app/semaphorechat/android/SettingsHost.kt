@@ -141,10 +141,11 @@ fun SettingsHost(
         )
         return
     }
+    val activity = LocalContext.current.findActivity()
     DisposableEffect(section) {
         settings.open(section)
         // A recreation disposes this effect too: hide rather than close, so the draft survives it.
-        onDispose { settings.hide(section) }
+        onDispose { settings.hide(section, recreating = activity?.isChangingConfigurations == true) }
     }
     when (section) {
         SettingsSection.Notifications -> {
@@ -232,7 +233,14 @@ fun SettingsHost(
             val e2ee = model.store.e2ee
             val keys by e2ee.ui.collectOnMain()
             E2eeSecureWindow(keys.section?.dialog)
-            SessionsScreen(sessions, actions, onBack = model::back, keys.section, remember(e2ee) { e2eeActions(e2ee) })
+            val copied = LocalContext.current
+            SessionsScreen(
+                sessions,
+                actions,
+                onBack = model::back,
+                keys.section,
+                remember(e2ee, copied) { e2eeActions(e2ee) { copyRecoveryKey(copied, it, e2ee.copiedLine) } },
+            )
         }
         SettingsSection.Profile -> ProfileHost(model)
         SettingsSection.About -> AboutHost(model, openWeb)
@@ -526,5 +534,11 @@ private fun ProfileHost(model: AppModel) {
 @Composable
 fun SignOutHost(model: AppModel) {
     val phase by model.signOut.phase.collectOnMain()
-    SignOutDialog(phase, onConfirm = model.signOut::confirm, onCancel = model.signOut::cancel)
+    SignOutDialog(
+        phase,
+        onConfirm = model.signOut::confirm,
+        onCancel = model.signOut::cancel,
+        onChoose = model.signOut::choose,
+        onTryAgain = model.signOut::tryAgain,
+    )
 }

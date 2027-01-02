@@ -6,9 +6,9 @@ use super::AppRoot;
 use super::server_root::{ServerEvent, ServerRoot};
 use gpui_kit::*;
 use semaphore_core::Core;
-use semaphore_core::model::{E2eeAnswer, E2eeNotice, E2eeView};
+use semaphore_core::model::{E2eeAnswer, E2eeNotice, E2eeRecoveryMade, E2eeView};
 use semaphore_ui::kit::ToastRequest;
-use semaphore_ui::settings::{E2eeScreens, E2eeTap, E2eeUiEvent, SettingsTab};
+use semaphore_ui::settings::{E2eeScreens, E2eeTap, E2eeUiEvent, MadeKey, Secret, SettingsTab};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -19,6 +19,8 @@ pub(super) struct ServerE2ee {
     name: Option<String>,
     /// The notices already toasted.
     told: HashSet<String>,
+    /// The toasts shown, which go with the session.
+    toasts: HashSet<String>,
     _subscription: Subscription,
 }
 
@@ -52,6 +54,27 @@ async fn run(core: Arc<Core>, tap: E2eeTap) -> E2eeAnswer {
         E2eeTap::UseServerDevices { doubt } => core.e2ee_use_server_devices(doubt).await,
         E2eeTap::SetUpAgain => core.e2ee_set_up_again().await,
         E2eeTap::OlderSeen => core.e2ee_older_seen().await,
+        E2eeTap::RecoveryConfirm { draft, typed } => {
+            core.e2ee_recovery_confirm(draft, typed.0).await
+        }
+        E2eeTap::RecoveryCancel { draft } => core.e2ee_recovery_cancel(draft),
+        E2eeTap::RecoveryRemove { id } => core.e2ee_recovery_remove(id).await,
+        E2eeTap::RecoveryLater => core.e2ee_recovery_later().await,
+    }
+}
+
+async fn make_key(core: Arc<Core>) -> Result<MadeKey, E2eeAnswer> {
+    match core.e2ee_recovery_make().await {
+        E2eeRecoveryMade::Shown {
+            draft,
+            key,
+            replaces,
+        } => Ok(MadeKey {
+            draft,
+            key: Secret(key.as_str().to_owned().into()),
+            replaces,
+        }),
+        E2eeRecoveryMade::No(answer) => Err(answer),
     }
 }
 
@@ -67,6 +90,7 @@ impl ServerRoot {
             screens: screens.clone(),
             name: None,
             told: HashSet::new(),
+            toasts: HashSet::new(),
             _subscription: subscription,
         });
         screens
@@ -147,8 +171,10 @@ impl ServerRoot {
                 return;
             };
             e2ee.told.insert(notice.key.clone());
+            let id = notice_id(&self.id, &notice.key);
+            e2ee.toasts.insert(id.clone());
             let message = named(e2ee.name.as_deref(), &notice.text);
-            let mut request = ToastRequest::new(message).id(format!("e2ee-{}", notice.key));
+            let mut request = ToastRequest::new(message).id(id);
             if notice.danger {
                 request = request.danger();
             }
@@ -186,9 +212,12 @@ impl ServerRoot {
 
     /// A toast of this server. What says the same replaces it; what says something else, about
     /// another device or from another server, stands beside it.
-    pub(super) fn say_e2ee(&self, text: &str, danger: bool, cx: &mut Context<Self>) {
-        let name = self.e2ee.as_ref().and_then(|e2ee| e2ee.name.as_deref());
+    pub(super) fn say_e2ee(&mut self, text: &str, danger: bool, cx: &mut Context<Self>) {
         let id = said_id(&self.id, text);
+        if let Some(e2ee) = &mut self.e2ee {
+            e2ee.toasts.insert(id.clone());
+        }
+        let name = self.e2ee.as_ref().and_then(|e2ee| e2ee.name.as_deref());
         let mut request = ToastRequest::new(named(name, text)).id(id);
         request = if danger {
             request.danger()
@@ -198,6 +227,21 @@ impl ServerRoot {
         let toasts = self.toasts();
         cx.defer(move |cx| {
             toasts.show(request, cx);
+        });
+    }
+
+    /// The session is over: what it said goes with it.
+    pub(super) fn dismiss_e2ee_toasts(&mut self, cx: &mut Context<Self>) {
+        let Some(e2ee) = &mut self.e2ee else {
+            return;
+        };
+        let ids: Vec<String> = e2ee.toasts.drain().collect();
+        let toasts = self.toasts();
+        // After the ones still on their way to being shown.
+        cx.defer(move |cx| {
+            for id in ids {
+                toasts.dismiss(&id, cx);
+            }
         });
     }
 
@@ -247,6 +291,14 @@ impl ServerRoot {
                         .ok();
                 });
             }
+            E2eeUiEvent::MakeKey { seq } => {
+                let screens = screens.downgrade();
+                exec.run(window, cx, make_key(core), move |_, made, _, cx| {
+                    screens
+                        .update(cx, |screens, cx| screens.made(seq, made, cx))
+                        .ok();
+                });
+            }
             E2eeUiEvent::SignOutSession { session_id, name } => exec.run(
                 window,
                 cx,
@@ -277,6 +329,10 @@ impl ServerRoot {
             E2eeUiEvent::Say { .. } => {}
         }
     }
+}
+
+pub(super) fn notice_id(server: &semaphore_core::servers::ServerId, key: &str) -> String {
+    format!("e2ee-{server:?}-{key}")
 }
 
 pub(super) fn said_id(server: &semaphore_core::servers::ServerId, text: &str) -> String {

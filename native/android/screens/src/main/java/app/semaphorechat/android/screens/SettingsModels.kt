@@ -835,6 +835,30 @@ sealed interface SignOutPhase {
     data object Confirming : SignOutPhase
     data object Working : SignOutPhase
     data class Failed(val message: String) : SignOutPhase
+
+    /** Core asks what happens to this device's encryption keys. */
+    data class Keys(
+        /** Why it asks. */
+        val warning: String?,
+        /** The recovery key is not finished. */
+        val notReady: String? = null,
+        /** What the last try came to. */
+        val line: String? = null,
+        val busy: SignOutChoice? = null,
+        val keep: String,
+        val delete: String,
+        val cancel: String,
+        /** How long the choices rest after they are first drawn. */
+        val rest: Long = 0,
+    ) : SignOutPhase
+
+    /** The keys are being deleted and it is not done. [tryAgain]: its button, once it is offered. */
+    data class Deleting(val line: String, val tryAgain: String? = null) : SignOutPhase
+
+    /** What became of the keys, where nothing is left to choose. */
+    data class Said(val line: String, val done: String) : SignOutPhase
 }
+
+enum class SignOutChoice { Keep, Delete }
 
 val SignOutPhase.open: Boolean get() = this !is SignOutPhase.Idle

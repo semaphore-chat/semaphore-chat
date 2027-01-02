@@ -12,7 +12,6 @@ import app.semaphorechat.android.screens.ParticipantActions
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
-import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -224,9 +223,10 @@ internal val DEFAULT_APPEARANCE = Appearance(
 internal fun copyToClipboard(context: Context, label: String, text: String, copied: String, sensitive: Boolean = false) {
     val clipboard = context.getSystemService(ClipboardManager::class.java)
     val clip = ClipData.newPlainText(label, text)
-    // A secret (a webhook's URL): Android 13+ hides it from the clipboard preview and keyboards' suggestions.
-    if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        clip.description.extras = android.os.PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    // A secret (a webhook's URL): Android 13+ hides it from the clipboard preview and keyboards'
+    // suggestions. Set on every version, by the name some keyboards read on older ones.
+    if (sensitive) {
+        clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
     }
     clipboard?.setPrimaryClip(clip)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {

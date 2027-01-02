@@ -262,6 +262,7 @@ impl ServerRoot {
         self.pane_subscription = None;
         self.drop_inbox();
         self.drop_account();
+        self.dismiss_e2ee_toasts(cx);
         self.e2ee = None;
         self.drop_community(cx);
         self.drop_roles();

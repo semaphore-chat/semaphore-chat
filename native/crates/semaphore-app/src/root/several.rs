@@ -718,7 +718,7 @@ impl AppRoot {
         // A key or a password half typed for it goes.
         if let Some(screens) = (self.server_root.read(cx).e2ee.as_ref()).map(|e| e.screens.clone())
         {
-            screens.update(cx, |screens, cx| screens.close_dialogs(cx));
+            screens.update(cx, |screens, cx| screens.leave_screen(cx));
         }
         // Here too: a server removed in this same update is no longer heard when it says so.
         self.stop_playing_preview();

@@ -666,7 +666,8 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.several.dialog.is_some() || self.url_of(id, cx).is_none() {
+        if self.several.dialog.is_some() || self.leaving.is_some() || self.url_of(id, cx).is_none()
+        {
             return;
         }
         let Some(core) = self
@@ -680,7 +681,13 @@ impl AppRoot {
             || (matches!(core.session(), SessionState::SignedOut)
                 && self.restore_of(id, cx) == Some(&super::Restore::Idle));
         let name = self.server_name(id, cx);
-        let dialog = cx.new(|_| RemoveServerDialog::new(name, !reached));
+        // Where core can't be asked, unreachable or signed out, the keys stay, and that is said.
+        let signed_out = matches!(core.session(), SessionState::SignedOut);
+        let keys = (!reached || signed_out) && self.keys_kept_for(id, cx);
+        let dialog = cx.new(|_| {
+            let dialog = RemoveServerDialog::new(name, !reached);
+            if keys { dialog.with_keys() } else { dialog }
+        });
         let id = id.clone();
         let subscription = cx.subscribe_in(&dialog, window, |root, _, event, window, cx| {
             match event {
@@ -697,20 +704,38 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// "Remove this server" was pressed. Removing it is signing out of it: where core has a say,
+    /// that comes first, before anything of the server is dropped or recorded.
     fn remove_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ServerDialog::Remove { id, dialog, .. }) = &self.several.dialog else {
             return;
         };
-        let (id, dialog) = (id.clone(), dialog.clone());
+        let (id, promised) = (id.clone(), dialog.read(cx).keeps_keys());
+        if self.has_keys_to_ask_about(&id, cx) {
+            self.several.dialog = None;
+            self.ask_to_leave(id, true, promised, window, cx);
+        } else {
+            self.remove_now(id, window, cx);
+        }
+    }
+
+    pub(super) fn remove_now(&mut self, id: ServerId, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = match &self.several.dialog {
+            Some(ServerDialog::Remove { dialog, .. }) => Some(dialog.clone()),
+            _ => None,
+        };
         let server = self.server_root_of(&id, cx);
         let (Some(services), Some(url), Some(builder)) = (
             server.and_then(|server| server.read(cx).services.clone()),
             self.url_of(&id, cx),
             self.builder(cx),
         ) else {
+            self.leaving = None;
             return;
         };
-        dialog.update(cx, |dialog, cx| dialog.set_busy(cx));
+        if let Some(dialog) = dialog {
+            dialog.update(cx, |dialog, cx| dialog.set_busy(cx));
+        }
         self.several.removing = Some(id.clone());
         let data_dir = services.data_dir.clone();
         let list = ServerList::load(&data_dir, servers::read_last_server(&data_dir).as_deref());
@@ -778,6 +803,7 @@ impl AppRoot {
             shared,
             heard,
         } = removal;
+        self.leaving = None;
         // Only the question this answers: another may be up by now.
         if matches!(self.several.dialog, Some(ServerDialog::Remove { .. })) {
             self.several.dialog = None;

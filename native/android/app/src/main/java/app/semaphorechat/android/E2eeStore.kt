@@ -13,7 +13,11 @@ import app.semaphorechat.android.screens.E2eeDeviceRow
 import app.semaphorechat.android.screens.E2eeDialog
 import app.semaphorechat.android.screens.E2eeNoticeItem
 import app.semaphorechat.android.screens.E2eeOlderLine
+import app.semaphorechat.android.screens.E2eeRecoveryAction
+import app.semaphorechat.android.screens.E2eeRecoveryBlock
+import app.semaphorechat.android.screens.E2eeRecoveryButton
 import app.semaphorechat.android.screens.E2eeSaid
+import app.semaphorechat.android.screens.E2eeSecret
 import app.semaphorechat.android.screens.E2eeSection
 import app.semaphorechat.android.screens.E2eeSendOlder
 import app.semaphorechat.android.screens.E2eeStartStage
@@ -21,6 +25,7 @@ import app.semaphorechat.android.screens.E2eeStateLine
 import app.semaphorechat.android.screens.E2eeText
 import app.semaphorechat.android.screens.E2eeWay
 import app.semaphorechat.android.screens.E2eeWayButton
+import app.semaphorechat.android.screens.SignOutPhase
 import app.semaphorechat.android.screens.distanceAgo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,13 +36,18 @@ import uniffi.semaphore.E2eeBusy
 import uniffi.semaphore.E2eeDevice
 import uniffi.semaphore.E2eeOlder
 import uniffi.semaphore.E2eePhase
+import uniffi.semaphore.E2eeRecovery
+import uniffi.semaphore.E2eeRecoveryMade
+import uniffi.semaphore.E2eeRecoveryOlder
 import uniffi.semaphore.E2eeRole
+import uniffi.semaphore.E2eeSignOut
 import uniffi.semaphore.E2eeStep
 import uniffi.semaphore.E2eeStopped
 import uniffi.semaphore.E2eeView
 import uniffi.semaphore.E2eeWayOut
 import uniffi.semaphore.E2eeWords
 import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.SessionState
 import uniffi.semaphore.ViewKey
 import uniffi.semaphore.e2eeAnswerFor
 import uniffi.semaphore.e2eeAnswerLine
@@ -73,6 +83,23 @@ interface E2eeBackend {
     suspend fun useServerDevices(doubt: String): E2eeAnswer
     suspend fun setUpAgain(): E2eeAnswer
     suspend fun startOver(password: String?): E2eeAnswer
+    suspend fun recoveryMake(): RecoveryMade
+    suspend fun recoveryConfirm(draft: Long, lastGroups: String): E2eeAnswer
+
+    /** Does not wait for the engine. */
+    fun recoveryCancel(draft: Long): E2eeAnswer
+    suspend fun recoveryLater(): E2eeAnswer
+    suspend fun recoveryRemove(id: String): E2eeAnswer
+    suspend fun signOut(choice: E2eeSignOut): E2eeAnswer
+
+    /** There is no session anymore. */
+    fun signedOut(): Boolean
+}
+
+/** What making a recovery key came to; the key is given this once. */
+sealed interface RecoveryMade {
+    class Shown(val draft: Long, val key: E2eeSecret, val replaces: Boolean) : RecoveryMade
+    data class No(val answer: E2eeAnswer) : RecoveryMade
 }
 
 class CoreE2ee(private val core: SemaphoreCoreInterface) : E2eeBackend {
@@ -99,6 +126,27 @@ class CoreE2ee(private val core: SemaphoreCoreInterface) : E2eeBackend {
     override suspend fun useServerDevices(doubt: String) = core.e2eeUseServerDevices(doubt)
     override suspend fun setUpAgain() = core.e2eeSetUpAgain()
     override suspend fun startOver(password: String?) = core.e2eeStartOver(password)
+
+    override suspend fun recoveryMake(): RecoveryMade = when (val made = core.e2eeRecoveryMake()) {
+        is E2eeRecoveryMade.Shown -> {
+            // Read once and closed at once: core wipes its copy as it gives it.
+            val text = made.key.use { it.text() }
+            if (text == null) {
+                core.e2eeRecoveryCancel(made.draft)
+                RecoveryMade.No(E2eeAnswer.Failed)
+            } else {
+                RecoveryMade.Shown(made.draft.toLong(), E2eeSecret(text), made.replaces)
+            }
+        }
+        is E2eeRecoveryMade.No -> RecoveryMade.No(made.answer)
+    }
+
+    override suspend fun recoveryConfirm(draft: Long, lastGroups: String) = core.e2eeRecoveryConfirm(draft.toULong(), lastGroups)
+    override fun recoveryCancel(draft: Long) = core.e2eeRecoveryCancel(draft.toULong())
+    override suspend fun recoveryLater() = core.e2eeRecoveryLater()
+    override suspend fun recoveryRemove(id: String) = core.e2eeRecoveryRemove(id)
+    override suspend fun signOut(choice: E2eeSignOut) = core.e2eeSignOut(choice)
+    override fun signedOut() = core.session() is SessionState.SignedOut
 }
 
 /** What signing a session out asks of encrypted chats: its device comes off the list first. */
@@ -116,6 +164,27 @@ interface ListedDevices {
     val someStillListed: String
 }
 
+/** What signing out of this device asks of encrypted chats. */
+interface SignOutKeys {
+    /** Whether core has a say: encrypted chats are on for a session that is signed in. */
+    fun asks(): Boolean
+
+    /** Core tells what it does to this device's keys. */
+    suspend fun signOut(choice: E2eeSignOut): E2eeAnswer
+
+    /** There is no session anymore. */
+    fun over(): Boolean
+
+    /** Why [answer] to the first ask leaves the choice to the person, with its buttons. */
+    fun question(answer: E2eeAnswer): SignOutPhase.Keys
+
+    /** [question] after a choice that came to nothing. */
+    fun failed(asked: SignOutPhase.Keys, choice: E2eeSignOut): SignOutPhase.Keys
+    fun deleting(tryAgain: Boolean): SignOutPhase.Deleting
+    fun kept(): SignOutPhase.Said
+    fun notDeleted(): SignOutPhase.Said
+}
+
 /** What is drawn of the encrypted chats; all empty where the server has them off. */
 data class E2eeUi(
     val section: E2eeSection? = null,
@@ -130,14 +199,15 @@ data class E2eeUi(
 
 /**
  * This server session's encrypted chats: core's view, the dialog the person opened and the taps
- * under way. A typed recovery key is held only while the list is full and a device is being
- * chosen; a password never.
+ * under way. A new recovery key is held only by the dialog that shows and checks it, a typed one
+ * only while the list is full and a device is being chosen; a password never. A draft whose
+ * dialog goes is canceled in core with it.
  */
 class E2eeStore(
     private val backend: E2eeBackend,
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
-) : ListedDevices {
+) : ListedDevices, SignOutKeys {
     /** The dialog that is open: [id] tells a tap's answer whether it still is. */
     private class Own(val id: Int, var dialog: E2eeDialog)
 
@@ -162,6 +232,9 @@ class E2eeStore(
     /** Devices whose question the person closed since they last answered it. */
     private val closedQuestions = mutableSetOf<String>()
     private var said: List<E2eeSaid> = emptyList()
+
+    /** That a new key does not count, said as the session ended: for the sign-in screen. */
+    private var lost: String? = null
     private var ids = 0
 
     /** Goes up on [reset]: an answer to the ended session's tap says nothing. */
@@ -197,9 +270,26 @@ class E2eeStore(
                 done = it.done,
                 password = it.password,
                 checking = it.checking,
+                recoveryKey = it.recoveryKey,
+                recoveryMake = it.recoveryMake,
+                recoveryMakeNew = it.recoveryMakeNew,
+                recoveryReplaces = it.recoveryReplaces,
+                recoveryOlderFirst = it.recoveryOlderFirst,
+                recoveryWriteDown = it.recoveryWriteDown,
+                recoveryHouseKey = it.recoveryHouseKey,
+                recoveryWroteIt = it.recoveryWroteIt,
+                recoveryCheck = it.recoveryCheck,
+                recoverySent = it.recoverySent,
+                recoveryRemoveAsk = it.recoveryRemoveAsk,
+                removeRecoveryKey = it.removeRecoveryKey,
+                copy = it.copy,
+                back = it.back,
             )
         }
     }
+
+    /** What is said once a new key is copied. */
+    val copiedLine: String get() = words.recoveryCopied
 
     // ----- reading -------------------------------------------------------------------------------
 
@@ -208,6 +298,7 @@ class E2eeStore(
         if (!requested && ViewKey.E2ee !in views && view != null) return
         // Read under the lock, so that a view never replaces one read after it.
         synchronized(lock) {
+            lost = null
             val read = backend.view()
             view = read
             follow(read)
@@ -219,6 +310,8 @@ class E2eeStore(
         session++
         view = null
         drop()
+        // Reset again by each burst without a session: what is held stays until it is taken.
+        lost = said.firstOrNull { it.about == RECOVERY && it.text == words.recoveryNotTurnedOn }?.text ?: lost
         older = true
         questionOf = null
         pressed = null
@@ -230,6 +323,9 @@ class E2eeStore(
         said = emptyList()
         state.value = E2eeUi()
     }
+
+    /** What [reset] has for the sign-in screen, given once. */
+    fun takeLost(): String? = synchronized(lock) { lost.also { lost = null } }
 
     /** Closes a dialog whose way out is gone, unless its tap is under way. */
     private fun follow(view: E2eeView) {
@@ -244,7 +340,12 @@ class E2eeStore(
         told.retainAll(view.notices.map { it.key }.toSet())
         val open = own ?: return
         val has = { way: E2eeWayOut -> way in view.waysOut }
+        val possible = view.recovery != E2eeRecovery.Unavailable
         val stays = when (val dialog = open.dialog) {
+            is E2eeDialog.KeyWarning, is E2eeDialog.KeyShown -> possible
+            is E2eeDialog.KeyCheck -> dialog.busy || possible
+            E2eeDialog.KeyMaking, is E2eeDialog.KeyFailed, E2eeDialog.KeySent -> true
+            is E2eeDialog.KeyRemove -> dialog.busy || keyOf(view.recovery) == dialog.id
             is E2eeDialog.Recover -> dialog.busy || has(E2eeWayOut.UseRecoveryKey)
             is E2eeDialog.Choose -> has(E2eeWayOut.UseRecoveryKey)
             is E2eeDialog.StartOver ->
@@ -258,6 +359,8 @@ class E2eeStore(
         }
         // The list changed under the dialog: it is drawn anew, and said to have.
         when (val dialog = open.dialog) {
+            is E2eeDialog.KeyWarning -> open.dialog = dialog.copy(olderFirst = olderFirst(view))
+            is E2eeDialog.KeyRemove -> open.dialog = dialog.copy(olderFirst = olderFirst(view))
             is E2eeDialog.ServerDevices -> {
                 val doubt = view.doubt
                 val devices = choices(view, withThis = true)
@@ -373,6 +476,19 @@ class E2eeStore(
     private fun show(dialog: E2eeDialog): Own = Own(++ids, dialog).also { own = it }
 
     private fun drop() {
+        discard(byItself = true)
+    }
+
+    /**
+     * The dialog goes, and with it a key that was not sent, which core drops too. [byItself]: not
+     * the person's doing, so a key that may have been written down is said not to count.
+     */
+    private fun discard(byItself: Boolean) {
+        when (val dialog = own?.dialog) {
+            is E2eeDialog.KeyShown -> cancelDraft(dialog.draft, byItself, unsent = true)
+            is E2eeDialog.KeyCheck -> cancelDraft(dialog.shown.draft, byItself, unsent = !dialog.busy)
+            else -> Unit
+        }
         own = null
         held?.fill('\u0000')
         held = null
@@ -382,20 +498,268 @@ class E2eeStore(
     fun close(): Unit = synchronized(lock) {
         val dialog = own?.dialog
         if (((dialog as? E2eeDialog.StartOver)?.stage as? E2eeStartStage.Password)?.busy == true) return
+        discard(byItself = false)
+        publish()
+    }
+
+    /** The page was left, not by the dialog's own buttons. */
+    fun leave(): Unit = synchronized(lock) {
+        val dialog = own?.dialog
+        if (((dialog as? E2eeDialog.StartOver)?.stage as? E2eeStartStage.Password)?.busy == true) return
         drop()
         publish()
     }
 
     /**
-     * The page went off screen without being left: the key does not stay behind, typed, being
-     * checked or held for the choice. How a check under way goes is still said.
+     * The page went off screen without being left: no key stays behind, new, typed, being checked
+     * or held for the choice. How a check under way goes is still said. A screen that is only
+     * built anew ([recreating]) keeps a new key, which can't be had again; what was typed goes
+     * with the old screen.
      */
-    fun hide(): Unit = synchronized(lock) {
-        val dialog = own?.dialog
-        if (dialog !is E2eeDialog.Recover && dialog !is E2eeDialog.Choose) return
+    fun hide(recreating: Boolean = false): Unit = synchronized(lock) {
+        when (own?.dialog) {
+            is E2eeDialog.Recover, is E2eeDialog.Choose -> Unit
+            E2eeDialog.KeyMaking, is E2eeDialog.KeyShown, is E2eeDialog.KeyCheck -> if (recreating) return
+            else -> return
+        }
         drop()
         publish()
     }
+
+    // ----- the recovery key ----------------------------------------------------------------------
+
+    private fun keyOf(recovery: E2eeRecovery): String? = when (recovery) {
+        is E2eeRecovery.Saving -> recovery.id
+        is E2eeRecovery.On -> recovery.id
+        else -> null
+    }
+
+    private fun olderFirst(view: E2eeView) = view.older == E2eeOlder.NeedsRecoveryKey
+
+    /**
+     * [unsent]: the key was never sent, so it does not count whatever core answers; core may
+     * have dropped it already.
+     */
+    private fun cancelDraft(draft: Long, byItself: Boolean, unsent: Boolean) {
+        val answer = backend.recoveryCancel(draft)
+        when {
+            answer == E2eeAnswer.Underway -> say(words.recoverySent, about = RECOVERY)
+            // No such draft after a send: the confirm under way says how it went.
+            byItself && (unsent || answer == E2eeAnswer.Taken) -> say(words.recoveryNotTurnedOn, about = RECOVERY)
+        }
+    }
+
+    fun recovery(action: E2eeRecoveryAction): Unit = synchronized(lock) {
+        val view = view ?: return
+        if (own != null) return
+        when (action) {
+            E2eeRecoveryAction.Make, E2eeRecoveryAction.MakeNew -> {
+                val replaces = keyOf(view.recovery) != null
+                if (replaces || olderFirst(view)) {
+                    show(E2eeDialog.KeyWarning(replaces, olderFirst(view)))
+                    publish()
+                } else {
+                    requestKey(show(E2eeDialog.KeyMaking))
+                }
+            }
+            E2eeRecoveryAction.Later -> onRow(LATER, { recoveryLater() }) {
+                if (it != E2eeAnswer.Taken) sayAnswer(it, RECOVERY)
+            }
+            E2eeRecoveryAction.AddOlder -> keyOf(view.recovery)?.let(::sendOlder)
+            E2eeRecoveryAction.Remove -> keyOf(view.recovery)?.let {
+                show(E2eeDialog.KeyRemove(it, olderFirst(view), rest = backend.pressGuardMs()))
+                publish()
+            }
+        }
+    }
+
+    /** "Make" on the warning. */
+    fun makeKey(): Unit = synchronized(lock) {
+        val open = own ?: return
+        if (open.dialog !is E2eeDialog.KeyWarning) return
+        open.dialog = E2eeDialog.KeyMaking
+        requestKey(open)
+    }
+
+    private fun requestKey(open: Own) {
+        publish()
+        val of = session
+        scope.launch {
+            val made = backend.recoveryMake()
+            synchronized(lock) {
+                // Nobody will see a key whose dialog is gone: core drops it too.
+                val waits = of == session && own === open
+                when (made) {
+                    is RecoveryMade.Shown -> if (waits) {
+                        open.dialog = E2eeDialog.KeyShown(made.draft, made.key, made.replaces, rest = backend.pressGuardMs())
+                    } else {
+                        backend.recoveryCancel(made.draft)
+                    }
+                    is RecoveryMade.No -> if (waits) {
+                        open.dialog = E2eeDialog.KeyFailed(failed(made.answer))
+                    } else if (of == session) {
+                        say(failed(made.answer), about = RECOVERY)
+                    }
+                }
+                if (of == session) publish()
+            }
+        }
+    }
+
+    /** "I wrote it down". */
+    fun wroteKey(): Unit = synchronized(lock) {
+        val open = own ?: return
+        val dialog = open.dialog as? E2eeDialog.KeyShown ?: return
+        open.dialog = E2eeDialog.KeyCheck(dialog)
+        publish()
+    }
+
+    fun backToKey(): Unit = synchronized(lock) {
+        val open = own ?: return
+        val dialog = open.dialog as? E2eeDialog.KeyCheck ?: return
+        if (dialog.busy) return
+        open.dialog = dialog.shown
+        publish()
+    }
+
+    fun confirmKey(lastGroups: String): Unit = synchronized(lock) {
+        val open = own ?: return
+        val dialog = open.dialog as? E2eeDialog.KeyCheck ?: return
+        if (dialog.busy || lastGroups.isBlank()) return
+        val draft = dialog.shown.draft
+        open.dialog = dialog.copy(line = null, busy = true)
+        publish()
+        tap({ recoveryConfirm(draft, lastGroups) }) { confirmed(open, dialog, it) }
+    }
+
+    private fun confirmed(open: Own, dialog: E2eeDialog.KeyCheck, answer: E2eeAnswer) {
+        if (own !== open) {
+            // Its dialog went while this ran, and the draft was canceled: only news is said. The
+            // key may be on all the same.
+            when (answer) {
+                E2eeAnswer.Stale, E2eeAnswer.Mismatch -> Unit
+                E2eeAnswer.Taken, E2eeAnswer.Underway -> say(words.recoverySent, about = RECOVERY)
+                else -> sayAnswer(answer, RECOVERY_ANSWER)
+            }
+            return
+        }
+        when (answer) {
+            // Nothing is left to cancel.
+            E2eeAnswer.Taken -> own = null
+            E2eeAnswer.Underway -> open.dialog = E2eeDialog.KeySent
+            E2eeAnswer.Stale -> {
+                own = null
+                sayAnswer(answer, RECOVERY_ANSWER)
+                say(words.recoveryNotTurnedOn, about = RECOVERY)
+            }
+            else -> {
+                open.dialog = dialog.copy(line = backend.answerLine(answer), busy = false)
+                // The view came ahead of the answer.
+                reread()
+                if (own !== open) sayAnswer(answer, RECOVERY_ANSWER)
+            }
+        }
+    }
+
+    fun removeKey(): Unit = synchronized(lock) {
+        val open = own ?: return
+        val dialog = open.dialog as? E2eeDialog.KeyRemove ?: return
+        if (dialog.busy) return
+        open.dialog = dialog.copy(line = null, busy = true)
+        publish()
+        tap({ recoveryRemove(dialog.id) }) { answer ->
+            if (own !== open) {
+                if (answer != E2eeAnswer.Taken) sayAnswer(answer, RECOVERY_ANSWER)
+                return@tap
+            }
+            if (answer == E2eeAnswer.Taken) {
+                own = null
+                return@tap
+            }
+            open.dialog = dialog.copy(line = backend.answerLine(answer), busy = false)
+            reread()
+            if (own !== open) sayAnswer(answer, RECOVERY_ANSWER)
+        }
+    }
+
+    private fun recoveryBlock(view: E2eeView): E2eeRecoveryBlock? {
+        val recovery = view.recovery
+        var offer = false
+        val line = when (recovery) {
+            E2eeRecovery.Unavailable -> return null
+            is E2eeRecovery.None -> words.recoveryWhat.also { offer = recovery.offer }
+            E2eeRecovery.TurningOn -> words.recoveryTurningOn
+            is E2eeRecovery.Saving -> words.recoverySaving
+            is E2eeRecovery.On -> when (recovery.older) {
+                E2eeRecoveryOlder.ALL -> words.recoveryOn
+                E2eeRecoveryOlder.SOME_MISSING -> words.recoverySomeMissing
+                E2eeRecoveryOlder.UNKNOWN -> words.haveRecoveryKey
+            }
+        }
+        val buttons = mutableListOf<E2eeRecoveryButton>()
+        fun add(action: E2eeRecoveryAction, label: String, busy: Boolean = false) {
+            buttons.add(E2eeRecoveryButton(action, label, busy))
+        }
+        if (recovery is E2eeRecovery.None) {
+            add(E2eeRecoveryAction.Make, words.recoveryMake)
+            if (offer) add(E2eeRecoveryAction.Later, words.later, busy = LATER in running)
+        }
+        if (recovery is E2eeRecovery.On && recovery.canAddOlder) {
+            add(E2eeRecoveryAction.AddOlder, words.recoveryAddOlder, busy = recovery.id in running)
+        }
+        if (keyOf(recovery) != null) {
+            add(E2eeRecoveryAction.MakeNew, words.recoveryMakeNew)
+            add(E2eeRecoveryAction.Remove, words.removeRecoveryKey)
+        }
+        return E2eeRecoveryBlock(line, words.lossWarning.takeIf { offer }, buttons)
+    }
+
+    // ----- signing this device out ---------------------------------------------------------------
+
+    override fun asks(): Boolean =
+        !backend.signedOut() && (synchronized(lock) { view }?.phase.let { it != null && it != E2eePhase.Off } ||
+            backend.view().phase != E2eePhase.Off)
+
+    override suspend fun signOut(choice: E2eeSignOut) = backend.signOut(choice)
+
+    override fun over() = backend.signedOut()
+
+    override fun question(answer: E2eeAnswer): SignOutPhase.Keys {
+        val read = backend.view()
+        val warning = when (answer) {
+            // A stopped device may hold the only keys, whatever its list says.
+            E2eeAnswer.LastDevice -> when (read.phase) {
+                E2eePhase.Stopped(E2eeStopped.STARTED_OVER), E2eePhase.Stopped(E2eeStopped.FORKED) -> words.mayHoldOnlyKeys
+                else -> words.lastDeviceWarning
+            }
+            E2eeAnswer.SendingHistory -> words.olderStillSending
+            else -> null
+        }
+        val notReady = answer == E2eeAnswer.LastDevice &&
+            (read.recovery == E2eeRecovery.TurningOn || read.recovery is E2eeRecovery.Saving)
+        return SignOutPhase.Keys(
+            warning = warning,
+            notReady = words.recoveryNotReady.takeIf { notReady },
+            line = if (warning == null) backend.answerLine(answer) else null,
+            keep = words.signOutKeep,
+            delete = words.signOutDelete,
+            cancel = words.cancel,
+            rest = backend.pressGuardMs(),
+        )
+    }
+
+    override fun failed(asked: SignOutPhase.Keys, choice: E2eeSignOut) = asked.copy(
+        busy = null,
+        // Nothing is said to be deleted before core says it is.
+        line = if (choice == E2eeSignOut.DELETE) words.keysNotDeleted else backend.answerLine(E2eeAnswer.Failed),
+    )
+
+    override fun deleting(tryAgain: Boolean) =
+        SignOutPhase.Deleting(words.keysBeingDeleted, words.tryAgain.takeIf { tryAgain })
+
+    override fun kept() = SignOutPhase.Said(words.keysKept, words.done)
+
+    override fun notDeleted() = SignOutPhase.Said(words.keysNotDeleted, words.done)
 
     private fun startOver(view: E2eeView) {
         val notMe = view.phase == E2eePhase.Stopped(E2eeStopped.STARTED_OVER)
@@ -643,6 +1007,13 @@ class E2eeStore(
 
     // ----- publishing ----------------------------------------------------------------------------
 
+    private companion object {
+        /** What [said] lines and [running] taps of the recovery key go by. */
+        const val RECOVERY = "recovery"
+        const val RECOVERY_ANSWER = "recovery-answer"
+        const val LATER = "recovery-later"
+    }
+
     private fun choices(view: E2eeView, withThis: Boolean): List<E2eeDeviceChoice> =
         view.devices.filter { it.role == E2eeRole.APP && (withThis || !it.thisDevice) }.map {
             // Core keeps an entry that older messages are still to be moved from, and says so.
@@ -738,6 +1109,7 @@ class E2eeStore(
             },
             devices = rows + waiting,
             dialog = own?.dialog,
+            recovery = recoveryBlock(view),
             answerFor = backend::answerFor,
             sendOlderTo = backend::sendOlderTo,
             sendingOlderTo = backend::sendingOlderTo,

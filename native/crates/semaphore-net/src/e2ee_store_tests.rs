@@ -104,7 +104,7 @@ async fn two_accounts_of_one_server_keep_their_own_keys() {
     assert_eq!(device_of(&store, &b).await, second);
     assert!(store.read_file(&a).await.unwrap().is_some());
     assert!(store.read_secret(&a).await.unwrap().is_some());
-    let mut names: Vec<_> = std::fs::read_dir(folder.0.join(FOLDER))
+    let mut names: Vec<_> = std::fs::read_dir(folder.0.join(STATE_FOLDER))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
@@ -124,7 +124,7 @@ async fn two_accounts_of_one_server_keep_their_own_keys() {
     {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = |path: PathBuf| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(folder.0.join(FOLDER)), 0o700);
+        assert_eq!(mode(folder.0.join(STATE_FOLDER)), 0o700);
         assert_eq!(mode(store.path(&a, "json")), 0o600);
     }
 }
@@ -146,7 +146,7 @@ async fn a_second_opener_waits_for_the_first_to_be_dropped() {
 async fn a_lock_held_by_another_run_is_seen() {
     let (folder, _, store, _) = setup();
     let who = who("a");
-    create_folder(&folder.0.join(FOLDER)).unwrap();
+    create_folder(&folder.0.join(STATE_FOLDER)).unwrap();
     // As another process would hold it: a handle that is not in this one's set.
     let other = options()
         .create(true)
@@ -356,7 +356,7 @@ async fn an_opening_removes_what_a_stopped_write_left() {
     let (folder, _, store, _) = setup();
     let (a, b) = (who("a"), who("b"));
     make_keys(&store, &a).await;
-    let folder = folder.0.join(FOLDER);
+    let folder = folder.0.join(STATE_FOLDER);
     let left = folder.join(format!("{}.json.tmp-1-0", a.file_stem()));
     let another = folder.join(format!("{}.json.tmp-1-0", b.file_stem()));
     std::fs::write(&left, "old").unwrap();
