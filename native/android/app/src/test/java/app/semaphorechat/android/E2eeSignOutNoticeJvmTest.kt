@@ -48,7 +48,7 @@ class E2eeSignOutNoticeJvmTest {
 
     private class Ending(private val real: SemaphoreCore) : SemaphoreCoreInterface by real {
         @Volatile
-        var session: SessionState = SessionState.SignedIn(UserView("u-me", "me", null, null))
+        var session: SessionState = SessionState.SignedOut
 
         @Volatile
         var reason: SignOutReason? = null
@@ -80,8 +80,10 @@ class E2eeSignOutNoticeJvmTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val pipe = EventPipe()
         try {
-            val model = AppModel(core, CoreStore(core, scope, pipe.events), scope, NoLastCommunity, "https://s.example")
+            val model = AppModel(core, CoreStore(core, scope, pipe.events), scope, NoLastCommunity, lastServer = null)
             fun changed() = pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Session))
+            // Once the app has started: its first screen is not drawn over the signed-in one.
+            core.session = SessionState.SignedIn(UserView("u-me", "me", null, null))
             changed()
             until("signed in") { model.navigator.stack.value.last() is Route.Community }
             model.signOut.ask()
