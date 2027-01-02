@@ -661,3 +661,54 @@ async fn a_chat_takes_no_off_past_the_last_number() {
         previous = Some(Record::read(&bytes, &context).unwrap());
     }
 }
+
+#[tokio::test]
+async fn a_sealed_id_belongs_to_one_chat() {
+    let world = World::new().await;
+    world.turn(&world.me, true).await;
+    let key = world.stored_key(1).await;
+    let bytes = world.sealed(&key, ID, 0, "zyzzyva");
+    assert_eq!(world.post_sealed(&bytes).await.0, 201);
+    let (status, dms) = world
+        .call(&world.me, Method::GET, "/api/direct-messages", None)
+        .await;
+    assert_eq!(status, 200, "{dms}");
+    let other = dms
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|dm| dm["id"].as_str().filter(|id| *id != world.dm))
+        .expect("another chat");
+    let body = json!({ "directMessageGroupId": other, "sealed": b64(&bytes) });
+    refused(
+        world
+            .call(&world.me, Method::POST, "/api/messages/dm", Some(body))
+            .await,
+        409,
+        "NONCE_CONFLICT",
+    );
+}
+
+#[tokio::test]
+async fn the_socket_hears_a_change_and_refuses_a_readable_send() {
+    let world = World::new().await;
+    let mut socket = connect_as(&world.server.base_url(), &world.me.id).await;
+    settle(&world.server, &mut [&mut socket]).await;
+    world.turn(&world.me, true).await;
+    let heard = settle(&world.server, &mut [&mut socket]).await;
+    assert!(
+        heard[0].contains(&(
+            "dmEncryptionChanged".to_owned(),
+            json!({ "directMessageGroupId": world.dm })
+        )),
+        "{:?}",
+        heard[0]
+    );
+    let payload = json!({
+        "directMessageGroupId": world.dm,
+        "spans": [{ "type": "PLAINTEXT", "text": "hello" }],
+        "clientNonce": "0e3b9d7a-52f1-4f0b-9a5e-6f6d7b1a2c33",
+    });
+    let (_, ack) = emit_event(&mut socket, 1, "sendDirectMessage", payload).await;
+    assert_eq!(ack["error"]["errorCode"], "CHAT_ENCRYPTED", "{ack}");
+}
