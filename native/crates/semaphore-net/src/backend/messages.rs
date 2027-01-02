@@ -69,22 +69,6 @@ impl MessagesBackend for HttpBackend {
         rpc!(self, c => c.threads_controller_get_replies(parent_message_id, token, limit))
     }
 
-    async fn messages_controller_create(
-        &self,
-        body: wire::CreateMessageDto,
-    ) -> BackendResult<wire::MessageDto> {
-        let body = &body;
-        rpc!(self, c => c.messages_controller_create(body))
-    }
-
-    async fn messages_controller_create_direct_message(
-        &self,
-        body: wire::CreateMessageDto,
-    ) -> BackendResult<wire::MessageDto> {
-        let body = &body;
-        rpc!(self, c => c.messages_controller_create_direct_message(body))
-    }
-
     async fn messages_controller_add_reaction(
         &self,
         body: wire::AddReactionDto,

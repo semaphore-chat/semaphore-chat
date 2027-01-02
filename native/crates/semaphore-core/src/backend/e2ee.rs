@@ -156,6 +156,73 @@ pub trait E2eeBackend: Send + Sync {
         Err(unsupported_call())
     }
 
+    /// `GET /direct-messages/{id}/encryption`: the encryption records of a chat.
+    async fn e2ee_records(
+        &self,
+        _session: &E2eeSession,
+        _chat: String,
+    ) -> Result<wire::DmEncryptionDto, E2eeCallError> {
+        Err(unsupported_call())
+    }
+
+    /// `POST /direct-messages/{id}/encryption`: one new record, or several the server has lost,
+    /// oldest first. Answers with the records the server then has.
+    async fn e2ee_post_records(
+        &self,
+        _session: &E2eeSession,
+        _chat: String,
+        _records: Vec<String>,
+    ) -> Result<wire::DmEncryptionDto, E2eeCallError> {
+        Err(unsupported_call())
+    }
+
+    /// `POST /e2ee/keys`: stores a new sending key. The body holds sealed keys: never log it.
+    async fn e2ee_post_key(
+        &self,
+        _session: &E2eeSession,
+        _body: wire::PostEeKeyDto,
+    ) -> Result<wire::EeKeyStoredDto, E2eeCallError> {
+        Err(unsupported_call())
+    }
+
+    /// `DELETE /e2ee/keys/seals/{ref}`: deletes the seal of one of the caller's devices.
+    async fn e2ee_delete_seal(
+        &self,
+        _session: &E2eeSession,
+        _key_ref: String,
+        _device: String,
+    ) -> Result<(), E2eeCallError> {
+        Err(unsupported_call())
+    }
+
+    /// `POST /messages/dm` for the session: a new direct message. Never log the body.
+    async fn e2ee_post_message(
+        &self,
+        _session: &E2eeSession,
+        _body: wire::CreateMessageDto,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        Err(unsupported_call())
+    }
+
+    /// `PATCH /messages/{id}` for the session. Never log the body.
+    async fn e2ee_edit_message(
+        &self,
+        _session: &E2eeSession,
+        _id: String,
+        _body: wire::UpdateMessageDto,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        Err(unsupported_call())
+    }
+
+    /// `GET /messages/{id}` for the session.
+    async fn e2ee_message(
+        &self,
+        _session: &E2eeSession,
+        _id: String,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        Err(unsupported_call())
+    }
+
     /// `GET /auth/sessions` for the session: the sessions still signed in.
     async fn e2ee_sessions(
         &self,

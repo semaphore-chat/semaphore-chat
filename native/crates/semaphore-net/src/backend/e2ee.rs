@@ -295,6 +295,104 @@ impl E2eeBackend for HttpBackend {
         .await
     }
 
+    async fn e2ee_records(
+        &self,
+        session: &E2eeSession,
+        chat: String,
+    ) -> Result<wire::DmEncryptionDto, E2eeCallError> {
+        let chat = chat.as_str();
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_records_controller_get_records(chat).await
+        })
+        .await
+    }
+
+    async fn e2ee_post_records(
+        &self,
+        session: &E2eeSession,
+        chat: String,
+        records: Vec<String>,
+    ) -> Result<wire::DmEncryptionDto, E2eeCallError> {
+        // A record longer than the API takes is refused here, as the server would.
+        let records = records
+            .iter()
+            .map(|record| record.parse())
+            .collect::<Result<_, _>>()
+            .map_err(|_| E2eeCallError::Failed {
+                status: Some(400),
+                code: None,
+                retry_after_ms: None,
+            })?;
+        let (chat, body) = (chat.as_str(), &wire::PostDmEncryptionDto { records });
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_records_controller_post_records(chat, body).await
+        })
+        .await
+    }
+
+    async fn e2ee_post_key(
+        &self,
+        session: &E2eeSession,
+        body: wire::PostEeKeyDto,
+    ) -> Result<wire::EeKeyStoredDto, E2eeCallError> {
+        let body = &body;
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_keys_controller_post_keys(body).await
+        })
+        .await
+    }
+
+    async fn e2ee_delete_seal(
+        &self,
+        session: &E2eeSession,
+        key_ref: String,
+        device: String,
+    ) -> Result<(), E2eeCallError> {
+        let (key_ref, device) = (key_ref.as_str(), device.as_str());
+        self.e2ee_call(session, |c| async move {
+            c.e2ee_keys_controller_delete_seal(key_ref, Some(device))
+                .await
+        })
+        .await
+    }
+
+    async fn e2ee_post_message(
+        &self,
+        session: &E2eeSession,
+        body: wire::CreateMessageDto,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        let body = &body;
+        self.e2ee_call(session, |c| async move {
+            c.messages_controller_create_direct_message(body).await
+        })
+        .await
+    }
+
+    async fn e2ee_edit_message(
+        &self,
+        session: &E2eeSession,
+        id: String,
+        body: wire::UpdateMessageDto,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        let (id, body) = (id.as_str(), &body);
+        self.e2ee_call(session, |c| async move {
+            c.messages_controller_update(id, body).await
+        })
+        .await
+    }
+
+    async fn e2ee_message(
+        &self,
+        session: &E2eeSession,
+        id: String,
+    ) -> Result<wire::MessageDto, E2eeCallError> {
+        let id = id.as_str();
+        self.e2ee_call(session, |c| async move {
+            c.messages_controller_find_one(id).await
+        })
+        .await
+    }
+
     async fn e2ee_sessions(
         &self,
         session: &E2eeSession,

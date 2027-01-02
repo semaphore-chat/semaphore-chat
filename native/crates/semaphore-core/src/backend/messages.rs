@@ -42,14 +42,6 @@ pub trait MessagesBackend: Send + Sync {
         continuation_token: Option<String>,
         limit: Option<i64>,
     ) -> BackendResult<wire::ThreadRepliesResponseDto>;
-    async fn messages_controller_create(
-        &self,
-        body: wire::CreateMessageDto,
-    ) -> BackendResult<wire::MessageDto>;
-    async fn messages_controller_create_direct_message(
-        &self,
-        body: wire::CreateMessageDto,
-    ) -> BackendResult<wire::MessageDto>;
     async fn messages_controller_add_reaction(
         &self,
         body: wire::AddReactionDto,

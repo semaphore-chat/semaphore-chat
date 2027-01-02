@@ -1001,20 +1001,6 @@ impl MessagesBackend for FakeBackend {
         self.around(&group_id, &message_id, limit)
     }
 
-    async fn messages_controller_create(
-        &self,
-        _: wire::CreateMessageDto,
-    ) -> BackendResult<MessageDto> {
-        Err(not_found())
-    }
-
-    async fn messages_controller_create_direct_message(
-        &self,
-        _: wire::CreateMessageDto,
-    ) -> BackendResult<MessageDto> {
-        Err(not_found())
-    }
-
     async fn messages_controller_add_reaction(
         &self,
         body: wire::AddReactionDto,

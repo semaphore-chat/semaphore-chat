@@ -324,7 +324,7 @@ impl State {
                     && (off("tap_carries_record")
                         || entry.records.last().map(Record::point) == Some(record))
             }
-            None => self.finishing(entry),
+            None => self.finishing_of(entry),
         });
         // A screen from before "Turn on" was tapped does not take it back.
         if let Some(entry) = self.chats.get_mut(&chat)

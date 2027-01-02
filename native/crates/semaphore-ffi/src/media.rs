@@ -954,18 +954,6 @@ mod tests {
         ) -> BackendResult<wire::ThreadRepliesResponseDto> {
             unreachable!("the test never reads a thread")
         }
-        async fn messages_controller_create(
-            &self,
-            _body: wire::CreateMessageDto,
-        ) -> BackendResult<wire::MessageDto> {
-            unreachable!("the test never sends")
-        }
-        async fn messages_controller_create_direct_message(
-            &self,
-            _body: wire::CreateMessageDto,
-        ) -> BackendResult<wire::MessageDto> {
-            unreachable!("the test never sends")
-        }
         async fn messages_controller_add_reaction(
             &self,
             _body: wire::AddReactionDto,

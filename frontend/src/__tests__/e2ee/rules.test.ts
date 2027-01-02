@@ -582,6 +582,25 @@ async function runStep(
   if (type === 'mode') {
     return { state, answer: rules.mode(state, str(step, 'chat')) };
   }
+  if (type === 'chat_ids') {
+    return { state, answer: [...rules.chatIds(state)].sort(compareCodePoints) };
+  }
+  if (type === 'drafts') {
+    return { state, answer: [...rules.drafts(state)].sort(compareCodePoints) };
+  }
+  if (type === 'turning') {
+    const turning = rules.chat(state, str(step, 'chat'))?.turning;
+    return { state, answer: turning ? (turning.on ? 'on' : 'off') : null };
+  }
+  if (type === 'finishing') {
+    return { state, answer: rules.finishing(state, str(step, 'chat')) };
+  }
+  if (type === 'finishing_unknown') {
+    return { state, answer: rules.finishingUnknown(state) };
+  }
+  if (type === 'devices_offer') {
+    return { state, answer: rules.devicesOffer(state, str(step, 'user')) };
+  }
   if (type === 'opening') {
     return {
       state,
@@ -829,7 +848,7 @@ describe('e2ee rules shared cases', () => {
       }
     }
     expect(replayed).toBe(rulesFile.cases.length);
-    expect(replayed).toBe(612);
+    expect(replayed).toBe(637);
     expect(failures.join('\n')).toBe('');
   });
 

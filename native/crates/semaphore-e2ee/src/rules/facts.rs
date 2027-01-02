@@ -237,15 +237,8 @@ pub fn read_records(
     records: &[&[u8]],
     served: &[crate::List],
 ) -> (Vec<RecordFact>, Option<Rest>) {
-    let accepted = |list: &crate::List| {
-        let head = Head::from(list.head());
-        state
-            .people
-            .get(&text(&list.user()))
-            .is_some_and(|person| person.lists.iter().any(|ours| ours.contains(&head)))
-    };
     let mut lists: Vec<&crate::List> = served.iter().collect();
-    lists.sort_by_key(|list| !accepted(list));
+    lists.sort_by_key(|list| !state.accepts(list));
     let context = RecordContext {
         chat,
         people: [me, with],

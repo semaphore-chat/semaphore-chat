@@ -492,3 +492,39 @@ fn what_a_device_let_in_is_named() {
     assert_eq!(s.added_by("d3"), Vec::<Id>::new());
     assert_eq!(s.stopped_by(), None);
 }
+
+/// A list is accepted as long as it was taken, and as every shorter form of that.
+#[test]
+fn which_lists_are_accepted() {
+    use crate::{Role, SealSecret, SigningKey, Subject, UserId};
+    let user = UserId::new([7; 16]);
+    let first = SigningKey::from_seed(&[1; 32]);
+    let second = SigningKey::from_seed(&[2; 32]);
+    let seal = SealSecret::from_bytes(&[3; 32]).public();
+    let seal2 = SealSecret::from_bytes(&[4; 32]).public();
+    let short = crate::List::start(user, 20, &first, &seal, &[]).unwrap();
+    let mut long = short.clone();
+    let subject = Subject {
+        sign: second.public(),
+        seal: seal2,
+        role: Role::App,
+    };
+    let consent = second.consent(user, long.identity(), Role::App, &seal2);
+    long.append_add(&first, subject, consent, &[]).unwrap();
+    let older = crate::List::start(user, 10, &first, &seal, &[]).unwrap();
+
+    let mut s = ready();
+    let id = crate::rules::facts::text(&user);
+    assert!(!s.accepts(&short));
+    lists(&mut s, &id, vec![ListFact::of(&short)]);
+    assert!(s.accepts(&short));
+    assert!(!s.accepts(&long), "an entry that was not taken");
+    assert!(!s.accepts(&older), "another generation");
+    lists(&mut s, &id, vec![ListFact::of(&long)]);
+    assert!(s.accepts(&long) && s.accepts(&short));
+
+    // The same entries as somebody else's list say nothing.
+    let other = UserId::new([8; 16]);
+    let theirs = crate::List::start(other, 20, &first, &seal, &[]).unwrap();
+    assert!(!s.accepts(&theirs));
+}
