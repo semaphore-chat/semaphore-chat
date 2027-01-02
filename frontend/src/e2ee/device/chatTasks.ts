@@ -365,12 +365,25 @@ async function checking<T>(work: () => Promise<T>): Promise<T | null> {
   }
 }
 
+/** The rules have heard a header up to its writer's own head, which is on no list here yet. */
+export interface HeadUnknown {
+  readonly writer: string;
+}
+
 /**
  * Nothing the tab says is believed but which chat and person the app means: the
  * header is checked here, has to be of them, and only then is told to the rules.
  * A store that fails is thrown on, and the header stays.
+ *
+ * `again`: the rules heard this one while its writer's head was unknown. It is
+ * checked against the lists held, without asking the server, and told again
+ * only once they have that head.
  */
-export async function takeHeader(host: ChatHost, told: TabHeader): Promise<'done' | 'retry' | 'refused'> {
+export async function takeHeader(
+  host: ChatHost,
+  told: TabHeader,
+  again = false,
+): Promise<'done' | 'retry' | 'refused' | HeadUnknown> {
   const bytes = e2ee.base64UrlToBytes(told.header);
   if (bytes === null) return 'refused';
   const outer = await checking(() => e2ee.readHeaderOuter(bytes));
@@ -390,6 +403,7 @@ export async function takeHeader(host: ChatHost, told: TabHeader): Promise<'done
     checking(() => checkedHeader(bytes, outer, me, [me, other], lists));
   let header = await check(await host.book.accepted(writer, host.people()));
   if (header === null) {
+    if (again) return 'refused';
     // Lists not read yet: what the server has is read, and believed only if the header fits it
     const served = await host.api.lists(writer);
     if (!served.ok) return 'retry';
@@ -400,6 +414,9 @@ export async function takeHeader(host: ChatHost, told: TabHeader): Promise<'done
     header = await check(await host.book.accepted(writer, host.people()));
     if (header === null) return 'refused';
   }
+  const unknown = header.headUnknown === true;
+  if (again && unknown) return { writer };
   const fact = headerFactOf(header, other as e2ee.UserId);
-  return (await host.change({ type: 'header', header: fact })) === null ? 'retry' : 'done';
+  if ((await host.change({ type: 'header', header: fact })) === null) return 'retry';
+  return unknown ? { writer } : 'done';
 }

@@ -124,6 +124,8 @@ export interface OutboxHost {
   // Outside a step
   /** Resolves once the chat's records were read on this connection, or after `ms`. */
   whenChecked(chat: string, withUser: string, ms: number): Promise<void>;
+  /** Give the rules the chat's held headers whose writer's head is known by now. */
+  hearHeldHeaders(chat: string): Promise<void>;
   /** Whether a new connection began within `ms`. */
   reconnected(ms: number): Promise<boolean>;
 }
@@ -272,6 +274,8 @@ export class Outbox {
     let revision = request.edit?.revision ?? 0;
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const asked = await host.step(until, async () => {
+        // What they name has to count before the gate answers
+        await host.hearHeldHeaders(chat);
         const gate = await host.commit((state) => outgoing(state, id, Math.floor(Date.now() / 1000)));
         if (gate === null) return null;
         const encrypted = draftOf(host.state()!, id)?.encrypted === true;

@@ -117,6 +117,8 @@ const KEY_REFS_PER_READ = 100;
 
 /** The most headers and messages of other tabs that wait. */
 const MAX_HEADERS = 500;
+/** The most headers kept until their writer's head is known. */
+export const MAX_HELD_HEADERS = 200;
 const MAX_UNANSWERED = 200;
 /** The most open chats a tab remembers, to have them read again. */
 export const MAX_OPEN_CHATS = 50;
@@ -397,6 +399,8 @@ export class DeviceEngine {
   /** The newest generation the server showed of each person. */
   private served = new Map<string, number>();
   private headerQueue: TabHeader[] = [];
+  /** By its bytes, oldest first: headers whose writer's own head is on no list here. In memory only. */
+  private heldHeaders = new Map<string, { readonly told: TabHeader; readonly writer: string }>();
   /** Seals already counted: several tabs see the same one. */
   private badSeals = new Set<string>();
   private readonly tab = crypto.randomUUID();
@@ -455,6 +459,7 @@ export class DeviceEngine {
         this.needSync = true;
       },
       whenChecked: (chat, withUser, ms) => this.whenChecked(chat, withUser, ms),
+      hearHeldHeaders: (chat) => this.hearHeldHeaders((held) => held.told.chat === chat),
       reconnected: (ms) => this.nextConnection(ms),
     };
   }
@@ -582,6 +587,7 @@ export class DeviceEngine {
     this.channel?.postMessage({ type: 'halt' } satisfies Followed);
     this.halted = true;
     this.ending = true;
+    this.heldHeaders.clear();
     this.interrupt();
     if (this.leading) this.publishAs({ ...OFF_SNAPSHOT, phase: 'stopped', why: 'removed' });
     this.wake();
@@ -1335,6 +1341,7 @@ export class DeviceEngine {
   /** Taps nothing will take anymore are answered with null. */
   private async dropCommands(): Promise<void> {
     this.state = null;
+    this.heldHeaders.clear();
     for (const command of this.commands.splice(0)) await command().catch(() => {});
   }
 
@@ -1418,13 +1425,35 @@ export class DeviceEngine {
   /** One without an answer waits by itself; the others go on. */
   private async readHeaderBytes(header: TabHeader): Promise<void> {
     const key = `header:${header.header}`;
-    if ((await takeHeader(this.host, header)) === 'retry') {
+    const taken = await takeHeader(this.host, header);
+    if (taken === 'retry') {
       this.fail(key);
       return;
     }
+    if (typeof taken === 'object') this.holdHeader(header, taken.writer);
+    else this.heldHeaders.delete(header.header);
     const at = this.headerQueue.indexOf(header);
     if (at >= 0) this.headerQueue.splice(at, 1);
     this.retries.delete(key);
+  }
+
+  private holdHeader(told: TabHeader, writer: string): void {
+    this.heldHeaders.set(told.header, { told, writer });
+    if (this.heldHeaders.size > MAX_HELD_HEADERS) this.heldHeaders.delete(this.heldHeaders.keys().next().value!);
+  }
+
+  /**
+   * Give held headers to the rules again: one whose writer's head the lists now have counts whole,
+   * the heads it names for the other person too, and is done. One the rules could not take stays.
+   */
+  private async hearHeldHeaders(
+    of: (held: { readonly told: TabHeader; readonly writer: string }) => boolean,
+  ): Promise<void> {
+    for (const [header, held] of [...this.heldHeaders]) {
+      if (!of(held)) continue;
+      const taken = await takeHeader(this.host, held.told, true);
+      if (taken === 'done' || taken === 'refused') this.heldHeaders.delete(header);
+    }
   }
 
   private due(key: string): boolean {
@@ -1688,6 +1717,7 @@ export class DeviceEngine {
         clock: Math.floor(Date.now() / 1000),
       });
       await this.readWaiting(me.devices);
+      await this.hearHeldHeaders((held) => held.writer === this.deps.userId);
     }
     this.retries.delete('sync');
   }
@@ -1706,6 +1736,7 @@ export class DeviceEngine {
       const clock = Math.floor(Date.now() / 1000);
       const facts = await Promise.all(read.lists.map(listFactOf));
       await this.change({ type: 'lists', user: userId, lists: facts, now: clock, clock });
+      await this.hearHeldHeaders((held) => held.writer === userId);
     }
     return true;
   }
@@ -2352,6 +2383,7 @@ export class DeviceEngine {
     this.served.clear();
     this.opened.clear();
     this.headerQueue = [];
+    this.heldHeaders.clear();
     this.lists = [];
     this.waiting = [];
     this.sessionOf.clear();
