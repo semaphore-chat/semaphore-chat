@@ -643,6 +643,9 @@ impl SessionBackend for FakeBackend {
     async fn instance_controller_get_public_settings(
         &self,
     ) -> BackendResult<wire::PublicSettingsResponseDto> {
+        if self.e2ee.settings_hang() {
+            std::future::pending::<()>().await;
+        }
         match self.e2ee.settings() {
             Some(answer) => answer,
             None => self.w3.run("public_settings", &[]).await,

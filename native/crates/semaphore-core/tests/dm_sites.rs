@@ -67,9 +67,27 @@ fn a_messages_text_is_read_where_it_was_looked_at() {
 /// messages and edits; the rest are the declarations, and the ways that ask `guard_dm` or take
 /// something back.
 const WAYS_OUT: &[(&str, &[(&str, usize)])] = &[
+    // The leaves made without the rules, each for what is no DM of two.
+    ("Leave::channel", &[("semaphore-core/e2ee/chat/way.rs", 2)]),
+    ("Leave::group", &[("semaphore-core/e2ee/chat/way.rs", 1)]),
+    // A file's bytes, readable: asked about before it, but for a clip of one's own library.
+    (
+        "file_upload_controller_upload_file",
+        &[
+            ("semaphore-core/backend/files.rs", 1),
+            ("semaphore-core/backend/mod.rs", 1),
+            ("semaphore-core/commands/clip_upload.rs", 1),
+            ("semaphore-core/commands/community_admin.rs", 1),
+            ("semaphore-core/commands/profile.rs", 1),
+            ("semaphore-core/uploads.rs", 1),
+            ("semaphore-net/backend/files.rs", 1),
+        ],
+    ),
     (
         "emit_with_ack",
         &[
+            ("semaphore-net/realtime.rs", 2),
+            ("semaphore-net/socket.rs", 7),
             ("semaphore-core/dm_post.rs", 1),
             ("semaphore-core/realtime.rs", 1),
             ("semaphore-ffi/media.rs", 1),
@@ -80,6 +98,8 @@ const WAYS_OUT: &[(&str, &[(&str, usize)])] = &[
     (
         "messages_controller_update",
         &[
+            ("semaphore-net/backend/e2ee.rs", 1),
+            ("semaphore-net/backend/messages.rs", 2),
             ("semaphore-core/backend/messages.rs", 1),
             ("semaphore-core/dm_post.rs", 1),
         ],
@@ -88,6 +108,7 @@ const WAYS_OUT: &[(&str, &[(&str, usize)])] = &[
     (
         "add_attachment",
         &[
+            ("semaphore-net/backend/files.rs", 2),
             ("semaphore-core/backend/files.rs", 1),
             ("semaphore-core/uploads.rs", 2),
         ],
@@ -95,6 +116,8 @@ const WAYS_OUT: &[(&str, &[(&str, usize)])] = &[
     (
         "add_reaction",
         &[
+            ("semaphore-net/backend/messages.rs", 2),
+            ("semaphore-app/conversation/actions.rs", 1),
             ("semaphore-core/backend/messages.rs", 1),
             ("semaphore-core/commands/actions.rs", 2),
             ("semaphore-core/commands/messages.rs", 2),
@@ -105,6 +128,8 @@ const WAYS_OUT: &[(&str, &[(&str, usize)])] = &[
     (
         "share_clip",
         &[
+            ("semaphore-net/backend/replay.rs", 2),
+            ("semaphore-app/root/replay.rs", 1),
             ("semaphore-core/backend/replay.rs", 1),
             ("semaphore-core/commands/replay.rs", 2),
             ("semaphore-core/model/replay.rs", 1),
@@ -114,6 +139,8 @@ const WAYS_OUT: &[(&str, &[(&str, usize)])] = &[
     (
         "capture_replay",
         &[
+            ("semaphore-net/backend/replay.rs", 2),
+            ("semaphore-app/root/replay.rs", 1),
             ("semaphore-core/backend/replay.rs", 1),
             ("semaphore-core/commands/replay.rs", 4),
             ("semaphore-ffi/voice_w4.rs", 2),
@@ -122,17 +149,24 @@ const WAYS_OUT: &[(&str, &[(&str, usize)])] = &[
     (
         "register_clip",
         &[
+            ("semaphore-net/backend/replay.rs", 2),
             ("semaphore-core/backend/replay.rs", 1),
             ("semaphore-core/commands/clip_upload.rs", 1),
         ],
     ),
     (
         "e2ee_post_message",
-        &[("semaphore-core/backend/e2ee.rs", 1)],
+        &[
+            ("semaphore-net/backend/e2ee.rs", 1),
+            ("semaphore-core/backend/e2ee.rs", 1),
+        ],
     ),
     (
         "e2ee_edit_message",
-        &[("semaphore-core/backend/e2ee.rs", 1)],
+        &[
+            ("semaphore-net/backend/e2ee.rs", 1),
+            ("semaphore-core/backend/e2ee.rs", 1),
+        ],
     ),
 ];
 
@@ -141,7 +175,12 @@ fn a_write_to_a_dm_goes_through_the_one_way_out() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     for (word, sites) in WAYS_OUT {
         let mut found = BTreeMap::new();
-        for name in ["semaphore-core", "semaphore-ffi"] {
+        for name in [
+            "semaphore-core",
+            "semaphore-ffi",
+            "semaphore-app",
+            "semaphore-net",
+        ] {
             count(&crates.join(name).join("src"), name, word, &mut found);
         }
         let listed: BTreeMap<String, usize> = sites

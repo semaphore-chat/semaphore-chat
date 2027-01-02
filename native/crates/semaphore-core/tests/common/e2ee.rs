@@ -163,6 +163,8 @@ fn keep_older(rows: &mut Rows, user: &str, new: &List) {
 pub struct Server {
     /// While true, the public settings can't be read.
     pub settings_down: std::sync::atomic::AtomicBool,
+    /// A reading of the settings that starts now is never answered.
+    pub settings_hang: AtomicBool,
     pub rows: Mutex<Rows>,
     pub journal: Journal,
     /// `deviceLinkNotes`: a sign-in code passes on the note about a new device's keys.
@@ -185,6 +187,7 @@ impl Default for Server {
     fn default() -> Self {
         Self {
             settings_down: Default::default(),
+            settings_hang: Default::default(),
             rows: Mutex::default(),
             journal: Journal::default(),
             notes: AtomicBool::new(true),
@@ -363,6 +366,13 @@ pub struct E2eeFakes {
 }
 
 impl E2eeFakes {
+    pub fn settings_hang(&self) -> bool {
+        let server = self.server.lock().unwrap();
+        server
+            .as_ref()
+            .is_some_and(|server| server.settings_hang.load(Ordering::SeqCst))
+    }
+
     pub fn settings(&self) -> Option<BackendResult<wire::PublicSettingsResponseDto>> {
         let server = self.server.lock().unwrap().clone()?;
         if server.settings_down.load(Ordering::SeqCst) {
@@ -465,6 +475,11 @@ fn parsed<T: serde::de::DeserializeOwned>(value: Value) -> T {
 
 #[async_trait]
 impl E2eeBackend for FakeBackend {
+    fn e2ee_address(&self) -> Option<String> {
+        let server = self.e2ee.server.lock().unwrap();
+        server.is_some().then(|| ADDRESS.to_owned())
+    }
+
     fn e2ee_session(&self) -> Option<E2eeSession> {
         let hook = self.e2ee.on_session_read.lock().unwrap().take();
         if let Some(hook) = hook {

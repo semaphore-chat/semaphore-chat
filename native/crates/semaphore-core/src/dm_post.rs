@@ -18,6 +18,7 @@ use crate::backend::BackendError;
 use crate::client::{Services, State};
 use crate::e2ee::chat::gate::Held;
 use crate::e2ee::chat::way::Need;
+use crate::model::Conversation;
 use crate::realtime::RealtimeError;
 use crate::send::SEND_ACK_TIMEOUT_MS;
 
@@ -37,18 +38,23 @@ pub(crate) struct Leave {
 pub(crate) struct WrongKind;
 
 impl Leave {
-    /// A channel's message: channels are not encrypted.
-    pub(crate) fn channel(id: &str) -> Self {
+    fn readable(id: &str) -> Self {
         Self {
             message: id.to_owned(),
             sealed: false,
         }
     }
 
+    /// A channel's message: channels are not encrypted. `None` where `home` is no channel, and
+    /// for a message that was to go encrypted.
+    pub(crate) fn channel(home: &Conversation, id: &str, bound: bool) -> Option<Self> {
+        (matches!(home, Conversation::Channel { .. }) && !bound).then(|| Self::readable(id))
+    }
+
     /// A group's: groups are not encrypted. `None` for a chat this device holds as one of two,
-    /// whatever the server calls it.
-    pub(crate) fn group(held: &Held, id: &str) -> Option<Self> {
-        held.with.is_none().then(|| Self::channel(id))
+    /// whatever the server calls it, and for a message that was to go encrypted.
+    pub(crate) fn group(held: &Held, id: &str, bound: bool) -> Option<Self> {
+        (!held.held && !bound).then(|| Self::readable(id))
     }
 
     pub(crate) fn message(&self) -> &str {
@@ -69,7 +75,7 @@ impl State {
     /// Leave to write a readable message without the rules: only with encryption off here and
     /// nothing kept, and never for a message that was to go encrypted.
     pub(crate) fn off_leave(&self, id: &str, bound: bool) -> Option<Leave> {
-        (self.e2ee.need() == Need::None && !bound).then(|| Leave::channel(id))
+        (self.e2ee.need() == Need::None && !bound).then(|| Leave::readable(id))
     }
 }
 

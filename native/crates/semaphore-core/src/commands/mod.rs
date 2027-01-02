@@ -343,6 +343,7 @@ impl State {
         while self.ended_sends.len() > crate::send::ENDED_SENDS_KEPT {
             self.ended_sends.pop_front();
         }
+        self.send_turns.clear();
         self.typing.clear();
         self.slowmode.clear();
         self.mention_notifications.clear();

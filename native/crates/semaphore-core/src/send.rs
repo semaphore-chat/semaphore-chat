@@ -349,7 +349,7 @@ impl State {
                 self.fail_send(nonce, error);
             }
             SendOutcome::DeletedWhileSending => {
-                self.sends.remove(nonce);
+                self.end_send(nonce);
                 // Its files have nowhere to go.
                 self.uploads.remove(nonce);
                 if let Some(window) = self.windows.get_mut(&conversation) {
@@ -357,7 +357,7 @@ impl State {
                 }
             }
             SendOutcome::Delivered { message_id } => {
-                self.sends.remove(nonce);
+                self.end_send(nonce);
                 self.slowmode_delivered(slowmode_channel.as_deref(), sent_at);
                 let Some(window) = self.windows.get_mut(&conversation) else {
                     return;
@@ -412,7 +412,7 @@ impl State {
             })
             .collect();
         for (nonce, conversation, client_id, message_id, deleted, row_sent_at) in landed {
-            if let Some(send) = self.sends.remove(&nonce) {
+            if let Some(send) = self.end_send(&nonce) {
                 // The row's time is the server's clock: held between the first attempt and now,
                 // both this device's.
                 let first = send.first_attempt_at.unwrap_or(0).min(now);
@@ -428,6 +428,15 @@ impl State {
                 self.uploads_may_start(&nonce, &message_id);
             }
         }
+    }
+
+    /// A send that is over for good: the rules keep nothing of it.
+    pub(crate) fn end_send(&mut self, nonce: &str) -> Option<PendingSend> {
+        let send = self.sends.remove(nonce)?;
+        if send.tried && !matches!(send.conversation, Conversation::Channel { .. }) {
+            self.push_effect(Effect::DmDone(nonce.to_owned()));
+        }
+        Some(send)
     }
 
     fn fail_send(&mut self, nonce: &str, error: ErrorView) {
@@ -580,7 +589,9 @@ impl Core {
             }
             // What is on the screen as the message is written.
             let chat = state.thread_home(&conversation);
-            let drawn = match chat.as_ref().unwrap_or(&conversation) {
+            let chat = chat.as_ref().unwrap_or(&conversation);
+            let encrypted = state.counts_encrypted(chat);
+            let drawn = match chat {
                 Conversation::DirectMessage { id } => state.e2ee.drawn(id).cloned(),
                 _ => None,
             };
@@ -595,7 +606,7 @@ impl Core {
                     client_id: client_id.clone(),
                     number: state.send_count,
                     draft: written,
-                    bound: drawn.as_ref().is_some_and(|seen| seen.encrypted),
+                    bound: encrypted || drawn.as_ref().is_some_and(|seen| seen.encrypted),
                     restarts: drawn.map(|seen| seen.restarts).unwrap_or_default(),
                     tried: false,
                     in_flight: false,
@@ -637,6 +648,7 @@ impl Core {
             return;
         };
         let job = self.write(|state, now| {
+            let session = state.session_epoch;
             let connected = state.connection == crate::lifecycle::ConnectionState::Connected;
             let offline = state.connection == crate::lifecycle::ConnectionState::Offline;
             let send = state.sends.get_mut(&nonce)?;
@@ -657,6 +669,7 @@ impl Core {
                 bound: send.bound,
                 restarts: send.restarts.clone(),
                 retry: std::mem::replace(&mut send.tried, true),
+                session,
             };
             let (event, payload) = wire_send(&send.conversation, &send.draft, &nonce);
             let conversation = send.conversation.clone();
@@ -671,12 +684,13 @@ impl Core {
         let Some((conversation, sending, event, payload, turn)) = job else {
             return;
         };
-        let session = self.read(|state| state.session_epoch);
+        let session = sending.session;
         let services = services.clone();
         let post = Box::new(move |leave| -> dm_post::Pending<_> {
             Box::pin(async move { dm_post::post(&services, leave, event, payload).await })
         });
         let until = Instant::now() + SETTLE;
+        let waits = turn.is_some();
         let request = async {
             // Held until the request is on its way. A free turn is taken without waiting.
             let _turn = match turn {
@@ -690,7 +704,20 @@ impl Core {
             };
             self.through(&conversation, sending, until, post).await
         };
-        let answer = match request.await {
+        let request = self.while_session(session, request).await;
+        if waits {
+            // A turn nobody holds or waits for is not kept.
+            self.write(|state, _| {
+                state
+                    .send_turns
+                    .retain(|_, turn| std::sync::Arc::strong_count(turn) > 1);
+            });
+        }
+        // The session is over: its sends went with it.
+        let Some(request) = request else {
+            return;
+        };
+        let answer = match request {
             Ok(request) => request.await,
             Err(why) => {
                 self.write(|state, now| {
@@ -722,12 +749,16 @@ impl Core {
             _ => None,
         };
         let encrypted = refused == Some("CHAT_ENCRYPTED");
-        // Anything else leaves the draft, for the next try.
-        if encrypted
-            || matches!(outcome, SendOutcome::Delivered { .. })
-            || refused == Some("DM_BLOCKED")
-        {
+        // Anything else leaves the draft, for the next try; a delivery drops it as the send
+        // settles.
+        if self.session_is(session) && (encrypted || refused == Some("DM_BLOCKED")) {
             self.dm_answered(&nonce, encrypted);
+            let home = self.read(|state| state.thread_home(&conversation));
+            if encrypted
+                && let Conversation::DirectMessage { id } = home.as_ref().unwrap_or(&conversation)
+            {
+                self.dm_refused(id);
+            }
         }
         self.write(|state, now| {
             if let Some(send) = state.sends.get_mut(&nonce) {

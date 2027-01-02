@@ -659,10 +659,11 @@ impl Core {
             .services()
             .ok_or_else(|| unavailable("capturing a replay"))?;
         let body = self.capture_body(&request)?;
+        let session = self.read(|state| state.session_epoch);
         let clip = match self
             .replay_request(wait, || async {
                 // Asked at each attempt, the one after a busy wait too.
-                if let Err(refused) = self.allow_clip(&request.destination).await {
+                if let Err(refused) = self.allow_clip(&request.destination, session).await {
                     return Ok(Err(refused));
                 }
                 let capture = services
@@ -710,7 +711,7 @@ impl Core {
         let body = self.capture_body(&request)?;
         let session = self.read(|state| state.session_epoch);
         let with_snapshot = body.snapshot_id.is_some();
-        self.allow_clip(&request.destination).await?;
+        self.allow_clip(&request.destination, session).await?;
         let job = match services
             .backend
             .livekit_controller_capture_replay_async(body)
@@ -910,12 +911,25 @@ impl Core {
     }
 
     /// Whether a clip may go where it is to now: none goes into an encrypted chat.
-    pub(crate) async fn allow_clip(&self, destination: &ClipDestination) -> Result<(), CoreError> {
+    pub(crate) async fn allow_clip(
+        &self,
+        destination: &ClipDestination,
+        session: u64,
+    ) -> Result<(), CoreError> {
         match destination {
             ClipDestination::Dm { dm_group_id } => {
-                self.guard_dm(dm_group_id, words::CLIPS_NOT_ENCRYPTED).await
+                self.guard_dm(dm_group_id, words::CLIPS_NOT_ENCRYPTED, session)
+                    .await
             }
-            ClipDestination::Library | ClipDestination::Channel { .. } => Ok(()),
+            ClipDestination::Library | ClipDestination::Channel { .. } => {
+                if self.session_is(session) {
+                    Ok(())
+                } else {
+                    Err(CoreError::Cancelled {
+                        what: "sharing a clip".into(),
+                    })
+                }
+            }
         }
     }
 
@@ -928,6 +942,7 @@ impl Core {
         let services = self
             .services()
             .ok_or_else(|| unavailable("sharing a clip"))?;
+        let session = self.read(|state| state.session_epoch);
         let body = match &destination {
             ClipDestination::Library => {
                 return Err(CoreError::Failed {
@@ -945,7 +960,7 @@ impl Core {
                 target_direct_message_group_id: Some(uuid(dm_group_id, "the DM")?),
             },
         };
-        self.allow_clip(&destination).await?;
+        self.allow_clip(&destination, session).await?;
         self.clip_change(
             &clip_id,
             services

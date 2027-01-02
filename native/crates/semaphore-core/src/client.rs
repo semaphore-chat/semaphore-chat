@@ -52,6 +52,8 @@ pub struct Services {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Effect {
     FetchQuery(QueryKey),
+    /// A DM send is over: the encryption rules drop what they keep of it.
+    DmDone(String),
     /// Tell the engine the call's channel changed its bitrate.
     ChannelBitrate,
     /// A join went ahead without its channel's bitrate: read it for the running call.
@@ -913,6 +915,12 @@ impl Core {
         })
     }
 
+    /// Chats whose next send may have to wait its turn. For tests.
+    #[doc(hidden)]
+    pub fn held_send_turns(&self) -> usize {
+        self.read(|state| state.send_turns.len())
+    }
+
     /// A row cap of its own for an open conversation. For tests.
     #[doc(hidden)]
     pub fn limit_rows(&self, conversation: &Conversation, cap: usize) {
@@ -1123,6 +1131,7 @@ impl Core {
                 self.send_read_mark(conversation, message_id).await
             }
             Effect::Send(nonce) => self.run_send(nonce).await,
+            Effect::DmDone(id) => self.dm_answered(&id, false),
             Effect::LeavePresence(channel_id) => self.leave_presence(channel_id).await,
             Effect::ChannelBitrate => self.send_channel_bitrate(),
             Effect::ReadChannelBitrate => self.read_channel_bitrate().await,

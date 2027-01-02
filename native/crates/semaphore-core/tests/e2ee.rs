@@ -75,6 +75,8 @@ struct Store {
     prompt: Arc<watch::Sender<bool>>,
     /// While true, writing the secret does not end.
     slow_write: Arc<watch::Sender<bool>>,
+    /// While true, writing the file does not end.
+    slow_file: Arc<watch::Sender<bool>>,
 }
 
 impl Store {
@@ -84,6 +86,7 @@ impl Store {
             journal: server.journal.clone(),
             prompt: Arc::new(watch::Sender::new(false)),
             slow_write: Arc::new(watch::Sender::new(false)),
+            slow_file: Arc::new(watch::Sender::new(false)),
         }
     }
 
@@ -173,6 +176,8 @@ impl E2eeAccountStore for Opened {
 
     async fn write_file(&self, text: String, expect: Option<u64>) -> Result<(), StoreError> {
         let status = status_of(&text);
+        let mut slow = self.store.slow_file.subscribe();
+        let _ = slow.wait_for(|slow| !slow).await;
         {
             let mut disk = self.store.disk();
             if status == "removed"
@@ -320,6 +325,7 @@ impl Phone {
         rig.backend
             .w3
             .answer("sign_in_methods", methods(true, true));
+        rig.backend.w3.answer("profile", user_json(user));
         // Signed in and connected, the rooms not joined: repair, which comes once per joined
         // connection, then runs only where a test reconnects.
         rig.core

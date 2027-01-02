@@ -18,7 +18,7 @@ use crate::cache::keys;
 use crate::client::{Core, Services, State, user_view};
 use crate::dm_post;
 use crate::e2ee::chat::opened::Content;
-use crate::e2ee::chat::way::{Need, SETTLE, Sending};
+use crate::e2ee::chat::way::{SETTLE, Sending};
 use crate::e2ee::words;
 use crate::model::{
     ChannelModeration, ChannelModerationView, Conversation, LoadState, MentionKind, MessageDraft,
@@ -409,6 +409,39 @@ fn draft_kind(kind: &str) -> Option<MentionKind> {
 }
 
 impl State {
+    /// Where a message is: by the windows and threads it is shown in, then by its own fields.
+    /// Where they disagree it is the DM's.
+    pub(crate) fn home_of(&self, id: &str) -> Option<Conversation> {
+        self.home_within(id, true)
+    }
+
+    /// `threads`: whether a thread it is shown in is followed to its parent.
+    fn home_within(&self, id: &str, threads: bool) -> Option<Conversation> {
+        let shown: Vec<Conversation> = self
+            .windows
+            .iter()
+            .filter(|(_, window)| window.find(id).is_some())
+            .filter_map(|(conversation, _)| match conversation {
+                Conversation::Thread { parent_message_id } => threads
+                    .then(|| self.home_within(parent_message_id, false))
+                    .flatten(),
+                other => Some(other.clone()),
+            })
+            .collect();
+        let dto = self.find_message(id);
+        let dm = |id: String| Conversation::DirectMessage { id };
+        let channel = |id: String| Conversation::Channel { id };
+        let own = dto.as_ref().and_then(|dto| {
+            let by_chat = dto.direct_message_group_id.clone().map(dm);
+            by_chat.or_else(|| dto.channel_id.clone().map(channel))
+        });
+        let mut said = shown.into_iter().chain(own).peekable();
+        let first = said.peek().cloned();
+        said.find(|home| matches!(home, Conversation::DirectMessage { .. }))
+            .or(first)
+            .or_else(|| self.reading.thread_channels.get(id).cloned().map(channel))
+    }
+
     /// A message as loaded anywhere: a window, or a channel's pins.
     pub(crate) fn find_message(&self, id: &str) -> Option<MessageDto> {
         self.windows
@@ -1071,7 +1104,7 @@ impl Core {
                 .map_err(|error| failed(format!("the edit can't be sent: {error}")))?;
         let shown_spans: Vec<wire::SpanDto> = serde_json::from_value(Value::Array(spans))
             .map_err(|error| failed(format!("the edit can't be shown: {error}")))?;
-        let (change, home, drawn) = self.write(|state, now| {
+        let (session, change, home, drawn) = self.write(|state, now| {
             let current = state
                 .find_message(&message_id)
                 .ok_or_else(|| failed("that message isn't loaded"))?;
@@ -1086,10 +1119,8 @@ impl Core {
                 return Err(failed(words::FAILED));
             }
             // A message that says nothing of where it is has itself read for that.
-            let home = current
-                .direct_message_group_id
-                .clone()
-                .map(|id| Conversation::DirectMessage { id })
+            let home = state
+                .home_of(&message_id)
                 .or_else(|| message_conversation(&current))
                 .unwrap_or_else(|| Conversation::Thread {
                     parent_message_id: message_id.clone(),
@@ -1098,6 +1129,7 @@ impl Core {
                 Conversation::DirectMessage { id } => state.e2ee.drawn(id).cloned(),
                 _ => None,
             };
+            let session = state.session_epoch;
             let mut shown = current.clone();
             shown.spans = shown_spans.clone();
             shown.edited_at = Some(timestamp(now));
@@ -1120,7 +1152,7 @@ impl Core {
                     shown: edit_fields(&shown),
                 },
             );
-            Ok((change, home, drawn))
+            Ok((session, change, home, drawn))
         })?;
         let body = wire::UpdateMessageDto {
             // Absent leaves the attachments as they are on the server, files that finished
@@ -1135,7 +1167,13 @@ impl Core {
         };
         let restarts = drawn.map(|seen| seen.restarts).unwrap_or_default();
         let result = self
-            .post_edit(services, &home, restarts, message_id.clone(), body)
+            .post_edit(
+                services,
+                &home,
+                (session, restarts),
+                message_id.clone(),
+                body,
+            )
             .await;
         self.write(|state, _| {
             let Some(pending) = state.actions.pending_edits.get_mut(&message_id) else {
@@ -1166,6 +1204,7 @@ impl Core {
                 _ => state.edit_everywhere(&message_id, |_| {}),
             }
         });
+        self.same_session(session)?;
         result.map(|_| ())
     }
 
@@ -1175,7 +1214,7 @@ impl Core {
         &self,
         services: &Services,
         home: &Conversation,
-        restarts: BTreeMap<String, u64>,
+        (session, restarts): (u64, BTreeMap<String, u64>),
         message_id: String,
         body: wire::UpdateMessageDto,
     ) -> Result<wire::MessageDto, CoreError> {
@@ -1185,6 +1224,7 @@ impl Core {
             bound: false,
             restarts,
             retry: false,
+            session,
         };
         let not_sent = || failed(words::COULD_NOT_SEND);
         let (services, id) = (services.clone(), try_id.clone());
@@ -1192,14 +1232,25 @@ impl Core {
             Box::pin(async move { dm_post::edit(&services, leave, &id, message_id, body).await })
         });
         let until = Instant::now() + SETTLE;
-        let request = self.through(home, sending, until, post).await;
-        let result = request.map_err(|_| not_sent())?.await;
-        let encrypted = matches!(&result, Err(error) if error.code.as_str() == "CHAT_ENCRYPTED");
-        if encrypted {
-            self.dm_answered(&try_id, true);
+        let through = self.through(home, sending, until, post);
+        let result = match self.while_session(session, through).await {
+            Some(Ok(request)) => Some(request.await),
+            _ => None,
+        };
+        let encrypted =
+            matches!(&result, Some(Err(error)) if error.code.as_str() == "CHAT_ENCRYPTED");
+        if self.session_is(session) {
+            if encrypted {
+                self.dm_answered(&try_id, true);
+                let thread = self.read(|state| state.thread_home(home));
+                if let Conversation::DirectMessage { id } = thread.as_ref().unwrap_or(home) {
+                    self.dm_refused(id);
+                }
+            }
+            // The try is over, whatever came of it.
+            self.dm_answered(&try_id, false);
         }
-        // The try is over, whatever came of it.
-        self.dm_answered(&try_id, false);
+        let result = result.ok_or_else(not_sent)?;
         result.map_err(|error| {
             if encrypted {
                 not_sent()
@@ -1210,9 +1261,17 @@ impl Core {
     }
 
     /// [`Core::guard_dm`] for something on a message, which is read if it isn't loaded.
-    async fn guard_message(&self, message_id: &str, words: &str) -> Result<(), CoreError> {
-        if self.dm_need() == Need::None {
-            return Ok(());
+    async fn guard_message(
+        &self,
+        message_id: &str,
+        words: &str,
+        session: u64,
+    ) -> Result<(), CoreError> {
+        if self.dms_open() {
+            return self.same_session(session);
+        }
+        if let Some(home) = self.read(|state| state.home_of(message_id)) {
+            return self.guard_conversation(&home, words, session).await;
         }
         let dto = match self.read(|state| state.find_message(message_id)) {
             Some(dto) => dto,
@@ -1232,7 +1291,7 @@ impl Core {
             .map(|id| Conversation::DirectMessage { id })
             .or_else(|| message_conversation(&dto))
         {
-            Some(conversation) => self.guard_conversation(&conversation, words).await,
+            Some(conversation) => self.guard_conversation(&conversation, words, session).await,
             None => Err(failed(words::COULD_NOT_SEND)),
         }
     }
@@ -1749,7 +1808,10 @@ impl Core {
         };
         // Taking a reaction back is free whatever the chat is now.
         let allowed = match add {
-            true => self.guard_message(&message_id, words::CANT_REACT).await,
+            true => {
+                self.guard_message(&message_id, words::CANT_REACT, epoch)
+                    .await
+            }
             false => Ok(()),
         };
         let result = match allowed {

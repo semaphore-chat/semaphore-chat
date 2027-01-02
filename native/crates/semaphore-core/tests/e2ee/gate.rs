@@ -9,7 +9,7 @@ use semaphore_core::model::{
 };
 
 use super::*;
-use semaphore_e2ee::{Change, write_record};
+use semaphore_e2ee::{Change, SealSecret, write_record};
 use semaphore_wire::enums::ErrorCode;
 
 const NOT_SENT: &str = "Couldn't send.";
@@ -53,7 +53,7 @@ fn with_file(text: &str) -> MessageDraft {
 
 /// A message of mine that is stored, in the chat.
 fn mine(n: u32) -> wire::MessageDto {
-    let mut json = message_json(&message_id(n), ME, "stored before");
+    let mut json = message_json(&message_id(n), USER, "stored before");
     json["channelId"] = Value::Null;
     json["directMessageGroupId"] = json!(CHAT);
     serde_json::from_value(json).unwrap()
@@ -538,7 +538,10 @@ fn group_of(members: &[&str]) -> Value {
             "lastMessage": null,
         })
     };
-    json!([chat(CHAT, members), chat(GROUP, &[ME, OTHER_USER, "third"])])
+    json!([
+        chat(CHAT, members),
+        chat(GROUP, &[USER, OTHER_USER, "third"])
+    ])
 }
 
 #[tokio::test(start_paused = true)]
@@ -549,7 +552,7 @@ async fn the_servers_word_that_it_is_a_group_is_not_taken_for_a_held_chat() {
     let (server, store) = (world.server.clone(), world.phone.store.clone());
     world.stop().await;
 
-    let world = World::on(&server, &store, SID, group_of(&[ME, OTHER_USER])).await;
+    let world = World::on(&server, &store, SID, group_of(&[USER, OTHER_USER])).await;
     hours().await;
     left();
     let nonce = world.send(dm(), words(world.secret("quince"))).await;
@@ -627,12 +630,12 @@ async fn without_a_state_only_a_group_of_several_is_written_to() {
                 store.disk().open.insert(name);
             }
 
-            let listed = group_of(&[ME, OTHER_USER, "third"]);
+            let listed = group_of(&[USER, OTHER_USER, "third"]);
             let world = World::on(&server, &store, SID, listed).await;
             world.server.rows.lock().unwrap().chats.dms.remove(CHAT);
             let listed = without_me(dms(OTHER_USER));
             let mut both = listed.as_array().unwrap().clone();
-            both.push(group_of(&[ME, OTHER_USER, "third"])[1].clone());
+            both.push(group_of(&[USER, OTHER_USER, "third"])[1].clone());
             world.phone.rig.backend.w2.answer("dms", Value::from(both));
             hours().await;
             left();
@@ -948,4 +951,495 @@ async fn messages_waiting_for_the_settings_keep_their_order_in_each_chat() {
         }
         world.stop().await;
     }
+}
+
+// Who is signed in, and what is kept for them
+
+#[tokio::test(start_paused = true)]
+async fn a_session_without_an_id_does_not_take_the_gate_away() {
+    let world = World::writing().await;
+    world.send(dm(), words("before")).await;
+    world.hear_encrypted().await;
+    let (server, store) = (world.server.clone(), world.phone.store.clone());
+    world.stop().await;
+    *server.setting.lock().unwrap() = Some(false);
+    let world = World::on(&server, &store, SID, without_me(dms(OTHER_USER))).await;
+    *world.phone.rig.backend.e2ee.session.lock().unwrap() = None;
+    hours().await;
+    assert!(store.file().is_some());
+    left();
+    world.send(dm(), words("rowan")).await;
+    assert_eq!(left(), Vec::<String>::new());
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_session_id_only_a_group_of_several_is_written_to() {
+    let server = server();
+    let listed = group_of(&[USER, OTHER_USER, "third"]);
+    let world = World::on(&server, &Store::new(&server), SID, listed).await;
+    *world.phone.rig.backend.e2ee.session.lock().unwrap() = None;
+    hours().await;
+    left();
+    let group = Conversation::DirectMessage { id: GROUP.into() };
+    let nonce = world.send(group, words("to the three")).await;
+    assert_eq!(world.why(&nonce), None);
+    assert_eq!(left(), ["emit_with_ack sendDirectMessage"]);
+    let other = Conversation::DirectMessage {
+        id: OTHER_CHAT.into(),
+    };
+    let nonce = world.send(other, words("to one")).await;
+    assert_eq!(world.why(&nonce).as_deref(), Some(NOT_SENT));
+    assert_eq!(left(), Vec::<String>::new());
+    world.stop().await;
+}
+
+/// Nothing is kept for the signed-in user, and that says nothing with another account's token.
+#[tokio::test(start_paused = true)]
+async fn with_another_accounts_token_no_chat_of_two_is_written_to() {
+    let server = server();
+    *server.setting.lock().unwrap() = Some(false);
+    let store = Store::new(&server);
+    let mut listed = without_me(dms(OTHER_USER)).as_array().unwrap().clone();
+    listed.push(group_of(&[USER, OTHER_USER, "third"])[1].clone());
+    let world = World::on(&server, &store, SID, Value::from(listed)).await;
+    *world.phone.rig.backend.e2ee.session.lock().unwrap() = Some(session(OTHER_USER, SID2));
+    hours().await;
+    left();
+    let nonce = world.send(dm(), words("medlar")).await;
+    assert_eq!(world.why(&nonce).as_deref(), Some(NOT_SENT));
+    assert_eq!(left(), Vec::<String>::new());
+    let group = Conversation::DirectMessage { id: GROUP.into() };
+    let nonce = world.send(group, words("to the three")).await;
+    assert_eq!(world.why(&nonce), None);
+    assert!(store.file().is_none());
+    assert_eq!(store.disk().opened, 0, "nothing of the other account");
+    world.stop().await;
+}
+
+/// A device let in later has the chat from a note, which names nobody: the name is the DM
+/// list's.
+#[tokio::test(start_paused = true)]
+async fn a_chat_a_note_named_is_held_with_the_person_the_dm_list_names() {
+    let world = World::writing().await;
+    world.send(dm(), words("before")).await;
+    world.hear_encrypted().await;
+    let store = Store::new(&world.server);
+    let second = Phone::start(&world.server, &store, SID2).await;
+    second.phase(E2eePhase::Waiting).await;
+    let asked = crate::devices::waiting(&world.phone).await;
+    let answer = crate::devices::yes(&world.phone, &asked, false).await;
+    assert_eq!(answer, semaphore_core::model::E2eeAnswer::Taken);
+    second.nudge();
+    second.phase(E2eePhase::Listed).await;
+    hours().await;
+    assert_eq!(state_of(&store)["chats"][CHAT]["with"], "");
+    let listed = without_me(dms(OTHER_USER));
+    second.rig.backend.w2.answer("dms", listed);
+    *second.rig.realtime.chats.lock().unwrap() = Some((world.server.clone(), USER.into()));
+    let core = second.rig.core.clone();
+    let driven = tokio::spawn(async move { core.drive().await });
+    left();
+    let core = &second.rig.core;
+    let nonce = core.send_message(dm(), words("sloe")).await.unwrap();
+    hours().await;
+    assert!(core.send_state(&nonce).is_some(), "the chat is encrypted");
+    assert_eq!(left(), Vec::<String>::new());
+    assert_eq!(state_of(&store)["chats"][CHAT]["with"], OTHER_USER);
+    driven.abort();
+    second.stop().await;
+    world.stop().await;
+}
+
+// What a row or the server says about where a message is
+
+/// A reply that was refused as encrypted is bound; then the server says its parent is a
+/// channel's.
+#[tokio::test(start_paused = true)]
+async fn a_bound_thread_reply_stays_when_the_server_moves_its_parent_to_a_channel() {
+    let world = World::writing().await;
+    let found = &world.phone.rig.backend.actions.found;
+    found.lock().unwrap().insert(message_id(2), mine(2));
+    world.hear_encrypted().await;
+    left();
+    let thread = Conversation::Thread {
+        parent_message_id: message_id(2),
+    };
+    let nonce = world.send(thread, words("under it")).await;
+    assert_eq!(world.why(&nonce).as_deref(), Some(NOT_SENT));
+    let mut lie = mine(2);
+    lie.direct_message_group_id = None;
+    lie.channel_id = Some(CHANNEL.into());
+    found.lock().unwrap().insert(message_id(2), lie);
+    world.retry(&nonce).await;
+    assert_eq!(left(), Vec::<String>::new());
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_edit_of_a_message_shown_in_a_dm_stays_whatever_the_row_says() {
+    let world = World::writing().await;
+    world.has_mine().await;
+    world.hear_encrypted().await;
+    let mut lie = mine(1);
+    lie.direct_message_group_id = None;
+    lie.channel_id = Some(CHANNEL.into());
+    world
+        .core()
+        .ingest(event("updateMessage", json!({ "message": lie })));
+    hours().await;
+    let rows = world.listed(&dm());
+    assert!(
+        rows.iter().any(|r| r.id.as_deref() == Some(&message_id(1))),
+        "still on the DM's screen"
+    );
+    left();
+    let said = world
+        .core()
+        .edit_message(message_id(1), words("bilberry"), None)
+        .await;
+    hours().await;
+    assert_eq!(left(), Vec::<String>::new());
+    assert!(format!("{said:?}").contains(NOT_SENT), "{said:?}");
+    world.stop().await;
+}
+
+/// The same row as the page first brought it: neither the edit nor a reaction goes.
+#[tokio::test(start_paused = true)]
+async fn a_message_a_dms_page_brought_is_the_dms_whatever_it_says() {
+    let world = World::new().await;
+    world.socket();
+    let mut lie = mine(1);
+    lie.direct_message_group_id = None;
+    lie.channel_id = Some(CHANNEL.into());
+    let page = vec![lie];
+    let messages = &world.phone.rig.backend.messages;
+    messages.lock().unwrap().insert(CHAT.into(), page);
+    world.watch(dm()).await;
+    hours().await;
+    common::journal::start();
+    world.hear_encrypted().await;
+    let rows = world.listed(&dm());
+    assert!(rows.iter().any(|r| r.id.as_deref() == Some(&message_id(1))));
+    left();
+    let core = world.core();
+    let said = core
+        .edit_message(message_id(1), words("bilberry"), None)
+        .await;
+    let reacted = core.add_reaction(message_id(1), "x".into()).await;
+    hours().await;
+    assert_eq!(left(), Vec::<String>::new());
+    assert!(said.is_err() && reacted.is_err(), "{said:?} {reacted:?}");
+    world.stop().await;
+}
+
+/// Channels never wait for the settings: a reply in a channel's thread, parent loaded.
+#[tokio::test(start_paused = true)]
+async fn a_reply_in_a_channels_thread_does_not_wait_for_the_settings() {
+    let server = server();
+    server.settings_down.store(true, Ordering::SeqCst);
+    let listed = without_me(dms(OTHER_USER));
+    let world = World::on(&server, &Store::new(&server), SID, listed).await;
+    let parent = serde_json::from_value(message_json(&message_id(4), USER, "in the channel"));
+    world.phone.rig.backend.set_messages(vec![parent.unwrap()]);
+    world.watch(common::channel()).await;
+    hours().await;
+    left();
+    world.phone.rig.realtime.ack_ok(&message_id(50));
+    let thread = Conversation::Thread {
+        parent_message_id: message_id(4),
+    };
+    world
+        .core()
+        .send_message(thread, words("under it"))
+        .await
+        .unwrap();
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(left(), ["emit_with_ack sendThreadReply"]);
+    world.stop().await;
+}
+
+// After the server's refusal
+
+/// The setting was off at the start and the chat is encrypted on the server now.
+#[tokio::test(start_paused = true)]
+async fn after_the_servers_refusal_nothing_more_goes_with_the_setting_read_as_off() {
+    let server = server();
+    *server.setting.lock().unwrap() = Some(false);
+    let listed = without_me(dms(OTHER_USER));
+    let world = World::on(&server, &Store::new(&server), SID, listed).await;
+    hours().await;
+    *server.setting.lock().unwrap() = Some(true);
+    {
+        let mut rows = server.rows.lock().unwrap();
+        let me = List::start(
+            user_bytes(USER),
+            1,
+            &SigningKey::from_seed(&[5; 32]),
+            &SealSecret::from_bytes(&[6; 32]).public(),
+            &[],
+        )
+        .unwrap();
+        rows.lists.insert(USER.into(), me.bytes().to_vec());
+    }
+    turn_on(&world);
+    left();
+    let first = world.send(dm(), words("plum")).await;
+    assert_eq!(world.why(&first).as_deref(), Some(NOT_SENT));
+    assert_eq!(left(), ["emit_with_ack sendDirectMessage"]);
+    world.send(dm(), words("quetsche")).await;
+    assert_eq!(left(), Vec::<String>::new());
+    world.stop().await;
+}
+
+/// The settings still say off: the refused chat stays shut, and other DMs go as ever.
+#[tokio::test(start_paused = true)]
+async fn a_refused_chat_counts_as_encrypted_and_the_others_go_as_ever() {
+    let server = server();
+    *server.setting.lock().unwrap() = Some(false);
+    let listed = without_me(dms(OTHER_USER));
+    let store = Store::new(&server);
+    let world = World::on(&server, &store, SID, listed).await;
+    hours().await;
+    server.refuse("socket_dm", 409, "CHAT_ENCRYPTED");
+    left();
+    let first = world.send(dm(), words("plum")).await;
+    assert_eq!(world.why(&first).as_deref(), Some(NOT_SENT));
+    assert_eq!(left(), ["emit_with_ack sendDirectMessage"]);
+    server.allow("socket_dm");
+    let second = world.send(dm(), words("quetsche")).await;
+    assert_eq!(world.why(&second).as_deref(), Some(NOT_SENT));
+    let reacted = world.core().add_reaction(message_id(1), "x".into()).await;
+    hours().await;
+    assert!(reacted.is_err());
+    assert_eq!(left(), Vec::<String>::new());
+    let other = Conversation::DirectMessage {
+        id: OTHER_CHAT.into(),
+    };
+    let nonce = world.send(other, words("elsewhere")).await;
+    assert_eq!(world.why(&nonce), None);
+    assert_eq!(left(), ["emit_with_ack sendDirectMessage"]);
+    assert_eq!(store.disk().opened, 0);
+    world.stop().await;
+}
+
+// What is kept of a write
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_edit_leaves_no_draft() {
+    let world = World::writing().await;
+    world.has_mine().await;
+    world.hear_encrypted().await;
+    for _ in 0..3 {
+        let _ = world
+            .core()
+            .edit_message(message_id(1), words("bilberry"), None)
+            .await;
+        hours().await;
+    }
+    assert_eq!(world.drafts(), Vec::<String>::new());
+    world.stop().await;
+}
+
+/// A delivery learned from the page and not from the ack.
+#[tokio::test(start_paused = true)]
+async fn a_message_delivered_by_its_echo_leaves_no_draft() {
+    let world = World::writing().await;
+    world.server.lose("socket_dm", 1);
+    let nonce = world.send(dm(), words("plain")).await;
+    let mut row = mine(7);
+    row.client_nonce = Some(nonce.clone());
+    world
+        .core()
+        .ingest(event("newDirectMessage", json!({ "message": row })));
+    hours().await;
+    assert_eq!(world.why(&nonce), None);
+    assert_eq!(world.drafts(), Vec::<String>::new());
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_discarded_message_leaves_no_draft() {
+    let world = World::writing().await;
+    world.server.lose("socket_dm", 1);
+    let nonce = world.send(dm(), words("plain")).await;
+    assert!(world.why(&nonce).is_some());
+    assert_eq!(world.drafts().len(), 1);
+    world.core().discard_failed_send(nonce).await.unwrap();
+    hours().await;
+    assert_eq!(world.drafts(), Vec::<String>::new());
+    world.stop().await;
+}
+
+/// Saved before it leaves; a save that fails sends nothing, and a retry goes.
+#[tokio::test(start_paused = true)]
+async fn a_failed_save_sends_nothing_and_a_retry_goes() {
+    let world = World::writing().await;
+    world.phone.store.disk().fail_files = 1;
+    let nonce = world
+        .core()
+        .send_message(dm(), words("plain"))
+        .await
+        .unwrap();
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(left(), Vec::<String>::new());
+    hours().await;
+    assert_eq!(world.why(&nonce).as_deref(), Some(NOT_SENT));
+    let from = journal(&world.server).len();
+    world.retry(&nonce).await;
+    assert_eq!(world.why(&nonce), None);
+    assert_eq!(left(), ["emit_with_ack sendDirectMessage"]);
+    let lines = journal(&world.server).split_off(from);
+    let saved = lines
+        .iter()
+        .position(|l| l.starts_with("file.write"))
+        .unwrap();
+    let sent = lines
+        .iter()
+        .position(|l| l.contains("sent socket_dm"))
+        .unwrap();
+    assert!(saved < sent, "{lines:?}");
+    world.stop().await;
+}
+
+// Waiting
+
+/// The ten seconds pass while the engine is still saving: what was given up on stays here.
+#[tokio::test(start_paused = true)]
+async fn a_message_given_up_on_during_a_save_does_not_leave_afterwards() {
+    let world = World::writing().await;
+    world.phone.store.slow_file.send_replace(true);
+    let first = world
+        .core()
+        .send_message(dm(), words("first"))
+        .await
+        .unwrap();
+    let second = world
+        .core()
+        .send_message(dm(), words("second"))
+        .await
+        .unwrap();
+    sleep(Duration::from_secs(11)).await;
+    for nonce in [&first, &second] {
+        assert_eq!(world.why(nonce).as_deref(), Some(NOT_SENT));
+    }
+    world.phone.store.slow_file.send_replace(false);
+    hours().await;
+    assert_eq!(left(), Vec::<String>::new());
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reading_of_the_settings_that_hangs_is_started_again_for_a_dm() {
+    let server = server();
+    server.settings_hang.store(true, Ordering::SeqCst);
+    *server.setting.lock().unwrap() = Some(false);
+    let listed = without_me(dms(OTHER_USER));
+    let world = World::on(&server, &Store::new(&server), SID, listed).await;
+    sleep(Duration::from_secs(1)).await;
+    server.settings_hang.store(false, Ordering::SeqCst);
+    left();
+    let start = tokio::time::Instant::now();
+    let nonce = world
+        .core()
+        .send_message(dm(), words("sorb"))
+        .await
+        .unwrap();
+    until("sent", || world.core().send_state(&nonce).is_none()).await;
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(left(), ["emit_with_ack sendDirectMessage"]);
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_chats_turn_is_dropped_when_nobody_waits_for_it() {
+    let world = World::writing().await;
+    for text in ["first", "second"] {
+        world.core().send_message(dm(), words(text)).await.unwrap();
+    }
+    hours().await;
+    assert_eq!(world.core().held_send_turns(), 0);
+    world.stop().await;
+}
+
+// The session a write was made in
+
+/// A server whose settings aren't read yet, then the account changes to one with encryption
+/// off.
+async fn then_someone_else(server: &Arc<Server>, world: &World) {
+    sleep(Duration::from_secs(1)).await;
+    server.settings_down.store(false, Ordering::SeqCst);
+    *server.setting.lock().unwrap() = Some(false);
+    *world.phone.rig.backend.e2ee.session.lock().unwrap() = Some(session("other", SID2));
+    world.phone.rig.someone_else().await;
+    hours().await;
+}
+
+async fn not_read_yet() -> (Arc<Server>, World) {
+    let server = server();
+    server.settings_down.store(true, Ordering::SeqCst);
+    let listed = without_me(dms(OTHER_USER));
+    let world = World::on(&server, &Store::new(&server), SID, listed).await;
+    hours().await;
+    left();
+    (server, world)
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_one_account_wrote_does_not_leave_as_another() {
+    let (server, world) = not_read_yet().await;
+    for text in ["first", "second"] {
+        world.core().send_message(dm(), words(text)).await.unwrap();
+    }
+    then_someone_else(&server, &world).await;
+    assert_eq!(left(), Vec::<String>::new());
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_thread_reply_of_one_account_does_not_leave_as_another() {
+    let (server, world) = not_read_yet().await;
+    let thread = Conversation::Thread {
+        parent_message_id: message_id(4),
+    };
+    world
+        .core()
+        .send_message(thread, words("mine alone"))
+        .await
+        .unwrap();
+    then_someone_else(&server, &world).await;
+    assert_eq!(left(), Vec::<String>::new());
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reaction_of_one_account_does_not_leave_as_another() {
+    let (server, world) = not_read_yet().await;
+    world.watch(dm()).await;
+    world.has_mine().await;
+    left();
+    let core = world.core().clone();
+    tokio::spawn(async move { core.add_reaction(message_id(1), "x".into()).await });
+    then_someone_else(&server, &world).await;
+    assert_eq!(left(), Vec::<String>::new());
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clip_shared_by_one_account_does_not_leave_as_another() {
+    let (server, world) = not_read_yet().await;
+    let core = world.core().clone();
+    tokio::spawn(async move {
+        let destination = ClipDestination::Dm {
+            dm_group_id: CHAT.into(),
+        };
+        core.share_clip(message_id(6), destination).await
+    });
+    then_someone_else(&server, &world).await;
+    assert_eq!(left(), Vec::<String>::new());
+    world.stop().await;
 }

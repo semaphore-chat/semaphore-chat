@@ -46,6 +46,11 @@ fn unsupported_call() -> E2eeCallError {
 /// Part of [`Backend`](super::Backend). Defaults until a backend has them.
 #[async_trait]
 pub trait E2eeBackend: Send + Sync {
+    /// The signed-in server's canonical address, also where [`Self::e2ee_session`] has nothing.
+    fn e2ee_address(&self) -> Option<String> {
+        None
+    }
+
     /// The signed-in session's address, user, session id and generation, read together under
     /// one lock. `None` without a token, without the token's `sub` or `sid`, or when it doesn't
     /// parse.

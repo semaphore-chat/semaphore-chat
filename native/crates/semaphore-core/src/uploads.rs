@@ -176,20 +176,7 @@ impl State {
         let Conversation::Thread { parent_message_id } = conversation else {
             return None;
         };
-        let parent = self.find_message(parent_message_id);
-        let channel = |id| Conversation::Channel { id };
-        parent
-            .and_then(|parent| {
-                parent.channel_id.map(channel).or_else(|| {
-                    parent
-                        .direct_message_group_id
-                        .map(|id| Conversation::DirectMessage { id })
-                })
-            })
-            .or_else(|| {
-                let id = self.reading.thread_channels.get(parent_message_id)?;
-                Some(channel(id.clone()))
-            })
+        self.home_of(parent_message_id)
     }
 
     pub(crate) fn outgoing_view(&self) -> OutgoingView {
@@ -452,6 +439,7 @@ impl Core {
         };
         loop {
             let next = self.write(|state, _| {
+                let session = state.session_epoch;
                 let network = state.network_epoch;
                 let job = state.uploads.get_mut(&nonce)?;
                 let message_id = job.message_id.clone()?;
@@ -474,6 +462,7 @@ impl Core {
                     file.cancel = Some(cancel);
                 }
                 Some((
+                    session,
                     home,
                     message_id.clone(),
                     file.id,
@@ -489,13 +478,15 @@ impl Core {
                     file.uploaded,
                 ))
             });
-            let Some((home, message_id, file_id, total, upload, cancelled, uploaded)) = next else {
+            let Some((session, home, message_id, file_id, total, upload, cancelled, uploaded)) =
+                next
+            else {
                 return;
             };
             let file = match uploaded {
                 Some(file) => file,
                 None => {
-                    if let Err(refused) = self.allow_file(&home).await {
+                    if let Err(refused) = self.allow_file(&home, session).await {
                         self.refuse_file(&nonce, file_id, refused);
                         continue;
                     }
@@ -550,7 +541,7 @@ impl Core {
                     id
                 }
             };
-            if let Err(refused) = self.allow_file(&home).await {
+            if let Err(refused) = self.allow_file(&home, session).await {
                 self.refuse_file(&nonce, file_id, refused);
                 continue;
             }
@@ -606,8 +597,8 @@ impl Core {
     }
 
     /// Whether a file may go into `home` now.
-    async fn allow_file(&self, home: &Conversation) -> Result<(), CoreError> {
-        self.guard_conversation(home, words::FILE_CHAT_ENCRYPTED)
+    async fn allow_file(&self, home: &Conversation, session: u64) -> Result<(), CoreError> {
+        self.guard_conversation(home, words::FILE_CHAT_ENCRYPTED, session)
             .await
     }
 

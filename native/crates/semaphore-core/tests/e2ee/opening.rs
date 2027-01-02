@@ -250,7 +250,7 @@ pub(super) fn dms(with: &str) -> Value {
 /// The fake backend's signed-in user is "me", which is no DM member the engine knows.
 pub(super) fn without_me(mut chats: Value) -> Value {
     for chat in chats.as_array_mut().unwrap() {
-        chat["members"].as_array_mut().unwrap().remove(1);
+        chat["members"].as_array_mut().unwrap().remove(0);
     }
     chats
 }

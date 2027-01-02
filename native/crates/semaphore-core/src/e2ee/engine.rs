@@ -55,6 +55,8 @@ use crate::model::{
 const PAUSES: [u64; 6] = [1, 2, 5, 15, 60, 300];
 /// The longest one call to the server may take.
 const CALL_LIMIT: Duration = Duration::from_secs(45);
+/// For a reading of the server's setting while a DM waits for it.
+const WAITED_CALL_LIMIT: Duration = Duration::from_secs(4);
 /// The longest a sign-out under way is waited for once its session is gone.
 const LEAVE_LIMIT: Duration = Duration::from_secs(30);
 /// How long a removed device's session stays open for its removal from the list.
@@ -1920,8 +1922,9 @@ impl Core {
                 // engine is still the server's to say.
                 None if self.e2ee_signed_in() => {
                     let (setting, _read) = watch::channel((0, false));
+                    let epoch = self.read(|state| state.session_epoch);
                     tokio::select! {
-                        () = self.e2ee_setting(&backend, None, setting) => {}
+                        () = self.e2ee_setting(&backend, &store, epoch, setting) => {}
                         changed = signals.changed() => if changed.is_err() {
                             return;
                         },
@@ -2016,9 +2019,8 @@ impl Core {
                 state.e2ee.asks = Some(asks);
             }
         });
-        let who = Account::new(&key.session.address, &key.session.user);
         tokio::select! {
-            () = self.e2ee_setting(backend, Some((store, who)), setting) => {}
+            () = self.e2ee_setting(backend, store, key.epoch, setting) => {}
             () = self.e2ee_account(backend, store, key, ended, read, &mut asked) => {}
         }
     }
@@ -2036,22 +2038,37 @@ impl Core {
     async fn e2ee_setting(
         &self,
         backend: &Arc<dyn Backend>,
-        kept: Option<(&Arc<dyn E2eeStore>, Account)>,
+        store: &Arc<dyn E2eeStore>,
+        epoch: u64,
         setting: watch::Sender<(u64, bool)>,
     ) {
-        let epoch = self.read(|state| state.session_epoch);
-        // Anything but "no file" is a file.
-        let has_file = async || match &kept {
-            Some((store, who)) => !matches!(store.read_file(who).await, Ok(None)),
-            None => false,
+        // The file is the signed-in user's on this server, with or without a session id.
+        let address = || {
+            let session = backend.e2ee_session();
+            session
+                .map(|session| session.address)
+                .or_else(|| backend.e2ee_address())
         };
+        // Anything but "no file" is a file. With another account's token, or no name to look
+        // by, there is no telling that nothing is kept.
+        let has_file = async || {
+            let me = self.read(|state| state.me_id().to_owned());
+            let session = backend.e2ee_session();
+            if session.is_some_and(|session| session.user != me) {
+                return true;
+            }
+            let Some(address) = address() else {
+                return false;
+            };
+            let who = Account::new(&address, &me);
+            me.is_empty() || !matches!(store.read_file(&who).await, Ok(None))
+        };
+        let can_look = address().is_some();
         if matches!(self.dm_need(), Need::Unknown { .. }) {
             let known = if has_file().await {
                 Need::Engine
             } else {
-                Need::Unknown {
-                    no_file: kept.is_some(),
-                }
+                Need::Unknown { no_file: can_look }
             };
             self.e2ee_need(epoch, known);
         }
@@ -2065,23 +2082,37 @@ impl Core {
             let reconnects = counts.reconnects;
             let waited_for = std::mem::replace(&mut asked, counts.asked) != counts.asked;
             let suspended = self.read(|state| state.connection == ConnectionState::Suspended);
-            let new = read_at != Some(reconnects);
+            let new = read_at != Some((reconnects, counts.reread));
             if new {
                 retries = Retries::default();
             }
             let again = retries.0.contains_key(&RetryKey::Settings)
                 && (retries.due(RetryKey::Settings) || waited_for);
             if !suspended && (new || again) {
-                read_at = Some(reconnects);
+                read_at = Some((reconnects, counts.reread));
                 let call = backend.instance_controller_get_public_settings();
-                match timeout(CALL_LIMIT, call).await {
+                let mut waiting = self.read(|state| state.e2ee.waiting()).subscribe();
+                let hurried = async {
+                    let _ = waiting.wait_for(|waiting| *waiting > 0).await;
+                    tokio::time::sleep_until(began + WAITED_CALL_LIMIT).await;
+                };
+                let answer = tokio::select! {
+                    biased;
+                    answer = timeout(CALL_LIMIT, call) => answer,
+                    // A DM waits for this: it is asked anew.
+                    () = hurried => {
+                        read_at = None;
+                        continue;
+                    }
+                };
+                match answer {
                     Ok(Ok(settings)) => {
                         retries.done(RetryKey::Settings);
                         let on = settings.encrypted_dms == Some(true);
                         // A session without keys says nothing against one that had them.
                         let need = if on || has_file().await {
                             Some(Need::Engine)
-                        } else if kept.is_some() || matches!(self.dm_need(), Need::Unknown { .. }) {
+                        } else if can_look || matches!(self.dm_need(), Need::Unknown { .. }) {
                             Some(Need::None)
                         } else {
                             None

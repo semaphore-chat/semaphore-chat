@@ -19,7 +19,8 @@ use crate::e2ee::tap::Claim;
 
 /// What this device holds of a chat.
 pub(crate) struct Held {
-    /// The other person, if this device holds the chat.
+    pub held: bool,
+    /// The other person, if this device holds the chat and knows who that is.
     pub with: Option<String>,
     /// Whether this device can't tell yet if a chat it knows nothing of is encrypted.
     pub finishing_unknown: bool,
@@ -36,6 +37,8 @@ pub(crate) struct Written {
     /// Per member, how often they had started over on the screen it was written on.
     pub restarts: BTreeMap<String, u64>,
     pub retry: bool,
+    /// The session it was written in.
+    pub session: u64,
 }
 
 /// What is done with the rules' answer: with a leave, the request's first poll.
@@ -67,7 +70,15 @@ pub(crate) fn drawn(rules: &Rules) -> HashMap<String, Seen> {
         .chat_ids()
         .into_iter()
         .filter_map(|chat| {
-            let seen = rules.seen(&chat, &rules.chat(&chat)?.with);
+            let with = &rules.chat(&chat)?.with;
+            let mut seen = rules.seen(&chat, with);
+            // The other person isn't named here yet: whoever it turns out to be, their count
+            // is the one that was on the screen.
+            if with.is_empty() {
+                for user in rules.person_ids() {
+                    seen.restarts.extend(rules.seen(&chat, &user).restarts);
+                }
+            }
             Some((chat, seen))
         })
         .collect()
@@ -97,8 +108,12 @@ pub(crate) async fn serve(
     let rules = &device.state;
     match ask {
         Ask::Held { chat, reply } => {
+            let held = rules.chat(&chat);
             let _ = reply.send(Some(Held {
-                with: rules.chat(&chat).map(|held| held.with.clone()),
+                held: held.is_some(),
+                with: held
+                    .map(|held| held.with.clone())
+                    .filter(|with| !with.is_empty()),
                 finishing_unknown: rules.finishing_unknown(),
             }));
             Ok(None)
@@ -163,7 +178,7 @@ async fn write(
     claim: &Claim,
     go: Go,
 ) -> Result<Option<Device>, ExecuteError> {
-    if claim.given_up() || core.read(|state| state.session_epoch) != epoch {
+    if claim.given_up() || !core.session_is(epoch) || written.session != epoch {
         return Ok(None);
     }
     let Written {
@@ -173,6 +188,7 @@ async fn write(
         bound,
         mut restarts,
         retry,
+        session: _,
     } = written;
     let mut next = device.clone();
     // A draft from an earlier try says what was true then: it is written anew, with the

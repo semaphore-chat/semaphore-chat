@@ -16,7 +16,7 @@ pub mod store;
 mod tap;
 pub mod words;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
 
 use semaphore_e2ee::rules::Seen;
@@ -54,6 +54,11 @@ pub(crate) struct Signals {
     asks: Option<mpsc::UnboundedSender<Ask>>,
     /// What the screen of each chat this device holds is drawn with.
     drawn: HashMap<String, Seen>,
+    /// Chats the server refused a readable write to, until the session ends or the rules know
+    /// them.
+    refused: HashSet<String>,
+    /// How many DMs wait to learn how they have to go.
+    waiting: watch::Sender<usize>,
 }
 
 /// How often each thing happened.
@@ -67,6 +72,8 @@ pub(crate) struct Counts {
     retries: u64,
     /// A DM waits to learn how it has to go.
     asked: u64,
+    /// The server said something that makes its setting worth reading at once.
+    reread: u64,
 }
 
 impl Default for Signals {
@@ -85,6 +92,8 @@ impl Default for Signals {
             need: watch::Sender::new(Need::None),
             asks: None,
             drawn: HashMap::new(),
+            refused: HashSet::new(),
+            waiting: watch::Sender::new(0),
         }
     }
 }
@@ -109,6 +118,10 @@ impl Core {
         }
         self.write(|state, _| {
             if state.session_epoch == epoch {
+                state
+                    .e2ee
+                    .refused
+                    .retain(|chat| !drawn.get(chat).is_some_and(|seen| seen.encrypted));
                 state.e2ee.drawn = drawn;
                 state.bind_sends();
             }
@@ -117,19 +130,24 @@ impl Core {
 }
 
 impl State {
-    fn bind_sends(&mut self) {
+    /// Whether a write to `home` is one of an encrypted chat, as far as this device knows
+    /// without asking the rules.
+    pub(crate) fn counts_encrypted(&self, home: &crate::model::Conversation) -> bool {
+        matches!(home, crate::model::Conversation::DirectMessage { id }
+            if self.e2ee.refused.contains(id))
+    }
+
+    pub(crate) fn bind_sends(&mut self) {
         let bound: Vec<String> = self
             .sends
             .iter()
             .filter(|(_, send)| {
                 let conversation = &send.conversation;
                 let home = self.thread_home(conversation);
-                match home.as_ref().unwrap_or(conversation) {
-                    crate::model::Conversation::DirectMessage { id } => {
-                        self.e2ee.drawn(id).is_some_and(|seen| seen.encrypted)
-                    }
-                    _ => false,
-                }
+                let home = home.as_ref().unwrap_or(conversation);
+                self.counts_encrypted(home)
+                    || matches!(home, crate::model::Conversation::DirectMessage { id }
+                        if self.e2ee.drawn(id).is_some_and(|seen| seen.encrypted))
             })
             .map(|(nonce, _)| nonce.clone())
             .collect();
@@ -217,6 +235,29 @@ impl Signals {
         self.wake.send_modify(|counts| counts.asked += 1);
     }
 
+    pub(crate) fn signals(&self) -> watch::Receiver<Counts> {
+        self.wake.subscribe()
+    }
+
+    pub(crate) fn waiting(&self) -> watch::Sender<usize> {
+        self.waiting.clone()
+    }
+
+    pub(crate) fn any_refused(&self) -> bool {
+        !self.refused.is_empty()
+    }
+
+    /// See [`Self::refused`]. Where an engine runs, how DMs go is open again until the
+    /// setting is read.
+    pub(crate) fn refuse(&mut self, chat: &str) {
+        self.refused.insert(chat.to_owned());
+        if self.driven {
+            // Encryption was read as off, so nothing is kept.
+            self.set_need(Need::Unknown { no_file: true });
+            self.wake.send_modify(|counts| counts.reread += 1);
+        }
+    }
+
     pub(crate) fn asks(&self) -> Option<mpsc::UnboundedSender<Ask>> {
         self.asks.clone()
     }
@@ -233,6 +274,7 @@ impl Signals {
         }
         self.asks = None;
         self.drawn.clear();
+        self.refused.clear();
         *lock(&self.made) = None;
         self.take_expected();
         self.publish(E2eeView::default())
