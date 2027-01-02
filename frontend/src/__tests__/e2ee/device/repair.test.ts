@@ -174,6 +174,11 @@ describe('repair', () => {
     a.nudge();
     await settle();
     expect(server.count('missingKeys')).toBe(0);
+    // Connected, and my list not read since: something else wakes the engine
+    socket = 'early';
+    a.recordsChanged('chat');
+    await settle();
+    expect(server.count('missingKeys')).toBe(0);
     // Connected, and my list can't be read on it
     server.faults.set('me', Array.from({ length: 4 }, () => BROKEN));
     connect(a);
@@ -344,8 +349,8 @@ describe('repair', () => {
     });
     connect(a);
     await eventually(() => server.count('keys') === 1);
-    // Answered while repair's request is still out
-    expect(await a.signOut('check')).toEqual({ type: 'none' });
+    // Answered while repair's request is still out; this one changes nothing and cuts no call
+    expect(await a.startOver(null)).toEqual({ type: 'stale' });
     await eventually(() => sealedTo(b.id) === 2);
     expect([askedFor(b.id), server.count('postSeals')]).toEqual([2, 1]);
     held.open();
