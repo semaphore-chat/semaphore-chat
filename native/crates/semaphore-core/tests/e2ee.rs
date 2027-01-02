@@ -288,7 +288,15 @@ impl Phone {
         rig.backend
             .w3
             .answer("sign_in_methods", methods(true, true));
-        let rig = rig.signed_in().await;
+        // Signed in and connected, the rooms not joined: repair, which comes once per joined
+        // connection, then runs only where a test reconnects.
+        rig.core
+            .sign_in("http://server".into(), "me".into(), "pw".into())
+            .await
+            .unwrap();
+        rig.core.run_until_idle().await;
+        rig.core.ingest(connected());
+        rig.events.take();
         let (core, stores) = (rig.core.clone(), Arc::new(store.clone()));
         let engine = tokio::spawn(async move { core.drive_e2ee(stores).await });
         Self {

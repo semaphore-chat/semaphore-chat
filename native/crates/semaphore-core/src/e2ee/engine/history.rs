@@ -16,6 +16,10 @@
 //!
 //! The end of a page is stored only once its seals are. A page that brings nothing new is not
 //! asked for again at once: it waits out the pauses, and then for something new.
+//!
+//! Repair: once per connection, when nothing else is to do, each of my other app devices gets
+//! the seals it lacks of keys written while it was on my list, as the rules say. It needs no
+//! tap, covers one page, the newest, and stores nothing.
 
 use std::collections::HashSet;
 use std::num::NonZeroU64;
@@ -59,12 +63,17 @@ struct Goal {
     opener: Opener,
     /// The rules' task this carries out; where a task's page ended is stored.
     task: Option<u64>,
+    /// Nobody asked for this: only what the target could read when it was written goes to it.
+    repair: bool,
 }
 
 impl Goal {
     /// Without a task, this device serves itself: with the typed key, or with its earlier
     /// ones.
     fn retry_key(&self) -> RetryKey {
+        if self.repair {
+            return RetryKey::Repair;
+        }
         self.task.map_or(
             match self.opener {
                 Opener::Recovery => RetryKey::Reseal,
@@ -104,6 +113,24 @@ struct Work {
     empty: u32,
 }
 
+impl Work {
+    fn new(goal: Goal, mark: Option<(String, bool)>) -> Self {
+        let (before, missing) = match mark {
+            Some((before, missing)) => (Some(before), missing),
+            None => (None, false),
+        };
+        Self {
+            goal,
+            before,
+            page: None,
+            missing,
+            last: HashSet::new(),
+            restarts: 0,
+            empty: 0,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct History {
     work: Option<Work>,
@@ -111,6 +138,10 @@ pub(super) struct History {
     pub(super) asked: Option<Head>,
     /// Until when the server asked to be left alone. Nothing new shortens it.
     wait: Option<Instant>,
+    /// The connection `repaired` is about.
+    connection: u64,
+    /// The devices that had their page of repair on it.
+    repaired: HashSet<String>,
 }
 
 impl History {
@@ -194,6 +225,7 @@ impl Run<'_> {
                 target: device.state.own().device.clone(),
                 opener,
                 task: None,
+                repair: false,
             };
             (self.retries.due(goal.retry_key()) && self.serves(&goal.target, opener).is_some())
                 .then_some(goal)
@@ -203,6 +235,9 @@ impl Run<'_> {
     /// Whether the work still has its reason: its task, or for the earlier keys the file saying
     /// so.
     fn still_wanted(&self, goal: &Goal) -> bool {
+        if goal.repair {
+            return true;
+        }
         match (goal.task, goal.opener) {
             (Some(task), _) => self.has_task(task),
             (None, Opener::Mine) => self.device.as_ref().is_some_and(|held| held.reseal_old()),
@@ -223,8 +258,43 @@ impl Run<'_> {
                 target: device.clone(),
                 opener: Opener::Mine,
                 task: Some(task.id),
+                repair: false,
             };
             (self.retries.due(goal.retry_key()) && self.hand_over(device).is_some()).then_some(goal)
+        })
+    }
+
+    /// The next of my other app devices that has not had its repair on this connection. Only
+    /// once nothing is left that older keys are sent or brought back for.
+    fn repair_goal(&mut self) -> Option<Goal> {
+        // Counted when the socket has joined its rooms: none before the first.
+        let connection = self.signals.borrow().reconnects;
+        if self.history.connection != connection {
+            self.history.connection = connection;
+            self.history.repaired.clear();
+        }
+        let older = (device_todo(&self.device).iter())
+            .any(|task| matches!(task.action, Action::SealHistory { .. }));
+        // Not the typed recovery key's work: that may wait for the key for good.
+        let moving = self.device.as_ref().is_some_and(|held| held.reseal_old());
+        if connection == 0 || older || moving || !self.retries.due(RetryKey::Repair) {
+            return None;
+        }
+        let state = &self.device.as_ref()?.state;
+        let (own, user) = (&state.own().device, self.who.user());
+        let target = (self.own_list()?.active().iter())
+            .map(|entry| device_id_text(&entry.sign))
+            .find(|id| {
+                id != own
+                    && !self.history.repaired.contains(id)
+                    && state.is_app_device(user, id)
+                    && self.hand_over(id).is_some()
+            })?;
+        Some(Goal {
+            target,
+            opener: Opener::Mine,
+            task: None,
+            repair: true,
         })
     }
 
@@ -252,25 +322,19 @@ impl Run<'_> {
                         .device
                         .as_ref()
                         .and_then(|device| device.history_mark(&goal.target, goal.task?));
-                    let (before, missing) = match mark {
-                        Some((before, missing)) => (Some(before), missing),
-                        None => (None, false),
-                    };
-                    self.history.work = Some(Work {
-                        goal,
-                        before,
-                        page: None,
-                        missing,
-                        last: HashSet::new(),
-                        restarts: 0,
-                        empty: 0,
-                    });
+                    self.history.work = Some(Work::new(goal, mark));
                 }
                 None if stays => return false,
                 None => {
                     self.history.work = None;
                     self.ask_lacking();
-                    return false;
+                    if self.server.is_some() {
+                        return false;
+                    }
+                    let Some(goal) = self.repair_goal() else {
+                        return false;
+                    };
+                    self.history.work = Some(Work::new(goal, None));
                 }
             }
         }
@@ -512,6 +576,7 @@ impl Run<'_> {
             return;
         };
         let (target, opener) = (work.goal.target.clone(), work.goal.opener);
+        let repair = work.goal.repair;
         let secrets = self.openers(opener);
         let mut seals = Vec::new();
         let Some((list, head)) = self.serves(&target, opener) else {
@@ -532,7 +597,7 @@ impl Run<'_> {
         let asked = &asked[..asked.len().min(KEYS_PER_READ)];
         for (at, key) in keys.iter().enumerate() {
             if asked.contains(&key.ref_) {
-                seals.extend(self.seal_for(key, &secrets, list, &target));
+                seals.extend(self.seal_for(key, &secrets, list, &target, repair));
             }
             if at % GIVE_WAY_EVERY == GIVE_WAY_EVERY - 1 {
                 give_way().await;
@@ -598,6 +663,7 @@ impl Run<'_> {
         secrets: &[(String, SealSecret)],
         list: &List,
         target: &str,
+        repair: bool,
     ) -> Option<wire::EeKeyRefSealDto> {
         let header = Header::read_outer(&from_base64url(&key.header)?).ok()?;
         if base64url(header.key_ref().as_bytes()) != key.ref_ {
@@ -612,7 +678,12 @@ impl Run<'_> {
             hash: base64url(named.hash.as_bytes()),
         };
         let state = &self.device.as_ref()?.state;
-        if !state.may_hand_over(&named, target) {
+        let allowed = if repair {
+            state.may_repair(&named, target)
+        } else {
+            state.may_hand_over(&named, target)
+        };
+        if !allowed {
             return None;
         }
         let opened = secrets.iter().find_map(|(device, secret)| {
@@ -637,9 +708,15 @@ impl Run<'_> {
             return;
         };
         let (key, task) = (work.goal.retry_key(), work.goal.task);
+        let repair = work.goal.repair;
         let Some(page) = work.page.take() else {
             return;
         };
+        // One page: the rest is looked at on the next connection.
+        if repair {
+            self.older_done(None).await;
+            return;
+        }
         work.missing |= page.missing;
         let next = page.refs.last().cloned().filter(|_| page.full);
         let Some(last) = next else {
@@ -670,6 +747,11 @@ impl Run<'_> {
         let Some(work) = self.history.work.take() else {
             return;
         };
+        if work.goal.repair {
+            self.retries.done(RetryKey::Repair);
+            self.history.repaired.insert(work.goal.target);
+            return;
+        }
         match (task, work.goal.opener) {
             (_, Opener::Recovery) => return self.recovered(Some(work.missing)).await,
             (None, Opener::Mine) => return self.moved(work.missing).await,

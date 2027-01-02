@@ -94,6 +94,8 @@ enum RetryKey {
     Old,
     /// The sending keys that rows on screen want.
     Keys,
+    /// Seals another of my devices lacks, made without being asked.
+    Repair,
     /// The post of a recovery key whose answer is not known.
     Recovery,
     Task(u64),
