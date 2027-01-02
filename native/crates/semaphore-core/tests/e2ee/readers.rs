@@ -441,6 +441,10 @@ async fn only_an_open_message_has_a_draft_and_it_is_not_edited_unsealed() {
     assert_eq!(draft.text, "greengage");
     // Printed, as a log would, it says none of it.
     world.printed.lock().unwrap().push(format!("{draft:?}"));
+    // To core's own edit check the fake backend's user is "me": the row as that user's.
+    let mut mine = first.clone();
+    mine.author_id = Some("me".into());
+    world.take(&[&mine]).await;
     let changed = MessageDraft {
         text: "damson".into(),
         ..MessageDraft::default()

@@ -895,6 +895,28 @@ mod tests {
         });
     }
 
+    /// Nobody reads a deleted sealed message, whatever a server leaves in its row. A readable
+    /// removed one stays as it was sent, for those who may see it.
+    #[test]
+    fn a_deleted_sealed_message_has_no_text() {
+        let row = |channel: Option<&str>, sealed: Option<&str>| -> MessageDto {
+            serde_json::from_value(serde_json::json!({
+                "id": "m", "authorId": "them", "channelId": channel,
+                "directMessageGroupId": channel.is_none().then_some("chat"),
+                "sentAt": "2026-09-22T18:00:00.000Z", "deletedAt": "2026-09-22T19:00:00.000Z",
+                "spans": [{ "type": "PLAINTEXT", "text": "left in the row" }], "sealed": sealed,
+                "attachments": [], "reactions": [], "replyCount": 0, "pinned": false,
+            }))
+            .unwrap()
+        };
+        let chats = Chats::default();
+        let sealed = row(None, Some("AAAA"));
+        assert!(matches!(chats.content_of(&sealed), Content::Deleted));
+        for readable in [row(None, None), row(Some("channel"), None)] {
+            assert!(matches!(chats.content_of(&readable), Content::Plain(_)));
+        }
+    }
+
     #[test]
     fn what_the_chat_list_names_and_what_that_quotes_stay_open() {
         let core = Core::new(Arc::new(Quiet), Arc::new(Quiet));
