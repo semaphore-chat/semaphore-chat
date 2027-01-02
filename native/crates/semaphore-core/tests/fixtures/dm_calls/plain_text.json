@@ -1,0 +1,8 @@
+[
+{"step":"one-to-one DM"},
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-1>","directMessageGroupId":"00000000-0000-4000-8000-000000000001","spans":[{"text":"plain words, nothing else","type":"PLAINTEXT"}]}},
+{"step":"group DM"},
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-2>","directMessageGroupId":"00000000-0000-4000-8000-000000000002","spans":[{"text":"plain words, nothing else","type":"PLAINTEXT"}]}},
+{"step":"channel"},
+{"call":"emit_with_ack sendMessage","body":{"attachments":[],"channelId":"00000000-0000-4000-8000-000000000003","clientNonce":"<random-3>","spans":[{"text":"plain words, nothing else","type":"PLAINTEXT"}]}}
+]

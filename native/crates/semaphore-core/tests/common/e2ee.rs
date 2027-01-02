@@ -270,6 +270,7 @@ impl Server {
         work: impl FnOnce(&mut Rows) -> Result<T, E2eeCallError>,
     ) -> Result<T, E2eeCallError> {
         self.journal.lock().unwrap().push(format!("call {op}"));
+        super::journal::record(&format!("e2ee {op}"), &[], None);
         let past = self.hold_after.lock().unwrap().get(op).copied();
         if past.is_some_and(|past| self.count(op) > past) {
             self.hold(op);

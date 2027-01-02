@@ -4,6 +4,7 @@
 // W1: each part's fakes in a file of its own, so the two don't edit the same lines.
 mod actions;
 pub mod e2ee;
+pub mod journal;
 mod reading;
 pub mod w2;
 pub mod w3;
@@ -698,6 +699,7 @@ impl CommunitiesBackend for FakeBackend {
     async fn community_controller_find_all_mine(
         &self,
     ) -> BackendResult<Vec<wire::CommunityResponseDto>> {
+        journal::record("community_controller_find_all_mine", &[], None);
         self.community_requests.fetch_add(1, Ordering::SeqCst);
         if let Some(error) = self.communities_error.lock().unwrap().clone() {
             return Err(error);
@@ -713,6 +715,7 @@ impl CommunitiesBackend for FakeBackend {
         &self,
         _: String,
     ) -> BackendResult<Vec<wire::ChannelDto>> {
+        journal::record("channels_controller_find_all_for_community", &[], None);
         self.channel_requests.fetch_add(1, Ordering::SeqCst);
         let channels = self.channels.lock().unwrap().clone();
         let gate = self.channels_gate.lock().unwrap().take();
@@ -729,6 +732,11 @@ impl CommunitiesBackend for FakeBackend {
         &self,
         _: String,
     ) -> BackendResult<wire::CommunityChannelCapabilitiesDto> {
+        journal::record(
+            "channel_permissions_controller_get_my_community_channel_permissions",
+            &[],
+            None,
+        );
         self.capability_requests.fetch_add(1, Ordering::SeqCst);
         if let Some(error) = self.capabilities_error.lock().unwrap().clone() {
             return Err(error);
@@ -742,6 +750,7 @@ impl CommunitiesBackend for FakeBackend {
     async fn read_receipts_controller_get_unread_counts(
         &self,
     ) -> BackendResult<Vec<wire::UnreadCountDto>> {
+        journal::record("read_receipts_controller_get_unread_counts", &[], None);
         self.unread_requests.fetch_add(1, Ordering::SeqCst);
         // Answered from the counts as they were when the read came in, even if it's held.
         let counts = self.unread.lock().unwrap().clone();
@@ -760,6 +769,7 @@ impl CommunitiesBackend for FakeBackend {
         &self,
         id: String,
     ) -> BackendResult<wire::OnlineMembersDto> {
+        journal::record("membership_controller_find_online", &[], None);
         self.w5b.note(format!("online {id}"));
         // What the server held when asked, even if the answer is slow.
         let answer = self.online_members.lock().unwrap().clone();
@@ -777,6 +787,7 @@ impl CommunitiesBackend for FakeBackend {
         &self,
         id: String,
     ) -> BackendResult<wire::CommunityPresenceResponseDto> {
+        journal::record("presence_controller_get_community_presence", &[], None);
         self.w5b.note(format!("community_presence {id}"));
         if let Some(error) = self.community_presence_error.lock().unwrap().take() {
             return Err(error);
@@ -794,6 +805,7 @@ impl CommunitiesBackend for FakeBackend {
         limit: Option<i64>,
         token: Option<String>,
     ) -> BackendResult<wire::PaginatedMembershipsResponseDto> {
+        journal::record("membership_controller_find_viewers_for_channel", &[], None);
         let limit = limit.map(|n| n.to_string()).unwrap_or_default();
         let token = token.unwrap_or_default();
         self.w4.run("viewers", &[&channel_id, &limit, &token]).await
@@ -805,6 +817,7 @@ impl CommunitiesBackend for FakeBackend {
         limit: Option<i64>,
         token: Option<String>,
     ) -> BackendResult<wire::PaginatedMembershipsResponseDto> {
+        journal::record("membership_controller_find_all_for_community", &[], None);
         self.member_page_requests.fetch_add(1, Ordering::SeqCst);
         if *self.endless_member_pages.lock().unwrap() {
             // A real server takes time to answer; without a yield a client that loops on this
@@ -831,6 +844,7 @@ impl CommunitiesBackend for FakeBackend {
     async fn presence_controller_get_bulk_presence(
         &self,
     ) -> BackendResult<wire::BulkPresenceResponseDto> {
+        journal::record("presence_controller_get_bulk_presence", &[], None);
         self.bulk_presence_requests.fetch_add(1, Ordering::SeqCst);
         if let Some(error) = self.presence_error.lock().unwrap().clone() {
             return Err(error);
@@ -850,6 +864,7 @@ impl CommunitiesBackend for FakeBackend {
     async fn notifications_controller_get_unread_count(
         &self,
     ) -> BackendResult<wire::UnreadCountResponseDto> {
+        journal::record("notifications_controller_get_unread_count", &[], None);
         self.notification_requests.fetch_add(1, Ordering::SeqCst);
         // Answered from the count as it was when the read came in, even if it's held.
         let count = *self.notification_count.lock().unwrap();
@@ -866,6 +881,7 @@ impl CommunitiesBackend for FakeBackend {
         _: String,
         _: Option<i64>,
     ) -> BackendResult<Vec<wire::MembershipResponseDto>> {
+        journal::record("membership_controller_search_community_members", &[], None);
         self.member_search_requests.fetch_add(1, Ordering::SeqCst);
         if let Some(results) = self.member_search_results.lock().unwrap().clone() {
             return decoded(Value::Array(results));
@@ -880,6 +896,7 @@ impl CommunitiesBackend for FakeBackend {
         &self,
         _: String,
     ) -> BackendResult<Vec<wire::ChannelDto>> {
+        journal::record("channels_controller_get_mentionable_channels", &[], None);
         decoded(Value::Array(self.channels.lock().unwrap().clone()))
     }
 
@@ -887,6 +904,7 @@ impl CommunitiesBackend for FakeBackend {
         &self,
         _: String,
     ) -> BackendResult<Vec<wire::CustomEmojiDto>> {
+        journal::record("custom_emoji_controller_list_community_emojis", &[], None);
         self.emoji_requests.fetch_add(1, Ordering::SeqCst);
         decoded(Value::Array(self.emojis.lock().unwrap().clone()))
     }
@@ -901,6 +919,11 @@ impl MessagesBackend for FakeBackend {
         direction: Option<MessagePageDirection>,
         limit: Option<i64>,
     ) -> BackendResult<wire::PaginatedMessagesResponseDto> {
+        journal::record(
+            "messages_controller_find_all_for_channel",
+            &[&channel_id, token.as_deref().unwrap_or("-")],
+            None,
+        );
         self.page_requests.fetch_add(1, Ordering::SeqCst);
         // The snapshot is taken as the request arrives: the gate only delays the answer.
         let page = if direction == Some(MessagePageDirection::Newer) {
@@ -924,6 +947,11 @@ impl MessagesBackend for FakeBackend {
         message_id: String,
         limit: Option<i64>,
     ) -> BackendResult<wire::AnchoredMessagesResponseDto> {
+        journal::record(
+            "messages_controller_find_around_for_channel",
+            &[&channel_id, &message_id],
+            None,
+        );
         self.around_requests.fetch_add(1, Ordering::SeqCst);
         let page = self.around(&channel_id, &message_id, limit);
         let gate = self.around_gate.lock().unwrap().take();
@@ -944,6 +972,11 @@ impl MessagesBackend for FakeBackend {
         direction: Option<MessagePageDirection>,
         limit: Option<i64>,
     ) -> BackendResult<wire::PaginatedMessagesResponseDto> {
+        journal::record(
+            "messages_controller_find_all_for_group",
+            &[&group_id, token.as_deref().unwrap_or("-")],
+            None,
+        );
         Ok(if direction == Some(MessagePageDirection::Newer) {
             self.newer_page(&group_id, token, limit)
         } else {
@@ -957,6 +990,11 @@ impl MessagesBackend for FakeBackend {
         token: Option<String>,
         limit: Option<i64>,
     ) -> BackendResult<wire::ThreadRepliesResponseDto> {
+        journal::record(
+            "threads_controller_get_replies",
+            &[&parent, token.as_deref().unwrap_or("-")],
+            None,
+        );
         let gate = self.replies_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
@@ -998,20 +1036,31 @@ impl MessagesBackend for FakeBackend {
         message_id: String,
         limit: Option<i64>,
     ) -> BackendResult<wire::AnchoredMessagesResponseDto> {
+        journal::record(
+            "messages_controller_find_around_for_group",
+            &[&group_id, &message_id],
+            None,
+        );
         self.around(&group_id, &message_id, limit)
     }
 
     async fn messages_controller_create(
         &self,
-        _: wire::CreateMessageDto,
+        body: wire::CreateMessageDto,
     ) -> BackendResult<MessageDto> {
+        journal::record("messages_controller_create", &[], journal::body(&body));
         Err(not_found())
     }
 
     async fn messages_controller_create_direct_message(
         &self,
-        _: wire::CreateMessageDto,
+        body: wire::CreateMessageDto,
     ) -> BackendResult<MessageDto> {
+        journal::record(
+            "messages_controller_create_direct_message",
+            &[],
+            journal::body(&body),
+        );
         Err(not_found())
     }
 
@@ -1019,6 +1068,11 @@ impl MessagesBackend for FakeBackend {
         &self,
         body: wire::AddReactionDto,
     ) -> BackendResult<wire::MessageReactionsDto> {
+        journal::record(
+            "messages_controller_add_reaction",
+            &[],
+            journal::body(&body),
+        );
         self.fake_react(
             "add_reaction",
             body.message_id.to_string(),
@@ -1032,6 +1086,11 @@ impl MessagesBackend for FakeBackend {
         &self,
         body: wire::RemoveReactionDto,
     ) -> BackendResult<wire::MessageReactionsDto> {
+        journal::record(
+            "messages_controller_remove_reaction",
+            &[],
+            journal::body(&body),
+        );
         self.fake_react(
             "remove_reaction",
             body.message_id.to_string(),
@@ -1047,21 +1106,29 @@ impl MessagesBackend for FakeBackend {
         id: String,
         body: wire::UpdateMessageDto,
     ) -> BackendResult<MessageDto> {
+        journal::record("messages_controller_update", &[&id], journal::body(&body));
         self.fake_update(id, body).await
     }
 
     async fn messages_controller_remove(&self, id: String) -> BackendResult<()> {
+        journal::record("messages_controller_remove", &[&id], None);
         self.fake_remove(id).await
     }
 
     async fn messages_controller_find_one(&self, id: String) -> BackendResult<MessageDto> {
+        journal::record("messages_controller_find_one", &[&id], None);
         self.fake_find_one(id).await
     }
 
     async fn read_receipts_controller_mark_as_read(
         &self,
-        _: wire::MarkAsReadDto,
+        body: wire::MarkAsReadDto,
     ) -> BackendResult<wire::ReadReceiptDto> {
+        journal::record(
+            "read_receipts_controller_mark_as_read",
+            &[],
+            journal::body(&body),
+        );
         Err(not_found())
     }
 
@@ -1069,6 +1136,11 @@ impl MessagesBackend for FakeBackend {
         &self,
         community_id: String,
     ) -> BackendResult<Vec<wire::ChannelReadPositionDto>> {
+        journal::record(
+            "read_receipts_controller_mark_community_as_read",
+            &[&community_id],
+            None,
+        );
         self.w2.run("mark_community", &[&community_id]).await
     }
 
@@ -1076,6 +1148,11 @@ impl MessagesBackend for FakeBackend {
         &self,
         dm_group_id: String,
     ) -> BackendResult<Vec<wire::DmPeerReadDto>> {
+        journal::record(
+            "read_receipts_controller_get_dm_peer_reads",
+            &[&dm_group_id],
+            None,
+        );
         self.w4.run("w9_peer_reads", &[&dm_group_id]).await
     }
 
@@ -1085,6 +1162,11 @@ impl MessagesBackend for FakeBackend {
         channel_id: Option<String>,
         dm_group_id: Option<String>,
     ) -> BackendResult<Vec<wire::MessageReaderDto>> {
+        journal::record(
+            "read_receipts_controller_get_message_readers",
+            &[&message_id],
+            None,
+        );
         let channel = channel_id.unwrap_or_default();
         let dm = dm_group_id.unwrap_or_default();
         self.w4
@@ -1100,6 +1182,7 @@ impl VoiceBackend for FakeBackend {
         channel: String,
         body: wire::UpdateReplayVoicesDto,
     ) -> BackendResult<wire::RefreshPresenceResponseDto> {
+        journal::record("voice_presence_controller_update_replay_voices", &[], None);
         self.replay_voices_told(&channel, body.recording).await?;
         decoded(json!({ "channelId": channel, "message": "ok", "success": true }))
     }
@@ -1109,6 +1192,11 @@ impl VoiceBackend for FakeBackend {
         dm_group_id: String,
         body: wire::UpdateReplayVoicesDto,
     ) -> BackendResult<wire::RefreshDmPresenceResponseDto> {
+        journal::record(
+            "dm_voice_presence_controller_update_dm_replay_voices",
+            &[],
+            None,
+        );
         self.replay_voices_told(&dm_group_id, body.recording)
             .await?;
         decoded(json!({ "dmGroupId": dm_group_id, "message": "ok", "success": true }))
@@ -1117,6 +1205,7 @@ impl VoiceBackend for FakeBackend {
     async fn livekit_controller_get_connection_info(
         &self,
     ) -> BackendResult<wire::ConnectionInfoResponseDto> {
+        journal::record("livekit_controller_get_connection_info", &[], None);
         if let Some(error) = self.connection_info_error.lock().unwrap().take() {
             return Err(error);
         }
@@ -1127,6 +1216,7 @@ impl VoiceBackend for FakeBackend {
         &self,
         body: wire::CreateTokenDto,
     ) -> BackendResult<wire::TokenResponseDto> {
+        journal::record("livekit_controller_generate_token", &[], None);
         let gate = self.token_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
@@ -1156,6 +1246,7 @@ impl VoiceBackend for FakeBackend {
         &self,
         channel_id: String,
     ) -> BackendResult<wire::ChannelVoicePresenceResponseDto> {
+        journal::record("voice_presence_controller_get_channel_presence", &[], None);
         self.presence_requests.fetch_add(1, Ordering::SeqCst);
         if let Some(error) = self.voice_presence_error.lock().unwrap().clone() {
             return Err(error);
@@ -1168,6 +1259,7 @@ impl VoiceBackend for FakeBackend {
         &self,
         channel: String,
     ) -> BackendResult<wire::RefreshPresenceResponseDto> {
+        journal::record("voice_presence_controller_join_presence", &[], None);
         let gate = self.join_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
@@ -1179,6 +1271,7 @@ impl VoiceBackend for FakeBackend {
         &self,
         channel: String,
     ) -> BackendResult<wire::RefreshPresenceResponseDto> {
+        journal::record("voice_presence_controller_refresh_presence", &[], None);
         let gate = self.w4.gates.lock().unwrap().remove("refresh_presence");
         if let Some(gate) = gate {
             let _ = gate.await;
@@ -1190,6 +1283,7 @@ impl VoiceBackend for FakeBackend {
         &self,
         channel: String,
     ) -> BackendResult<wire::RefreshPresenceResponseDto> {
+        journal::record("voice_presence_controller_leave_presence", &[], None);
         self.voice_call("leave", channel)
     }
 
@@ -1198,6 +1292,7 @@ impl VoiceBackend for FakeBackend {
         channel: String,
         _: wire::UpdateDeafenStateDto,
     ) -> BackendResult<wire::RefreshPresenceResponseDto> {
+        journal::record("voice_presence_controller_update_deafen_state", &[], None);
         self.voice_call("deafen", channel)
     }
 
@@ -1205,6 +1300,7 @@ impl VoiceBackend for FakeBackend {
         &self,
         body: wire::CreateTokenDto,
     ) -> BackendResult<wire::TokenResponseDto> {
+        journal::record("livekit_controller_generate_dm_token", &[], None);
         self.asked_replay_notice
             .lock()
             .unwrap()
@@ -1221,6 +1317,7 @@ impl VoiceBackend for FakeBackend {
         &self,
         dm_group_id: String,
     ) -> BackendResult<wire::DmVoicePresenceResponseDto> {
+        journal::record("dm_voice_presence_controller_get_dm_presence", &[], None);
         let users = self.w4.answers.lock().unwrap().get("dm_users").cloned();
         let users = users.unwrap_or_else(|| json!([]));
         self.w4.answers.lock().unwrap().insert(
@@ -1234,6 +1331,11 @@ impl VoiceBackend for FakeBackend {
         &self,
         dm_group_id: String,
     ) -> BackendResult<wire::RefreshDmPresenceResponseDto> {
+        journal::record(
+            "dm_voice_presence_controller_refresh_dm_presence",
+            &[],
+            None,
+        );
         self.w4.answers.lock().unwrap().insert(
             "dm_refresh",
             json!({ "dmGroupId": dm_group_id, "message": "ok", "success": true }),
@@ -1245,6 +1347,11 @@ impl VoiceBackend for FakeBackend {
         &self,
         dm_group_id: String,
     ) -> BackendResult<wire::DeclineDmVoiceCallResponseDto> {
+        journal::record(
+            "dm_voice_presence_controller_decline_dm_voice_call",
+            &[],
+            None,
+        );
         self.w4.answers.lock().unwrap().insert(
             "dm_decline",
             json!({ "dmGroupId": dm_group_id, "message": "Call declined", "success": true }),
@@ -1257,6 +1364,11 @@ impl VoiceBackend for FakeBackend {
         dm_group_id: String,
         body: wire::UpdateDeafenStateDto,
     ) -> BackendResult<wire::RefreshDmPresenceResponseDto> {
+        journal::record(
+            "dm_voice_presence_controller_update_dm_deafen_state",
+            &[],
+            None,
+        );
         self.w4.answers.lock().unwrap().insert(
             "dm_deafen",
             json!({ "dmGroupId": dm_group_id, "message": "ok", "success": true }),
@@ -1270,6 +1382,7 @@ impl VoiceBackend for FakeBackend {
         channel_id: String,
         body: wire::MuteParticipantDto,
     ) -> BackendResult<wire::SuccessResponseDto> {
+        journal::record("livekit_controller_mute_participant", &[], None);
         self.w4
             .answers
             .lock()
@@ -1286,6 +1399,7 @@ impl VoiceBackend for FakeBackend {
         channel_id: String,
         body: wire::RemoveParticipantDto,
     ) -> BackendResult<wire::SuccessResponseDto> {
+        journal::record("livekit_controller_remove_participant", &[], None);
         self.w4
             .answers
             .lock()
@@ -1300,6 +1414,11 @@ impl VoiceBackend for FakeBackend {
         &self,
         body: wire::ReportJoinFailureDto,
     ) -> BackendResult<()> {
+        journal::record(
+            "voice_diagnostics_controller_report_join_failure",
+            &[],
+            None,
+        );
         self.join_failure_reports.lock().unwrap().push(body);
         let gate = self.join_failure_gate.lock().unwrap().take();
         if let Some(gate) = gate {
@@ -1325,6 +1444,23 @@ impl FilesBackend for FakeBackend {
                 std::fs::metadata(&local.path).map_or(0, |meta| meta.len() as usize)
             }
         };
+        let bytes = match &file.source {
+            semaphore_core::backend::UploadSource::Bytes(bytes) => bytes.to_vec(),
+            semaphore_core::backend::UploadSource::File(local) => {
+                std::fs::read(&local.path).unwrap_or_default()
+            }
+        };
+        journal::record(
+            "file_upload_controller_upload_file",
+            &[],
+            journal::body(&json!({
+                "filename": file.filename,
+                "mimeType": file.mime_type,
+                "resourceType": file.resource_type,
+                "resourceId": file.resource_id,
+                "content": String::from_utf8_lossy(&bytes),
+            })),
+        );
         *self.upload_progress.lock().unwrap() = Some(progress.clone());
         self.uploads
             .lock()
@@ -1368,6 +1504,11 @@ impl FilesBackend for FakeBackend {
         id: String,
         body: wire::AddAttachmentDto,
     ) -> BackendResult<wire::MessageDto> {
+        journal::record(
+            "messages_controller_add_attachment",
+            &[&id],
+            journal::body(&body),
+        );
         self.attaches
             .lock()
             .unwrap()
@@ -1383,6 +1524,7 @@ impl FilesBackend for FakeBackend {
     }
 
     async fn file_controller_get_file(&self, id: String) -> BackendResult<Vec<u8>> {
+        journal::record("file_controller_get_file", &[], None);
         let gate = self.w4.gates.lock().unwrap().remove("file");
         if let Some(gate) = gate {
             let _ = gate.await;
@@ -1398,6 +1540,7 @@ impl FilesBackend for FakeBackend {
     }
 
     async fn file_controller_get_file_thumbnail(&self, _: String) -> BackendResult<Vec<u8>> {
+        journal::record("file_controller_get_file_thumbnail", &[], None);
         Err(not_found())
     }
 
@@ -1407,6 +1550,7 @@ impl FilesBackend for FakeBackend {
         start: u64,
         end: u64,
     ) -> BackendResult<semaphore_core::model::FileRange> {
+        journal::record("file_controller_get_file_range", &[], None);
         if id == "no-range" {
             return Err(semaphore_core::backend::BackendError {
                 status: 0,
@@ -1510,6 +1654,7 @@ impl Realtime for FakeRealtime {
         self.call(format!("set_idle({idle})"));
     }
     async fn emit(&self, event: String, payload: Value) -> Result<(), RealtimeError> {
+        journal::record(&format!("emit {event}"), &[], journal::body(&payload));
         self.emitted.lock().unwrap().push((event, payload));
         let gate = self.emit_gate.lock().unwrap().take();
         if let Some(gate) = gate {
@@ -1526,6 +1671,11 @@ impl Realtime for FakeRealtime {
         payload: Value,
         _wait_ms: u64,
     ) -> Result<Vec<Value>, RealtimeError> {
+        journal::record(
+            &format!("emit_with_ack {event}"),
+            &[],
+            journal::body(&payload),
+        );
         self.sent.lock().unwrap().push((event, payload));
         let ack = self.acks.lock().unwrap().pop_front();
         match ack {

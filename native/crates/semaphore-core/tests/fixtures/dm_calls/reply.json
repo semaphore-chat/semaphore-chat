@@ -1,0 +1,17 @@
+[
+{"step":"one-to-one DM"},
+{"step":"a reply to a loaded message"},
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-1>","directMessageGroupId":"00000000-0000-4000-8000-000000000001","replyToId":"00000000-0000-4000-8000-000000000100","spans":[{"text":"the answer","type":"PLAINTEXT"}]}},
+{"step":"a reply to one that isn't loaded"},
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-2>","directMessageGroupId":"00000000-0000-4000-8000-000000000001","replyToId":"00000000-0000-4000-8000-000000000099","spans":[{"text":"the answer","type":"PLAINTEXT"}]}},
+{"step":"group DM"},
+{"step":"a reply to a loaded message"},
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-3>","directMessageGroupId":"00000000-0000-4000-8000-000000000002","replyToId":"00000000-0000-4000-8000-000000000100","spans":[{"text":"the answer","type":"PLAINTEXT"}]}},
+{"step":"a reply to one that isn't loaded"},
+{"call":"emit_with_ack sendDirectMessage","body":{"attachments":[],"clientNonce":"<random-4>","directMessageGroupId":"00000000-0000-4000-8000-000000000002","replyToId":"00000000-0000-4000-8000-000000000099","spans":[{"text":"the answer","type":"PLAINTEXT"}]}},
+{"step":"channel"},
+{"step":"a reply to a loaded message"},
+{"call":"emit_with_ack sendMessage","body":{"attachments":[],"channelId":"00000000-0000-4000-8000-000000000003","clientNonce":"<random-5>","replyToId":"00000000-0000-4000-8000-000000000100","spans":[{"text":"the answer","type":"PLAINTEXT"}]}},
+{"step":"a reply to one that isn't loaded"},
+{"call":"emit_with_ack sendMessage","body":{"attachments":[],"channelId":"00000000-0000-4000-8000-000000000003","clientNonce":"<random-6>","replyToId":"00000000-0000-4000-8000-000000000099","spans":[{"text":"the answer","type":"PLAINTEXT"}]}}
+]
