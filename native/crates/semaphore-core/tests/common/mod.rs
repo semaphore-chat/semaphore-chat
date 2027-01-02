@@ -1453,7 +1453,7 @@ impl FilesBackend for FakeBackend {
         journal::record(
             "file_upload_controller_upload_file",
             &[],
-            journal::body(&json!({
+            journal::sorted(&json!({
                 "filename": file.filename,
                 "mimeType": file.mime_type,
                 "resourceType": file.resource_type,
@@ -1654,7 +1654,7 @@ impl Realtime for FakeRealtime {
         self.call(format!("set_idle({idle})"));
     }
     async fn emit(&self, event: String, payload: Value) -> Result<(), RealtimeError> {
-        journal::record(&format!("emit {event}"), &[], journal::body(&payload));
+        journal::record(&format!("emit {event}"), &[], journal::sorted(&payload));
         self.emitted.lock().unwrap().push((event, payload));
         let gate = self.emit_gate.lock().unwrap().take();
         if let Some(gate) = gate {
@@ -1674,7 +1674,7 @@ impl Realtime for FakeRealtime {
         journal::record(
             &format!("emit_with_ack {event}"),
             &[],
-            journal::body(&payload),
+            journal::sorted(&payload),
         );
         self.sent.lock().unwrap().push((event, payload));
         let ack = self.acks.lock().unwrap().pop_front();

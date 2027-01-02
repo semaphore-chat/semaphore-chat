@@ -15,6 +15,9 @@
 //! - reads of the server's public settings, which the engine makes and a core without it doesn't;
 //! - how long core waits for an ack, which the server never sees.
 //!
+//! Socket payloads are compared with their keys sorted (`journal::sorted` says why); the bodies of
+//! requests keep their fields' order.
+//!
 //! The record is taken at core's `Backend` and `Realtime` traits: what `semaphore-net` then makes
 //! of a call is not part of it.
 

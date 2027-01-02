@@ -68,7 +68,35 @@ pub fn record(call: &str, args: &[&str], body: Option<String>) {
     });
 }
 
-/// [`record`] of a body that is still a value.
+/// [`record`] of a body that is a struct: its fields in the order they serialize.
 pub fn body(value: &impl serde::Serialize) -> Option<String> {
     Some(serde_json::to_string(value).expect("a body serializes"))
+}
+
+/// [`record`] of a body that is a [`Value`], with its keys sorted. Their order depends on the
+/// build (a workspace build turns on `serde_json`'s `preserve_order`, core alone does not) and
+/// means nothing to a server.
+pub fn sorted(value: &Value) -> Option<String> {
+    Some(match value {
+        Value::Object(object) => {
+            let mut keys: Vec<&String> = object.keys().collect();
+            keys.sort();
+            let fields: Vec<String> = keys
+                .into_iter()
+                .map(|key| {
+                    let field = sorted(&object[key]).expect("always some");
+                    format!("{}:{field}", Value::from(key.as_str()))
+                })
+                .collect();
+            format!("{{{}}}", fields.join(","))
+        }
+        Value::Array(items) => {
+            let items: Vec<String> = items
+                .iter()
+                .map(|item| sorted(item).expect("always some"))
+                .collect();
+            format!("[{}]", items.join(","))
+        }
+        other => other.to_string(),
+    })
 }
