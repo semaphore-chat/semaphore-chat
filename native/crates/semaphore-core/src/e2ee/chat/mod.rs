@@ -1,7 +1,7 @@
 //! Encrypted chats in the core: what was sent sealed, opened.
 //!
 //! - [`opened`]: the overlay. Stores keep exactly what the server sent; the opened text lives
-//!   beside them by message id and is used when a row is drawn.
+//!   beside them by chat and message id and is used when a row is drawn.
 //! - [`keys`]: the sending keys, what is checked of one the server gives, and the device lists
 //!   and headers that takes.
 //!

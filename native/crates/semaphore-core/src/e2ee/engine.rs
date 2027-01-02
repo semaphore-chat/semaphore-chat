@@ -94,6 +94,8 @@ enum RetryKey {
     Old,
     /// The sending keys that rows on screen want.
     Keys,
+    /// The lists of a writer that a key waits for.
+    Lists(uuid::Uuid),
     /// The post of a recovery key whose answer is not known.
     Recovery,
     Task(u64),
@@ -595,6 +597,7 @@ impl Run<'_> {
                 while !self.off && (self.add_scanned().await || self.step().await) {}
             }
             self.hold_for_removal();
+            self.say_may_open();
             let question_due = self.publish();
             if self.off {
                 break;
@@ -1260,8 +1263,16 @@ impl Run<'_> {
                 }
                 Err(_) => {
                     self.reading = None;
-                    self.opening.awaiting.remove(&user);
-                    self.unread.insert(user);
+                    // Lists a key waits for are asked for again by themselves.
+                    match uuid::Uuid::parse_str(&user) {
+                        Ok(id) if self.opening.awaiting.contains(&user) => {
+                            self.retries.fail(RetryKey::Lists(id));
+                            self.others.insert(user);
+                        }
+                        _ => {
+                            self.unread.insert(user);
+                        }
+                    }
                 }
             },
             Answered::AddLook {

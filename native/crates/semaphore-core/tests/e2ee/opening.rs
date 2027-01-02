@@ -3,6 +3,9 @@
 use super::devices::state_of;
 use super::*;
 use crate::common::e2ee::{FakeKey, user_bytes};
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
 use semaphore_core::realtime::RealtimeEvent;
 use semaphore_core::{Closed, E2eeRow};
 use semaphore_e2ee::{
@@ -64,6 +67,18 @@ fn add_key(
     theirs: Head,
     named: Option<Head>,
 ) -> Key {
+    add_key_of(server, (OTHER_USER, writer, lists), to, seed, theirs, named)
+}
+
+/// [`add_key`] by either person of the chat.
+fn add_key_of(
+    server: &Server,
+    (user, writer, lists): (&str, &SigningKey, &List),
+    to: &str,
+    seed: u8,
+    theirs: Head,
+    named: Option<Head>,
+) -> Key {
     let mine = server.list(USER).unwrap();
     let mut step = 0u8;
     let mut random = move |out: &mut [u8]| {
@@ -87,7 +102,7 @@ fn add_key(
     let (key, bytes) = Header::create(
         &mut random,
         writer,
-        them,
+        user_bytes(user),
         chat,
         (1, Hash([7; 32])),
         members,
@@ -192,10 +207,13 @@ struct World {
     phone: Phone,
     friend: Friend,
     driven: JoinHandle<()>,
+    /// What was typed into sealed messages.
+    typed: Mutex<BTreeSet<String>>,
 }
 
 impl World {
     async fn new() -> Self {
+        capture_log();
         let server = server();
         let phone = Phone::start(&server, &Store::new(&server), SID).await;
         phone.phase(E2eePhase::Listed).await;
@@ -214,6 +232,7 @@ impl World {
             phone,
             friend,
             driven,
+            typed: Mutex::default(),
         }
     }
 
@@ -234,6 +253,8 @@ impl World {
     }
 
     fn row(&self, key: &Key, n: u32, revision: u32, body: Body) -> wire::MessageDto {
+        let words = body.spans.iter().filter_map(|span| span.text.clone());
+        self.typed.lock().unwrap().extend(words);
         row(&self.friend.sign, key, n, revision, body)
     }
 
@@ -252,7 +273,24 @@ impl World {
         self.shows(row)
     }
 
+    /// Nothing typed is in a request, in the state file, among the secrets, in the log or in
+    /// what the apps were told.
+    fn nothing_typed_left_memory(&self) {
+        let disk = self.phone.store.disk();
+        let kept: Vec<String> = journal(&self.server)
+            .into_iter()
+            .chain(disk.files.values().cloned())
+            .chain(disk.secrets.values().cloned())
+            .chain(LOGGED.0.lock().unwrap().clone())
+            .chain([format!("{:?}", self.phone.rig.events.0.lock().unwrap())])
+            .collect();
+        for word in self.typed.lock().unwrap().iter() {
+            assert!(!kept.iter().any(|line| line.contains(word)), "{word}");
+        }
+    }
+
     async fn stop(self) {
+        self.nothing_typed_left_memory();
         self.driven.abort();
         self.phone.stop().await;
     }
@@ -299,12 +337,15 @@ async fn many_keys_are_asked_for_in_requests_of_a_hundred() {
     let rows: Vec<wire::MessageDto> = (0..150)
         .map(|n| {
             let key = world.key(u8::try_from(n).unwrap());
-            world.row(&key, n, 0, says("x"))
+            world.row(&key, n, 0, says("one of many"))
         })
         .collect();
     world.take(&rows.iter().collect::<Vec<_>>());
     hours().await;
-    assert!(rows.iter().all(|row| world.shows(row) == open("x")));
+    assert!(
+        rows.iter()
+            .all(|row| world.shows(row) == open("one of many"))
+    );
     assert_eq!(world.server.rows.lock().unwrap().most_read, 100);
     world.stop().await;
 }
@@ -355,27 +396,29 @@ async fn a_newer_revision_that_cannot_be_opened_keeps_the_old_text() {
 async fn a_row_that_is_not_what_was_sealed_does_not_open() {
     let world = World::new().await;
     let key = world.key(1);
-    let good = world.row(&key, 1, 0, says("plum"));
+    type Spoil = fn(&mut wire::MessageDto);
+    let wrong: [(Spoil, E2eeRow); 4] = [
+        (|row| row.author_id = Some(USER.into()), DAMAGED),
+        (|row| row.revision = Some(9), DAMAGED),
+        (
+            |row| row.direct_message_group_id = Some(OTHER_CHAT.into()),
+            DAMAGED,
+        ),
+        (|row| row.channel_id = Some(CHANNEL.into()), DAMAGED),
+    ];
+    // Each with the good row right after it: a claim that does not fit holds nothing off.
+    for (n, (spoil, shown)) in (1..).zip(wrong) {
+        let good = world.row(&key, n, 0, says("greengage"));
+        let mut bad = good.clone();
+        spoil(&mut bad);
+        assert_eq!(world.taken(&bad).await, shown, "{n}");
+        assert!(world.taken(&good).await == open("greengage"), "{n}");
+    }
 
+    let good = world.row(&key, 10, 0, says("greengage"));
     let mut wrong_id = good.clone();
-    wrong_id.id = message_id(2);
+    wrong_id.id = message_id(11);
     assert_eq!(world.taken(&wrong_id).await, DAMAGED);
-
-    let mut wrong_author = good.clone();
-    wrong_author.author_id = Some(USER.into());
-    assert_eq!(world.taken(&wrong_author).await, DAMAGED);
-
-    let mut wrong_revision = good.clone();
-    wrong_revision.revision = Some(3);
-    assert_eq!(world.taken(&wrong_revision).await, DAMAGED);
-
-    let mut wrong_chat = good.clone();
-    wrong_chat.direct_message_group_id = Some(OTHER_CHAT.into());
-    assert_eq!(world.taken(&wrong_chat).await, DAMAGED);
-
-    let mut in_a_channel = good.clone();
-    in_a_channel.channel_id = Some(CHANNEL.into());
-    assert_eq!(world.taken(&in_a_channel).await, DAMAGED);
 
     let mut newer = good.clone();
     let mut bytes = from_base64url(newer.sealed.as_deref().unwrap())
@@ -384,11 +427,156 @@ async fn a_row_that_is_not_what_was_sealed_does_not_open() {
     bytes[0] = 2;
     newer.sealed = Some(base64url(&bytes));
     assert_eq!(world.taken(&newer).await, TOO_NEW);
+    assert!(world.taken(&good).await == open("greengage"));
 
+    // Nor against an open one: it says nothing of a newer text, and the real edit is taken.
+    let mut claimed = good.clone();
+    claimed.revision = Some(9);
+    assert!(world.taken(&claimed).await == open("greengage"));
+    let edit = world.row(&key, 10, 1, says("damson"));
+    let shown = world.taken(&edit).await;
     assert!(
-        world.taken(&good).await == open("plum"),
-        "and the good one does"
+        matches!(&shown, E2eeRow::Open { text, revision: 1, newer_waits: false, .. } if text == "damson"),
+        "{shown:?}"
     );
+    world.stop().await;
+}
+
+/// A row seen sealed stays so while its key is not here.
+#[tokio::test(start_paused = true)]
+async fn a_readable_copy_of_a_waiting_message_is_not_believed() {
+    let world = World::new().await;
+    let key = world.key(1);
+    let first = world.row(&key, 1, 0, says("greengage"));
+    world.server.rows.lock().unwrap().keys.clear();
+    assert_eq!(world.taken(&first).await, WAITING);
+    let mut readable = first.clone();
+    readable.sealed = None;
+    readable.spans = message("x", OTHER_USER, "forged").spans;
+    assert_eq!(world.taken(&readable).await, WAITING);
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_id_in_another_chat_is_another_row() {
+    let world = World::new().await;
+    let key = world.key(1);
+    let first = world.row(&key, 1, 0, says("greengage"));
+    world.server.hold("keys");
+    world.take(&[&first]);
+    until("asked", || world.server.count("keys") == 1).await;
+    let mut elsewhere = first.clone();
+    elsewhere.direct_message_group_id = Some(OTHER_CHAT.into());
+    world.take(&[&elsewhere]);
+    world.server.release("keys");
+    hours().await;
+    assert!(world.shows(&first) == open("greengage"));
+    assert_eq!(world.shows(&elsewhere), DAMAGED);
+    world.stop().await;
+}
+
+/// An edit by somebody else than the author shown does not replace the text.
+#[tokio::test(start_paused = true)]
+async fn an_edit_by_another_author_is_not_shown() {
+    let world = World::new().await;
+    let theirs = world.key(1);
+    let first = world.row(&theirs, 1, 0, says("greengage"));
+    assert!(world.taken(&first).await == open("greengage"));
+
+    let secret = world.phone.store.secret().unwrap();
+    let seed = from_base64url(secret.split(';').nth(2).unwrap()).unwrap();
+    let sign = SigningKey::from_seed(seed[..32].try_into().unwrap());
+    let mine = world.server.list(USER).unwrap();
+    let key = add_key_of(
+        &world.server,
+        (USER, &sign, &mine),
+        &world.me(),
+        2,
+        world.friend.list.head(),
+        None,
+    );
+    let mut edit = row(&sign, &key, 1, 1, says("damson"));
+    edit.author_id = Some(USER.into());
+    let shown = world.taken(&edit).await;
+    assert!(
+        matches!(&shown, E2eeRow::Open { text, author, newer_waits: false, .. }
+            if text == "greengage" && author == OTHER_USER),
+        "{shown:?}"
+    );
+    world.stop().await;
+}
+
+/// The account was deleted: the row names nobody, and the sealed bytes say who wrote.
+#[tokio::test(start_paused = true)]
+async fn a_message_of_a_deleted_account_opens() {
+    let world = World::new().await;
+    let key = world.key(1);
+    let mut first = world.row(&key, 1, 0, says("greengage"));
+    first.author_id = None;
+    assert!(world.taken(&first).await == open("greengage"));
+    world.stop().await;
+}
+
+/// The friend's lists could not be read: they are read again, without anything new.
+#[tokio::test(start_paused = true)]
+async fn a_lost_reading_of_the_writers_lists_is_made_again() {
+    let world = World::new().await;
+    let key = world.key(1);
+    let first = world.row(&key, 1, 0, says("greengage"));
+    world.server.lose("lists", 2);
+    assert!(
+        world.taken(&first).await == open("greengage"),
+        "{:?}",
+        world.shows(&first)
+    );
+    assert_eq!(world.server.count("lists"), 3);
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_the_setting_off_a_sealed_row_asks_nothing() {
+    capture_log();
+    let server = server();
+    *server.setting.lock().unwrap() = Some(false);
+    let phone = Phone::start(&server, &Store::new(&server), SID).await;
+    hours().await;
+    let mut json = message_json(&message_id(1), OTHER_USER, STAND_IN);
+    json["channelId"] = Value::Null;
+    json["directMessageGroupId"] = json!(CHAT);
+    json["sealed"] = json!("AAAA");
+    let sealed: wire::MessageDto = serde_json::from_value(json).unwrap();
+    phone.rig.core.e2ee_take_rows(std::slice::from_ref(&sealed));
+    hours().await;
+    assert_eq!(server.calls(), 0, "{:?}", journal(&server));
+    assert_eq!(server.count("keys"), 0);
+    assert!(phone.store.file().is_none());
+    phone.stop().await;
+}
+
+/// This device is removed: what it holds a key for opens no more.
+#[tokio::test(start_paused = true)]
+async fn a_removed_device_opens_nothing_more() {
+    let world = World::new().await;
+    let key = world.key(1);
+    let first = world.row(&key, 1, 0, says("greengage"));
+    assert!(world.taken(&first).await == open("greengage"));
+
+    let secret = world.phone.store.secret().unwrap();
+    let seed = from_base64url(secret.split(';').nth(2).unwrap()).unwrap();
+    let sign = SigningKey::from_seed(seed[..32].try_into().unwrap());
+    let mut list = world.server.list(USER).unwrap();
+    let subject = list.active()[0];
+    list.append_remove(&sign, subject, &[]).unwrap();
+    world.server.put_list(USER, &list);
+    world.phone.nudge();
+    world
+        .phone
+        .phase(E2eePhase::Stopped(E2eeStopped::Removed))
+        .await;
+    hours().await;
+    let next = world.row(&key, 2, 0, says("medlar"));
+    world.take(&[&next]);
+    assert_eq!(world.shows(&next), WAITING);
     world.stop().await;
 }
 
@@ -396,7 +584,7 @@ async fn a_row_that_is_not_what_was_sealed_does_not_open() {
 async fn a_row_of_another_chat_says_nothing_of_this_chats_key() {
     let world = World::new().await;
     let key = world.key(1);
-    let good = world.row(&key, 1, 0, says("plum"));
+    let good = world.row(&key, 1, 0, says("greengage"));
     let mut elsewhere = good.clone();
     elsewhere.id = message_id(2);
     elsewhere.direct_message_group_id = Some(OTHER_CHAT.into());
@@ -409,7 +597,7 @@ async fn a_row_of_another_chat_says_nothing_of_this_chats_key() {
     elsewhere.sealed = Some(base64url(&bytes));
     world.take(&[&elsewhere]);
     hours().await;
-    assert!(world.taken(&good).await == open("plum"));
+    assert!(world.taken(&good).await == open("greengage"));
     world.stop().await;
 }
 
@@ -417,7 +605,7 @@ async fn a_row_of_another_chat_says_nothing_of_this_chats_key() {
 async fn a_key_the_server_does_not_give_is_waited_for_until_something_is_new() {
     let world = World::new().await;
     let key = world.key(1);
-    let first = world.row(&key, 1, 0, says("plum"));
+    let first = world.row(&key, 1, 0, says("greengage"));
     let held = world.server.rows.lock().unwrap().keys.pop().unwrap();
     assert_eq!(world.taken(&first).await, WAITING);
     let asked = world.server.count("keys");
@@ -427,7 +615,7 @@ async fn a_key_the_server_does_not_give_is_waited_for_until_something_is_new() {
     world.server.rows.lock().unwrap().keys.push(held.clone());
     world.phone.nudge();
     hours().await;
-    assert!(world.shows(&first) == open("plum"));
+    assert!(world.shows(&first) == open("greengage"));
     world.stop().await;
 }
 
@@ -435,7 +623,7 @@ async fn a_key_the_server_does_not_give_is_waited_for_until_something_is_new() {
 async fn try_again_asks_for_the_key_anew() {
     let world = World::new().await;
     let key = world.key(1);
-    let first = world.row(&key, 1, 0, says("plum"));
+    let first = world.row(&key, 1, 0, says("greengage"));
     let good = world.server.rows.lock().unwrap().keys[0].clone();
     world.server.rows.lock().unwrap().keys[0].header = "AAAA".into();
     let shown = world.taken(&first).await;
@@ -447,7 +635,7 @@ async fn try_again_asks_for_the_key_anew() {
     assert_eq!(world.shows(&first), TOO_NEW);
     world.phone.rig.core.e2ee_open_again(&first.id);
     hours().await;
-    assert!(world.shows(&first) == open("plum"));
+    assert!(world.shows(&first) == open("greengage"));
     world.stop().await;
 }
 
@@ -455,9 +643,9 @@ async fn try_again_asks_for_the_key_anew() {
 async fn a_lost_request_for_keys_is_made_again() {
     let world = World::new().await;
     let key = world.key(1);
-    let first = world.row(&key, 1, 0, says("plum"));
+    let first = world.row(&key, 1, 0, says("greengage"));
     world.server.lose("keys", 1);
-    assert!(world.taken(&first).await == open("plum"));
+    assert!(world.taken(&first).await == open("greengage"));
     assert_eq!(world.server.count("keys"), 2);
     world.stop().await;
 }
@@ -466,7 +654,7 @@ async fn a_lost_request_for_keys_is_made_again() {
 async fn a_seal_that_does_not_open_is_deleted_once() {
     let world = World::new().await;
     let key = world.key(1);
-    let first = world.row(&key, 1, 0, says("plum"));
+    let first = world.row(&key, 1, 0, says("greengage"));
     let me = world.me();
     let bad = base64url(&[1; 81]);
     world.server.rows.lock().unwrap().keys[0]
@@ -533,14 +721,14 @@ async fn a_header_ahead_of_its_writers_list_opens_once_the_list_is_here() {
         longer.head(),
         None,
     );
-    let first = world.row(&key, 1, 0, says("plum"));
+    let first = world.row(&key, 1, 0, says("greengage"));
     assert_eq!(world.taken(&first).await, WAITING);
     let state = state_of(&world.phone.store);
     assert!(state["chats"][CHAT]["named"].is_object(), "the record");
 
     world.friends_list_is(&longer).await;
     assert!(
-        world.shows(&first) == open("plum"),
+        world.shows(&first) == open("greengage"),
         "{:?}",
         world.shows(&first)
     );
@@ -568,7 +756,7 @@ async fn a_header_ahead_of_its_writers_list_is_given_to_the_rules_again() {
         longer.head(),
         Some(ahead),
     );
-    let first = world.row(&key, 1, 0, says("plum"));
+    let first = world.row(&key, 1, 0, says("greengage"));
     assert_eq!(world.taken(&first).await, WAITING);
     let claims = || state_of(&world.phone.store)["people"][USER]["claims"].clone();
     assert!(
@@ -597,8 +785,8 @@ async fn a_message_of_a_removed_device_says_so() {
         list.head(),
         None,
     );
-    let first = row(&second, &key, 1, 0, says("plum"));
-    assert!(world.taken(&first).await == open("plum"));
+    let first = row(&second, &key, 1, 0, says("greengage"));
+    assert!(world.taken(&first).await == open("greengage"));
 
     let subject = list.active()[1];
     list.append_remove(&world.friend.sign, subject, &[])
@@ -623,8 +811,8 @@ async fn a_message_of_a_removed_device_says_so() {
 async fn a_chat_the_list_names_someone_else_for_opens_nothing_more() {
     let world = World::new().await;
     let key = world.key(1);
-    let first = world.row(&key, 1, 0, says("plum"));
-    assert!(world.taken(&first).await == open("plum"));
+    let first = world.row(&key, 1, 0, says("greengage"));
+    assert!(world.taken(&first).await == open("greengage"));
 
     let chats = without_me(dms("0c0c0c0c-0000-4000-8000-000000000003"));
     world.phone.rig.backend.w2.answer("dms", chats);
@@ -640,7 +828,7 @@ async fn a_chat_the_list_names_someone_else_for_opens_nothing_more() {
     world.phone.rig.core.dm_list();
     hours().await;
     let next = world.key(2);
-    let second = world.row(&next, 2, 0, says("pear"));
+    let second = world.row(&next, 2, 0, says("medlar"));
     assert_eq!(world.taken(&second).await, WAITING);
     world.stop().await;
 }
@@ -649,13 +837,13 @@ async fn a_chat_the_list_names_someone_else_for_opens_nothing_more() {
 async fn signed_out_nothing_is_left() {
     let world = World::new().await;
     let key = world.key(1);
-    let first = world.row(&key, 1, 0, says("plum"));
-    assert!(world.taken(&first).await == open("plum"));
+    let first = world.row(&key, 1, 0, says("greengage"));
+    assert!(world.taken(&first).await == open("greengage"));
     world.phone.rig.core.ingest(RealtimeEvent::AuthLost {
         reason: Some("SESSION_REVOKED".into()),
     });
     assert_eq!(world.shows(&first), WAITING);
-    let again = world.row(&key, 2, 0, says("pear"));
+    let again = world.row(&key, 2, 0, says("medlar"));
     world.take(&[&again]);
     assert_eq!(world.shows(&again), WAITING, "no key is kept either");
     world.stop().await;
@@ -671,4 +859,75 @@ fn a_stand_in_without_its_bytes_is_never_shown() {
     assert_eq!(rig.core.e2ee_row(&in_a_dm), WAITING);
     // A channel has no sealed messages: there somebody typed these words.
     assert_eq!(rig.core.e2ee_row(&row), E2eeRow::Plain(STAND_IN.into()));
+}
+
+/// A header that waits for its writer's head is not told to the rules again each time its key is
+/// asked for: what a tap decided since stands.
+#[tokio::test(start_paused = true)]
+async fn a_header_that_waits_for_its_head_is_told_to_the_rules_once() {
+    let world = World::new().await;
+    let (longer, _) = with_second_device(&world.friend);
+    let key = add_key(
+        &world.server,
+        &world.friend.sign,
+        &world.friend.list,
+        &world.me(),
+        1,
+        longer.head(),
+        None,
+    );
+    let first = world.row(&key, 1, 0, says("greengage"));
+    assert_eq!(world.taken(&first).await, WAITING);
+    let saved = || state_of(&world.phone.store)["saves"].as_u64().unwrap();
+    // What a nudge saves by itself: the server gives no key, so nothing is told.
+    let held = std::mem::take(&mut world.server.rows.lock().unwrap().keys);
+    let nudged = async || {
+        let before = saved();
+        world.phone.nudge();
+        hours().await;
+        saved() - before
+    };
+    nudged().await;
+    let without = nudged().await;
+    world.server.rows.lock().unwrap().keys = held;
+    // With the key asked for again, the writer's lists are read too, and stored.
+    let asked = (world.server.count("keys"), world.server.count("lists"));
+    let saves = nudged().await;
+    let lists = (world.server.count("lists") - asked.1) as u64;
+    assert!(world.server.count("keys") > asked.0, "asked again");
+    assert_eq!(saves, without + lists, "the header is not told again");
+    world.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_header_is_given_again_after_a_save_that_failed() {
+    let world = World::new().await;
+    let (longer, _) = with_second_device(&world.friend);
+    let mine = world.server.list(USER).unwrap().head();
+    let ahead = Head {
+        number: mine.number + 1,
+        hash: Hash([4; 32]),
+        ..mine
+    };
+    let key = add_key(
+        &world.server,
+        &world.friend.sign,
+        &world.friend.list,
+        &world.me(),
+        1,
+        longer.head(),
+        Some(ahead),
+    );
+    let first = world.row(&key, 1, 0, says("greengage"));
+    assert_eq!(world.taken(&first).await, WAITING);
+    world.server.rows.lock().unwrap().keys.clear();
+    world.phone.store.disk().fail_claim = Some(USER);
+    world.friends_list_is(&longer).await;
+    assert!(
+        world.phone.store.disk().fail_claim.is_none(),
+        "the save did fail"
+    );
+    let claims = state_of(&world.phone.store)["people"][USER]["claims"].clone();
+    assert_eq!(claims.as_array().map(Vec::len), Some(1), "{claims}");
+    world.stop().await;
 }

@@ -16,6 +16,8 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time", "test-util"
 proptest = "1.12"
 # The in-memory test server of encrypted chats checks a sealed message's signature.
 ed25519-dalek = { version = "3", default-features = false }
+# The shared cases of sealed messages need a sending key of given bytes.
+semaphore-e2ee = { path = "../semaphore-e2ee", features = ["test-support"] }
 
 # Keep [dependencies] last: scripts/test-policy.sh appends a dependency line to this file.
 # Rule, enforced by scripts/check-core-boundary.py: no UI crate, no desktop-only crate,

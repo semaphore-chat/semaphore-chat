@@ -78,7 +78,8 @@ pub(crate) struct Book(HashMap<String, Vec<List>>);
 
 impl Book {
     /// Keeps what was read beside what is there: a shorter form of a list held says nothing new.
-    pub(crate) fn add(&mut self, user: &str, read: &[List]) {
+    /// Past the limit, what `accepts` refuses goes first, then the oldest generations.
+    pub(crate) fn add(&mut self, user: &str, read: &[List], accepts: impl Fn(&List) -> bool) {
         let held = self.0.entry(user.to_owned()).or_default();
         for list in read {
             let within = |short: &List, long: &List| {
@@ -92,7 +93,10 @@ impl Book {
             held.push(list.clone());
         }
         let over = held.len().saturating_sub(MAX_LISTS);
-        held.drain(..over);
+        if over > 0 {
+            held.sort_by_key(|list| (accepts(list), list.generation()));
+            held.drain(..over);
+        }
     }
 
     pub(crate) fn accepted<'a>(
@@ -172,6 +176,13 @@ impl Parked {
         user_text(self.outer.user())
     }
 
+    /// The name of its key: the chat and the ref.
+    pub(crate) fn name(&self) -> (String, String) {
+        let chat = uuid::Uuid::from_bytes(*self.chat.as_bytes()).to_string();
+        let key_ref = semaphore_e2ee::base64url(self.outer.key_ref().as_bytes());
+        (chat, key_ref)
+    }
+
     /// Reads it again if an accepted list of its writer now has the head it names.
     pub(crate) fn again(&self, state: &State, book: &Book) -> Again {
         let writer = self.writer();
@@ -217,7 +228,7 @@ pub(crate) struct ParkedHeaders(VecDeque<Arc<Parked>>);
 
 impl ParkedHeaders {
     pub(crate) fn add(&mut self, parked: Parked) {
-        if self.0.iter().any(|held| held.bytes == parked.bytes) {
+        if self.holds(&parked) {
             return;
         }
         self.0.push_back(Arc::new(parked));
@@ -226,12 +237,13 @@ impl ParkedHeaders {
         }
     }
 
-    /// All of them, or those of one writer.
-    pub(crate) fn of(&self, writer: Option<&str>) -> Vec<Arc<Parked>> {
-        let all = self.0.iter();
-        all.filter(|parked| writer.is_none_or(|writer| parked.writer() == writer))
-            .cloned()
-            .collect()
+    /// Whether these very bytes are kept already: the rules have heard them then.
+    pub(crate) fn holds(&self, parked: &Parked) -> bool {
+        self.0.iter().any(|held| held.bytes == parked.bytes)
+    }
+
+    pub(crate) fn all(&self) -> Vec<Arc<Parked>> {
+        self.0.iter().cloned().collect()
     }
 
     pub(crate) fn remove(&mut self, parked: &Arc<Parked>) {
@@ -360,6 +372,8 @@ pub(crate) fn read_key(served: &Served<'_>) -> ReadKey {
         match open_seal(&sealed, &header, id, secret) {
             Ok(key) => {
                 read.seals.sealed = true;
+                // A seal that opens settles it, whatever another one was made with.
+                read.seals.too_new = false;
                 read.key = Some((header, key));
                 break;
             }
@@ -374,9 +388,14 @@ pub(crate) fn read_key(served: &Served<'_>) -> ReadKey {
 
 #[cfg(test)]
 mod tests {
-    use semaphore_e2ee::{Role, SealSecret, SigningKey, Subject};
+    use semaphore_e2ee::rules::{Event, ListFact};
+    use semaphore_e2ee::{Hash, Member, Role, SealSecret, SigningKey, Subject, seal_outer};
 
     use super::*;
+
+    fn device_text(n: u8) -> String {
+        uuid::Uuid::from_bytes([n; 16]).to_string()
+    }
 
     fn name(n: usize) -> (String, String) {
         ("chat".into(), n.to_string())
@@ -395,6 +414,100 @@ mod tests {
         assert_eq!(keys.take_waiting().len(), MAX_KEYS - 1);
         assert!(keys.get(&name(1)).is_some() && keys.get(&name(2)).is_none());
         assert_eq!(keys.order.len(), keys.held.len());
+    }
+
+    #[test]
+    fn past_the_limit_the_book_lets_the_unaccepted_and_oldest_lists_go() {
+        let (user, sign) = (UserId::new([1; 16]), SigningKey::from_seed(&[2; 32]));
+        let seal = SealSecret::from_bytes(&[3; 32]).public();
+        let list = |generation| List::start(user, generation, &sign, &seal, &[]).unwrap();
+        let mut book = Book::default();
+        // Newest first, as a server might give them; the very newest is not accepted.
+        let read: Vec<List> = (1..=MAX_LISTS as u32 + 2).rev().map(list).collect();
+        let newest = MAX_LISTS as u32 + 2;
+        book.add("them", &read, |list| list.generation() != newest);
+        let mut kept: Vec<u32> = book.0["them"].iter().map(List::generation).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, (2..newest).collect::<Vec<_>>());
+    }
+
+    /// The present device's seal is of a format not known here, an earlier device's opens.
+    #[test]
+    fn a_seal_that_opens_wins_over_one_that_is_too_new() {
+        let (me, them) = (UserId::new([1; 16]), UserId::new([2; 16]));
+        let chat = ChatId::new([3; 16]);
+        let (mine, theirs) = (
+            SigningKey::from_seed(&[4; 32]),
+            SigningKey::from_seed(&[5; 32]),
+        );
+        let earlier = SealSecret::from_bytes(&[6; 32]);
+        let other = SealSecret::from_bytes(&[7; 32]).public();
+        let my_list = List::start(me, 1, &mine, &earlier.public(), &[]).unwrap();
+        let their_list = List::start(them, 1, &theirs, &other, &[]).unwrap();
+        let old = semaphore_e2ee::device_id(&my_list.active()[0].sign);
+        let mut random = |out: &mut [u8]| out.fill(9);
+        let members = [
+            Member {
+                user: me,
+                head: my_list.head(),
+            },
+            Member {
+                user: them,
+                head: their_list.head(),
+            },
+        ];
+        let record = (1, Hash([8; 32]));
+        let (key, header) =
+            Header::create(&mut random, &theirs, them, chat, record, members, &[]).unwrap();
+        let outer = Header::read_outer(&header).unwrap();
+        let sealed = seal_outer(&mut random, &outer, &key, &my_list, old).unwrap();
+        let mut newer = sealed.to_vec();
+        newer[0] += 1;
+
+        let mut state = State::new(user_text(me), device_text(9), String::new());
+        for (user, list) in [(me, &my_list), (them, &their_list)] {
+            let event = Event::Lists {
+                user: user_text(user),
+                lists: vec![ListFact::of(list)],
+                now: 1,
+                clock: 1,
+            };
+            state = state
+                .apply(event)
+                .save(|_, _, _| Ok::<(), ()>(()))
+                .ok()
+                .unwrap()
+                .0;
+        }
+        let mut book = Book::default();
+        book.add(&user_text(me), std::slice::from_ref(&my_list), |_| true);
+        book.add(&user_text(them), std::slice::from_ref(&their_list), |_| {
+            true
+        });
+        let old = uuid::Uuid::from_bytes(*old.as_bytes()).to_string();
+        let seal = |device: &str, sealed: &[u8]| serde_json::json!({ "device": device, "sealed": semaphore_e2ee::base64url(sealed) });
+        let reference = semaphore_e2ee::base64url(outer.key_ref().as_bytes());
+        let row = serde_json::from_value(serde_json::json!({
+            "ref": reference,
+            "header": semaphore_e2ee::base64url(&header),
+            "seals": [seal(&device_text(9), &newer), seal(&old, &sealed)],
+        }))
+        .unwrap();
+        let held = [
+            (device_text(9), SealSecret::from_bytes(&[10; 32])),
+            (old, SealSecret::from_bytes(&[6; 32])),
+        ];
+        let read = read_key(&Served {
+            state: &state,
+            book: &book,
+            chat,
+            me,
+            with: them,
+            key_ref: &reference,
+            row: &row,
+            mine: &held,
+        });
+        assert!(read.key.is_some() && read.seals.sealed && !read.seals.too_new);
     }
 
     #[test]
@@ -417,11 +530,11 @@ mod tests {
         };
         let (long, fork) = (with(4), with(5));
         let mut book = Book::default();
-        book.add("them", std::slice::from_ref(&short));
-        book.add("them", std::slice::from_ref(&long));
-        book.add("them", std::slice::from_ref(&short));
+        book.add("them", std::slice::from_ref(&short), |_| true);
+        book.add("them", std::slice::from_ref(&long), |_| true);
+        book.add("them", std::slice::from_ref(&short), |_| true);
         assert!(book.0["them"] == [long.clone()]);
-        book.add("them", std::slice::from_ref(&fork));
+        book.add("them", std::slice::from_ref(&fork), |_| true);
         assert!(book.0["them"] == [long, fork]);
     }
 }
