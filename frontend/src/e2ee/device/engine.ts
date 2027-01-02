@@ -31,7 +31,9 @@ import {
   chat as chatOf,
   consentFactOf,
   listFactOf,
+  isAppDevice,
   mayHandOver,
+  mayRepair,
   mode,
   nobodyCanRead,
   devicesOffer,
@@ -81,6 +83,7 @@ import {
   type TabHeader,
 } from './chatTasks';
 import { ListBook, sameLists, type AcceptedPeople } from './lists';
+import { Repair, type RepairHost } from './repair';
 import {
   OFF_SNAPSHOT,
   type ChatView,
@@ -132,6 +135,8 @@ export interface EngineDeps {
   readonly api: DeviceApi;
   /** The session of the access token, or null when it is not this user's. */
   readonly session: () => string | null;
+  /** The id of the socket's connection, or null while there is none. Without it nothing is repaired. */
+  readonly socket?: () => string | null;
   /** Null where the browser has no Web Locks: the engine does not run then. */
   readonly locks: LockManager | null;
   readonly channel?: () => BroadcastChannel | null;
@@ -222,6 +227,17 @@ const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
   headers: true,
   bad_seal: true,
 };
+
+/** Taps about devices and their keys: repair gives way to them. */
+const DEVICE_TAPS: ReadonlySet<Tap['what']> = new Set<Tap['what']>([
+  'yes',
+  'no',
+  'history',
+  'remove',
+  'sign_out',
+  'start_over',
+  'that_was_me',
+]);
 
 /** The tasks that post to a chat: their pauses are by kind and chat, not by task. */
 const postsTo = (action: Action): string | null =>
@@ -418,6 +434,9 @@ export class DeviceEngine {
   private unanswered = false;
 
   private readonly outbox: Outbox;
+  private readonly repair: Repair;
+  /** The connection my list was last read on. */
+  private listReadOn: string | null = null;
   /** Sends waiting for a chat's records, or for a new connection. */
   private checkWaiters = new Map<string, Set<() => void>>();
   private connectWaiters = new Set<() => void>();
@@ -446,6 +465,58 @@ export class DeviceEngine {
     this.api = boundedApi(cuttable(deps.api, () => this.cut), deps.callTimeout ?? CHAT_CALL_MS);
     this.host = this.chatHost();
     this.outbox = new Outbox(this.outboxHost());
+    this.repair = new Repair(this.repairHost());
+  }
+
+  private repairHost(): RepairHost {
+    return {
+      api: this.api,
+      page: this.deps.historyBatch ?? HISTORY_BATCH,
+      perRead: KEY_REFS_PER_READ,
+      pauses: this.pauses,
+      connection: () => {
+        const on = this.connectionKey();
+        if (on === null || on !== this.listReadOn || this.needSync || this.state === null) return null;
+        // Older keys a person asked to have sent go first, also while they wait
+        return todo(this.state).some((task) => task.do.type === 'seal_history') ? null : on;
+      },
+      targets: () => this.repairTargets(),
+      head: () => {
+        const list = this.ownList();
+        return list ? b64(list.head.hash) : null;
+      },
+      seal: async (key, target) => {
+        const list = this.ownList();
+        if (!this.keys || !list) return null;
+        return this.sealFor(key, uuidText(this.keys.sign.deviceId), list, target, mayRepair);
+      },
+      wake: () => this.wake(),
+      reread: () => (this.needSync = true),
+    };
+  }
+
+  private connectionKey(): string | null {
+    const socket = this.deps.socket?.() ?? null;
+    const session = this.deps.session();
+    return socket === null || session === null ? null : `${session} ${socket}`;
+  }
+
+  /** My other active app devices that older keys may go to, on a listed device. */
+  private repairTargets(): string[] {
+    const state = this.state;
+    const list = this.ownList();
+    if (state === null || this.keys === null || !list) return [];
+    const mine = own(state);
+    if (mine.status !== 'listed') return [];
+    const head: Head = { generation: list.generation, number: list.head.number, hash: b64(list.head.hash) };
+    const devices = new Set((this.newestOwn()?.entries ?? []).map((entry) => entry.device));
+    return [...devices].filter(
+      (device) =>
+        device !== mine.device &&
+        !mine.refused.includes(device) &&
+        isAppDevice(state, this.deps.userId, device) &&
+        mayHandOver(state, head, device),
+    );
   }
 
   private outboxHost(): OutboxHost {
@@ -904,6 +975,7 @@ export class DeviceEngine {
     if (tap.what === 'send' || tap.what === 'react') {
       return this.leading ? this.outbox.send(tap.request, until) : Promise.resolve(null);
     }
+    if (DEVICE_TAPS.has(tap.what)) this.repair.drop();
     const change = (event: Event) => this.change(event, {}, true, until);
     const leaving = tap.what === 'sign_out';
     if (leaving) this.interrupt();
@@ -1425,7 +1497,7 @@ export class DeviceEngine {
     }
     const task = this.nextTask();
     if (task) await this.runTask(task);
-    else await this.idle();
+    else if (!(await this.repair.step(this.now))) await this.idle();
     return true;
   }
 
@@ -1513,7 +1585,9 @@ export class DeviceEngine {
     // The same look at the clock as `due`, so no retry falls between the two
     const now = this.now;
     const next = Math.min(
-      ...[...this.retries.values()].map((retry) => retry.due).filter((due) => due > now),
+      ...[...[...this.retries.values()].map((retry) => retry.due), this.repair.resumes()].filter(
+        (due) => due > now,
+      ),
     );
     let timer: ReturnType<typeof setTimeout> | undefined;
     await new Promise<void>((resolve) => {
@@ -1726,6 +1800,7 @@ export class DeviceEngine {
   /** Read my lists and devices, and let the rules decide. */
   private async sync(): Promise<boolean> {
     this.needSync = false;
+    const on = this.connectionKey();
     const reply = await this.api.me();
     if (!reply.ok) {
       this.needSync = true;
@@ -1733,6 +1808,7 @@ export class DeviceEngine {
       return false;
     }
     await this.readMe(reply.value);
+    this.listReadOn = on;
     return true;
   }
 
@@ -2180,6 +2256,7 @@ export class DeviceEngine {
     me: string,
     list: e2ee.DeviceList,
     target: string,
+    may: typeof mayHandOver = mayHandOver,
   ): Promise<string | null> {
     const mine = key.seals.find((seal) => seal.device === me);
     const bytes = e2ee.base64UrlToBytes(key.header);
@@ -2191,7 +2268,7 @@ export class DeviceEngine {
       const head = header.members.find((member) => e2ee.equal(member.user, this.user))?.head;
       if (!head) return null;
       const named: Head = { generation: head.generation, number: head.number, hash: b64(head.hash) };
-      if (!mayHandOver(this.state!, named, target)) return null;
+      if (!may(this.state!, named, target)) return null;
       const opened = await openSeal(sealed, header, this.keys!.sign.deviceId, this.keys!.seal);
       if ('outcome' in opened) return null;
       const again = await sealKey(header, opened, list, uuidBytes(target) as e2ee.DeviceId);
@@ -2409,6 +2486,8 @@ export class DeviceEngine {
     this.registered = null;
     this.lasting = null;
     this.history = {};
+    this.repair.clear();
+    this.listReadOn = null;
     this.askedToKeep = false;
     this.text = null;
     this.parsed = null;

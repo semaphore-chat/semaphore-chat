@@ -120,6 +120,26 @@ describe('useE2eeEngine', () => {
   });
 });
 
+describe('the socket', () => {
+  it('is what the engine asks for the connection it is on', async () => {
+    const started = vi.spyOn(DeviceEngine.prototype, 'start');
+    settings.value = { encryptedDms: true };
+    Object.assign(socket, { connected: true, id: 'one' });
+    const hook = renderHook(() => useE2eeEngine());
+    await waitFor(() => expect(started).toHaveBeenCalled());
+    const { deps } = started.mock.contexts[0] as unknown as { deps: { socket(): string | null } };
+    expect(deps.socket()).toBe('one');
+    Object.assign(socket, { connected: false });
+    expect(deps.socket()).toBeNull();
+    Object.assign(socket, { connected: true, id: 'two' });
+    expect(deps.socket()).toBe('two');
+    hook.unmount();
+    expect(deps.socket()).toBeNull();
+    Object.assign(socket, { connected: false, id: undefined });
+    started.mockRestore();
+  });
+});
+
 describe('a browser that keeps chats', () => {
   /** A record this app can't read: it may hold encrypted chats. */
   const keep = () => new DeviceStore(() => factory).put(USER, 'not json', 1, 0);

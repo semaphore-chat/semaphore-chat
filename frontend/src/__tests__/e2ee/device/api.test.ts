@@ -72,6 +72,17 @@ describe('deviceApi', () => {
     vi.mocked(sdk.e2EeControllerGetMe).mockRejectedValueOnce(new Error('offline'));
     expect(await deviceApi(USER).me()).toEqual({ ok: false, status: null, code: null });
   });
+  it('says how long a 429 asks to wait', async () => {
+    vi.mocked(getAccessToken).mockReturnValue(token(USER));
+    const refused = (status: number, headers: Record<string, string>) =>
+      vi.mocked(sdk.e2EeControllerGetMe).mockResolvedValueOnce({
+        response: { ok: false, status, headers: new Headers(headers) },
+      } as never);
+    refused(429, { 'retry-after-medium': '7' });
+    expect(await deviceApi(USER).me()).toEqual({ ok: false, status: 429, code: null, retryAfterMs: 7000 });
+    refused(503, { 'retry-after': '7' });
+    expect(await deviceApi(USER).me()).toEqual({ ok: false, status: 503, code: null });
+  });
   it('sends the proof with a list that replaces one', async () => {
     vi.mocked(getAccessToken).mockReturnValue(token(USER));
     await deviceApi(USER).createList('entries', { password: 'right' });

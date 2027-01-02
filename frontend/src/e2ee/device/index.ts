@@ -29,6 +29,13 @@ function changed(): void {
   for (const listener of listeners) listener();
 }
 
+/** Asked of the app's socket when needed: it connects and reconnects beside the engine. */
+let socketId: () => string | null = () => null;
+
+export function e2eeSocket(id: () => string | null): void {
+  socketId = id;
+}
+
 async function persist(): Promise<boolean | null> {
   const storage = navigator.storage;
   if (!storage?.persist) return null;
@@ -55,6 +62,7 @@ function start(userId: string): () => void {
       const token = tokenSession();
       return token?.user === userId ? token.session : null;
     },
+    socket: () => socketId(),
     locks: navigator.locks ?? null,
     channel: () =>
       typeof BroadcastChannel === 'undefined'

@@ -43,6 +43,8 @@ export type Reply<T> =
       readonly code: string | null;
       /** What the server said with a refusal, parsed; on the chat routes only. */
       readonly body?: unknown;
+      /** How long a 429 asks to wait. */
+      readonly retryAfterMs?: number;
     };
 
 /** What a person shows to start over: the password, or a sign-in at the provider. */
@@ -76,6 +78,18 @@ export interface DeviceApi {
   deleteSeal(keyRef: string, device: string): Promise<Reply<void>>;
 }
 
+/** How long the server asks to be left alone, by any of its limits' headers; null if it doesn't. */
+export function retryAfterMs(response: Response | undefined): number | null {
+  const after = Number(
+    response?.headers?.get('retry-after') ??
+      response?.headers?.get('retry-after-short') ??
+      response?.headers?.get('retry-after-medium') ??
+      response?.headers?.get('retry-after-long') ??
+      NaN,
+  );
+  return Number.isFinite(after) ? after * 1000 : null;
+}
+
 /** The user and session of the access token this tab holds. */
 export function tokenSession(): { user: string; session: string } | null {
   const token = getAccessToken();
@@ -106,11 +120,13 @@ export function deviceApi(userId: string): DeviceApi {
       const { data, error, response } = await send();
       if (response?.ok) return { ok: true, value: data as T };
       const code = (error as { errorCode?: unknown } | undefined)?.errorCode;
+      const after = response?.status === 429 ? retryAfterMs(response) : null;
       return {
         ok: false,
         status: response?.status ?? null,
         code: typeof code === 'string' ? code : null,
         ...(withBody ? { body: error } : {}),
+        ...(after === null ? {} : { retryAfterMs: after }),
       };
     } catch {
       return { ok: false, status: null, code: null };
