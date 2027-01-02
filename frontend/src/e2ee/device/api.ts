@@ -33,6 +33,7 @@ import type {
   RegisterEeDeviceDto,
   SessionInfoDto,
 } from '../../api-client/types.gen';
+import { retryAfterMs as longestRetryAfterMs } from '../../utils/retryAfter';
 import { getAccessToken } from '../../utils/tokenService';
 
 export type Reply<T> =
@@ -78,16 +79,9 @@ export interface DeviceApi {
   deleteSeal(keyRef: string, device: string): Promise<Reply<void>>;
 }
 
-/** How long the server asks to be left alone, by any of its limits' headers; null if it doesn't. */
+/** How long the server asks to be left alone, by the longest of its limits' headers; null if it doesn't. */
 export function retryAfterMs(response: Response | undefined): number | null {
-  const after = Number(
-    response?.headers?.get('retry-after') ??
-      response?.headers?.get('retry-after-short') ??
-      response?.headers?.get('retry-after-medium') ??
-      response?.headers?.get('retry-after-long') ??
-      NaN,
-  );
-  return Number.isFinite(after) ? after * 1000 : null;
+  return response?.headers ? longestRetryAfterMs(response.headers) : null;
 }
 
 /** The user and session of the access token this tab holds. */

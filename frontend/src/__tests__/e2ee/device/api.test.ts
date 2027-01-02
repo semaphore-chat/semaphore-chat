@@ -80,6 +80,8 @@ describe('deviceApi', () => {
       } as never);
     refused(429, { 'retry-after-medium': '7' });
     expect(await deviceApi(USER).me()).toEqual({ ok: false, status: 429, code: null, retryAfterMs: 7000 });
+    refused(429, { 'retry-after': '2', 'retry-after-medium': '60', 'retry-after-history': '30' });
+    expect(await deviceApi(USER).me()).toEqual({ ok: false, status: 429, code: null, retryAfterMs: 60_000 });
     refused(503, { 'retry-after': '7' });
     expect(await deviceApi(USER).me()).toEqual({ ok: false, status: 503, code: null });
   });

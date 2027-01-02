@@ -446,6 +446,21 @@ describe('repair', () => {
     expect(server.count('postSeals')).toBe(0);
   });
 
+  it('posts nothing while my list is to be read again, and comes back to the page after', async () => {
+    const { one, a, rest: [b] } = await devices();
+    await makeKeys(one, 2);
+    const calls: string[] = [];
+    whileSealing(a, () => {
+      calls.length = 0;
+      a.nudge();
+    });
+    server.after.set('me', async () => void calls.push('me'));
+    server.after.set('postSeals', async () => void calls.push('postSeals'));
+    connect(a);
+    await eventually(() => sealedTo(b.id) === 2);
+    expect(calls.slice(0, 2)).toEqual(['me', 'postSeals']);
+  });
+
   it('reads no further keys once halted while it seals', async () => {
     const { one, a } = await devices(1, { historyBatch: undefined });
     await makeKeys(one, 101);

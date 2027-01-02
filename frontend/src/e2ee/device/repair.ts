@@ -129,6 +129,11 @@ export class Repair {
   private ask<T>(job: Job, request: () => Promise<Reply<T>>, then: (value: T) => void | Promise<void>): void {
     // None for work that was let go of, also while it was sealing
     if (this.job !== job) return;
+    // News that came meanwhile is read first; the device gets its turn again after
+    if (this.host.connection() !== this.connection || !this.stillGood(job)) {
+      this.drop();
+      return;
+    }
     void request().then((reply) => {
       job.next = () => (reply.ok ? then(reply.value) : this.failed(job.target, reply));
       this.host.wake();
