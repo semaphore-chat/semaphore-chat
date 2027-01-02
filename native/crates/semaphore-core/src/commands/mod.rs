@@ -360,6 +360,7 @@ impl State {
         self.w6 = Default::default();
         self.w7 = Default::default();
         self.session_epoch += 1;
+        self.sealed = Default::default();
         if self.e2ee.clear_view() {
             self.view_changed(crate::model::ViewKey::E2ee);
         }

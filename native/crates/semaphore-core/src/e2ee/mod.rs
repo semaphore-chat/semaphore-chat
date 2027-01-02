@@ -8,12 +8,15 @@
 //!   list right by carrying out the tasks of the rules.
 
 pub mod account;
+pub(crate) mod chat;
 mod engine;
 pub mod question;
 pub(crate) mod scan;
 pub mod store;
 mod tap;
 pub mod words;
+
+pub use chat::opened::{Closed, E2eeRow};
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;

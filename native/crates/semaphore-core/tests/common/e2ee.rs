@@ -730,6 +730,24 @@ impl E2eeBackend for FakeBackend {
             .await
     }
 
+    async fn e2ee_delete_seal(
+        &self,
+        session: &E2eeSession,
+        key_ref: String,
+        device: String,
+    ) -> Result<(), E2eeCallError> {
+        self.e2ee
+            .check(session)?
+            .ask("delete_seal", session, |rows| {
+                let key = rows.keys.iter_mut().find(|key| key.key_ref == key_ref);
+                let found = key.and_then(|key| key.seals.remove(&device));
+                found
+                    .map(drop)
+                    .ok_or_else(|| failed(Some(404), Some("NOT_FOUND")))
+            })
+            .await
+    }
+
     async fn e2ee_sessions(
         &self,
         session: &E2eeSession,

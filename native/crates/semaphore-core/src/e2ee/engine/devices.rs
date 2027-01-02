@@ -250,7 +250,8 @@ impl Run<'_> {
             let Ok(id) = uuid::Uuid::parse_str(&user) else {
                 continue;
             };
-            if !held {
+            // A writer of a sealed message may be someone the rules have not met.
+            if !held && !self.opening.awaiting.contains(&user) {
                 continue;
             }
             self.reading = Some(user.clone());

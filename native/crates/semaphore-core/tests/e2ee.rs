@@ -11,6 +11,8 @@ mod edges;
 mod history;
 #[path = "e2ee/limits.rs"]
 mod limits;
+#[path = "e2ee/opening.rs"]
+mod opening;
 #[path = "e2ee/recovery.rs"]
 mod recovery_make;
 #[path = "e2ee/recovery_use.rs"]
