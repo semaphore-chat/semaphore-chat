@@ -163,7 +163,7 @@ pub fn answer_line(answer: E2eeAnswer) -> Option<&'static str> {
     use E2eeAnswer as A;
     Some(match answer {
         A::Taken | A::NeedsProof { .. } => return None,
-        A::Stale => CHANGED,
+        A::Stale | A::OtherPerson => CHANGED,
         A::Doubt => DOUBT,
         A::Full => FULL,
         A::Failed | A::LastDevice | A::SendingHistory | A::KeptKeys => FAILED,

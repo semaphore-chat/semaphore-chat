@@ -134,6 +134,11 @@ impl Run<'_> {
             Tap::RecoveryRemove { id } => self.recovery_remove(id, &claim).await,
             Tap::OlderSeen => self.older_seen(&claim).await,
             Tap::ThatWasMe => self.that_was_me(&claim).await,
+            Tap::Turn { chat, on } => self.turn_tap(chat, on, &claim).await,
+            Tap::CancelTurn { chat } => self.cancel_turn_tap(chat, &claim).await,
+            Tap::WriteReadable { chat, record } => {
+                self.write_readable_tap(chat, record, &claim).await
+            }
             Tap::UseServerDevices { doubt } => self.use_server_devices(doubt, &claim).await,
             Tap::SetUpAgain => self.set_up_again(&claim).await,
             Tap::StartOver { password } => self.start_over(password, &claim).await,

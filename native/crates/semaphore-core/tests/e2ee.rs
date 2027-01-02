@@ -13,6 +13,8 @@ mod history;
 mod limits;
 #[path = "e2ee/opening.rs"]
 mod opening;
+#[path = "e2ee/records.rs"]
+mod records;
 #[path = "e2ee/recovery.rs"]
 mod recovery_make;
 #[path = "e2ee/recovery_use.rs"]
@@ -63,6 +65,10 @@ struct Disk {
     slow_delete: u64,
     secret_writes: u32,
     secret_reads: u32,
+    /// The run is left hanging once this many more file writes are stored, as one that is
+    /// killed there.
+    killed_after: Option<u32>,
+    killed: bool,
     /// Every pair ever written to the secret store.
     pairs: HashSet<String>,
 }
@@ -204,6 +210,17 @@ impl E2eeAccountStore for Opened {
             disk.files.insert(self.name.clone(), text);
         }
         self.store.log(format!("file.write {status}"));
+        let killed = {
+            let mut disk = self.store.disk();
+            let left = disk.killed_after.map(|left| left.saturating_sub(1));
+            disk.killed_after = left.filter(|left| *left > 0);
+            let killed = left == Some(0);
+            disk.killed |= killed;
+            killed
+        };
+        if killed {
+            std::future::pending::<()>().await;
+        }
         Ok(())
     }
 

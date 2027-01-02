@@ -661,7 +661,8 @@ async fn a_lost_reading_of_the_writers_lists_is_made_again() {
         "{:?}",
         world.shows(&first)
     );
-    assert_eq!(world.server.count("lists"), 3);
+    // Two lost, and one for the chat that came on the screen.
+    assert_eq!(world.server.count("lists"), 4);
     world.stop().await;
 }
 

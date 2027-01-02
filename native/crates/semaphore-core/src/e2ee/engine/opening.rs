@@ -45,7 +45,7 @@ pub(super) struct Opening {
     asking: HashSet<Name>,
     /// Keys the server gave, not yet settled.
     held: BTreeMap<Name, wire::EeKeyDto>,
-    book: Book,
+    pub(super) book: Book,
     parked: ParkedHeaders,
     /// Writers whose lists were asked for because of a key, and are not here yet.
     pub(super) awaiting: HashSet<String>,
@@ -85,14 +85,22 @@ impl Opening {
 impl State {
     /// The other person of a DM as the list of chats has it; `None` for a group or a chat that
     /// is not in it.
-    fn dm_other(&self, chat: &str) -> Option<String> {
+    pub(super) fn dm_other(&self, chat: &str) -> Option<String> {
         let groups = self.cache.dm_groups(&keys::op(keys::DMS))?;
-        let group = groups.iter().find(|g| g.id == chat && !g.is_group)?;
-        let me = self.me_id();
-        let mut others = group.members.iter().filter(|m| m.user_id != me);
-        let other = others.next()?.user_id.clone();
-        others.next().is_none().then_some(other)
+        other_in(groups, chat, self.me_id())
     }
+}
+
+/// The other person of `chat`, if these chats have it as a DM of two people.
+pub(super) fn other_in(
+    groups: &[wire::DmGroupResponseDto],
+    chat: &str,
+    me: &str,
+) -> Option<String> {
+    let group = groups.iter().find(|g| g.id == chat && !g.is_group)?;
+    let mut others = group.members.iter().filter(|m| m.user_id != me);
+    let other = others.next()?.user_id.clone();
+    others.next().is_none().then_some(other)
 }
 
 impl Run<'_> {

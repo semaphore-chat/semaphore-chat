@@ -14,7 +14,7 @@ use tokio::time::timeout;
 use zeroize::Zeroizing;
 
 use crate::Core;
-use crate::model::{E2eeAnswer, E2eeRecoveryMade, E2eeSignOut, RecoveryText};
+use crate::model::{E2eeAnswer, E2eeRecoveryMade, E2eeSignOut, RecordPoint, RecoveryText};
 
 /// How long a tap waits to be claimed; a claimed one is then given as long again to end.
 pub(crate) const TAP_LIMIT: Duration = Duration::from_secs(10);
@@ -108,6 +108,18 @@ pub(crate) enum Tap {
     },
     OlderSeen,
     ThatWasMe,
+    /// Turn a chat's encryption on or off.
+    Turn {
+        chat: String,
+        on: bool,
+    },
+    CancelTurn {
+        chat: String,
+    },
+    WriteReadable {
+        chat: String,
+        record: Option<RecordPoint>,
+    },
     UseServerDevices {
         doubt: String,
     },
@@ -333,7 +345,7 @@ impl Core {
         self.read(|state| state.e2ee.retry());
     }
 
-    async fn e2ee_tap(&self, tap: Tap, absent: E2eeAnswer) -> E2eeAnswer {
+    pub(crate) async fn e2ee_tap(&self, tap: Tap, absent: E2eeAnswer) -> E2eeAnswer {
         let Some((key, taps)) = self.read(|state| state.e2ee.taps()) else {
             return absent;
         };

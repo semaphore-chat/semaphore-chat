@@ -36,6 +36,8 @@ const TIME: &str = "2026-01-01T00:00:00Z";
 pub struct Lies {
     /// Only this many records of a chat are answered: 0 hides them, fewer than all cuts them.
     pub records_shown: HashMap<String, usize>,
+    /// The records of a chat are answered at these places, in this order, so also twice.
+    pub records_as: HashMap<String, Vec<usize>>,
     /// What `me` and `lists` give for a user instead: an older list, or a forked one.
     pub lists: HashMap<String, Vec<u8>>,
     /// The header (base64url) answered for a key ref instead of its own.
@@ -211,7 +213,11 @@ pub(super) fn own_seals(rows: &Rows, user: &str, key: &FakeKey) -> Vec<Value> {
 }
 
 fn records_dto(rows: &Rows, chat: &str) -> wire::DmEncryptionDto {
-    let (records, times) = believed_log(rows, chat).dto(usize::MAX);
+    let (mut records, mut times) = believed_log(rows, chat).dto(usize::MAX);
+    if let Some(places) = rows.chats.lies.records_as.get(chat) {
+        records = places.iter().map(|at| records[*at].clone()).collect();
+        times = places.iter().map(|at| times[*at].clone()).collect();
+    }
     parsed(json!({ "records": records, "times": times }))
 }
 

@@ -230,6 +230,8 @@ pub enum E2eeAnswer {
     Taken,
     /// What the person saw is no longer so.
     Stale,
+    /// The chat is held with somebody other than the one it is now said to be with.
+    OtherPerson,
     Doubt,
     Full,
     Failed,
@@ -316,4 +318,11 @@ pub struct E2eeDevice {
     pub sending_older: bool,
     /// Whether to offer "Send older messages to this device".
     pub can_send_older: bool,
+}
+
+/// An on/off record of a chat, as a screen showed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordPoint {
+    pub number: u64,
+    pub hash: String,
 }

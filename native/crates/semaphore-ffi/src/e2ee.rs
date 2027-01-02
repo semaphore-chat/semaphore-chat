@@ -78,6 +78,7 @@ pub enum E2eeSignOut {
 pub enum E2eeAnswer {
     Taken,
     Stale,
+    OtherPerson,
     Doubt,
     Full,
     Failed,

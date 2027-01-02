@@ -247,7 +247,30 @@ pub fn write_record(
     change: Change,
     extension: &[u8],
 ) -> Result<Vec<u8>, WriteError> {
-    let (kind, members) = match change {
+    let (kind, members) = kind_of(user, change)?;
+    if previous.is_some_and(|record| record.chat != chat) {
+        return Err(WriteError::Chat);
+    }
+    let after = previous.map(|record| (record.number, record.hash));
+    write(writer, user, chat, after, (kind, members), extension)
+}
+
+/// [`write_record`] after the record with this number and hash, for a writer that holds no more of
+/// it than that.
+pub fn write_record_after(
+    writer: &SigningKey,
+    user: UserId,
+    chat: ChatId,
+    after: Option<(u32, Hash)>,
+    change: Change,
+    extension: &[u8],
+) -> Result<Vec<u8>, WriteError> {
+    write(writer, user, chat, after, kind_of(user, change)?, extension)
+}
+
+/// The kind byte and the members a change is written with.
+fn kind_of(user: UserId, change: Change) -> Result<(u8, Vec<UserId>), WriteError> {
+    Ok(match change {
         Change::On(mut people) => {
             people.sort_by_key(|user| user.0);
             if people[0] == people[1] || !people.contains(&user) {
@@ -256,14 +279,24 @@ pub fn write_record(
             (1, people.to_vec())
         }
         Change::Off => (2, Vec::new()),
-    };
-    if previous.is_some_and(|record| record.chat != chat) {
-        return Err(WriteError::Chat);
-    }
+    })
+}
+
+fn write(
+    writer: &SigningKey,
+    user: UserId,
+    chat: ChatId,
+    after: Option<(u32, Hash)>,
+    (kind, members): (u8, Vec<UserId>),
+    extension: &[u8],
+) -> Result<Vec<u8>, WriteError> {
     if extension.len() > MAX_EXTENSION {
         return Err(WriteError::Extension);
     }
-    let (number, before) = following(previous).ok_or(WriteError::RecordNumber)?;
+    let (number, before) = match after {
+        None => (1, Hash([0; 32])),
+        Some((number, hash)) => (number.checked_add(1).ok_or(WriteError::RecordNumber)?, hash),
+    };
     let mut out = vec![VERSION, kind, PLACE_DM];
     out.extend_from_slice(&chat.0);
     out.extend_from_slice(&number.to_be_bytes());

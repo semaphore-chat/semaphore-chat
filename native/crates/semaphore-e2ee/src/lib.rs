@@ -39,7 +39,9 @@ pub use message::{
     read_message, seal_message,
 };
 pub use note::{Handover, NoteChat, NoteContext, NoteList, NotePerson, read_note, write_note};
-pub use record::{Change, Record, RecordContext, RecordKind, Switch, write_record};
+pub use record::{
+    Change, Record, RecordContext, RecordKind, Switch, write_record, write_record_after,
+};
 pub use recovery::RecoveryKey;
 pub use scan::DeviceNote;
 pub use seal::{SealSecret, open_outer, open_seal, seal_key, seal_outer};

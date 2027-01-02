@@ -792,7 +792,13 @@ async fn an_older_list_from_the_server_makes_nothing_happen_twice() {
     hours().await;
     a.nudge();
     hours().await;
-    assert_eq!(server.count("add_entries"), 1);
+    // The one add, and then the same entry handed back to a server that shows it no more.
+    let sent = server.rows.lock().unwrap().added.clone();
+    assert!(
+        sent.len() > 1 && sent.iter().all(|body| *body == sent[0]),
+        "{sent:?}"
+    );
+    assert_eq!(entries(&server), 2);
     assert_eq!(a.rig.core.e2ee().devices.len(), 2);
     // Nothing is decided on it either: the keys stay.
     assert_eq!(sign_out(&a, E2eeSignOut::Ask).await, E2eeAnswer::KeptKeys);

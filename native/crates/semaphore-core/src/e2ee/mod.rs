@@ -36,6 +36,8 @@ pub(crate) struct Signals {
     questions: Mutex<question::Questions>,
     /// Users whose lists the server said changed, not yet looked at.
     changed: Mutex<BTreeSet<String>>,
+    /// The chats a screen has shown, and those whose records are to be read anew.
+    chats: Mutex<chat::records::OpenChats>,
     /// The recovery key being made, until it is on the list.
     recovery: Mutex<engine::Drafts>,
     /// The keys a device signing in with a code made, until the engine takes them.
@@ -64,6 +66,7 @@ impl Default for Signals {
             leaving: watch::Sender::new(false),
             questions: Mutex::default(),
             changed: Mutex::default(),
+            chats: Mutex::default(),
             recovery: Mutex::default(),
             made: Mutex::default(),
             expected: Mutex::default(),
@@ -84,6 +87,16 @@ impl Signals {
     pub(crate) fn list_changed(&self, user: &str) {
         lock(&self.changed).insert(user.to_owned());
         self.nudge();
+    }
+
+    /// The server said a chat's encryption records changed.
+    pub(crate) fn records_changed(&self, chat: &str) {
+        lock(&self.chats).changed(chat);
+        self.wake();
+    }
+
+    fn chats(&self) -> std::sync::MutexGuard<'_, chat::records::OpenChats> {
+        lock(&self.chats)
     }
 
     fn take_changed(&self) -> BTreeSet<String> {
@@ -132,6 +145,7 @@ impl Signals {
     /// The session is over. True if the view was not already empty.
     pub(crate) fn clear_view(&self) -> bool {
         *lock(&self.made) = None;
+        *lock(&self.chats) = Default::default();
         self.take_expected();
         self.publish(E2eeView::default())
     }

@@ -942,6 +942,7 @@ impl Core {
             let result = change(&mut state, now);
             state.settle_loaded_sends(now);
             state.mark_if_reading();
+            state.note_chat_on_screen();
             state.collect_events();
             if !state.effects.is_empty()
                 && let Some(waker) = &state.driver

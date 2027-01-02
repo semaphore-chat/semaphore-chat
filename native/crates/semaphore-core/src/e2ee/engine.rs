@@ -10,6 +10,8 @@
 //! stop safe, and a file write that has begun finishes by itself.
 //!
 //! - `devices`: my other devices. Who waits, letting one in, notes, sessions, leaving.
+//! - `records`: a chat's on/off records, read and signed, and what is handed back to a server that
+//!   lost it.
 //! - `history`: older messages for another device, a request at a time and after everything else.
 //! - `recovery`: making my recovery key and taking it off.
 //! - `recover`: coming back with a typed recovery key.
@@ -61,6 +63,7 @@ const END_LIMIT: Duration = Duration::from_secs(30);
 mod devices;
 mod history;
 mod opening;
+mod records;
 mod recover;
 mod recovery;
 mod taps;
@@ -100,6 +103,11 @@ enum RetryKey {
     Lists(uuid::Uuid),
     /// The post of a recovery key whose answer is not known.
     Recovery,
+    /// The records of a chat that are to be read.
+    Records(uuid::Uuid),
+    /// Posts to a chat, which pause by kind and chat: a record signed, records handed back.
+    Sign(uuid::Uuid),
+    HandBack(uuid::Uuid),
     Task(u64),
 }
 
@@ -178,6 +186,16 @@ fn waits_for(task: &Action, other: &Action) -> bool {
             matches!(other, A::NewKeys { .. })
         }
         A::Register { .. } => matches!(other, A::NewKeys { .. } | A::StartList { .. }),
+        A::HandBackList { .. } | A::HandBackEntries { .. } => matches!(other, A::NewKeys { .. }),
+        // The server has to know the signer's list before it takes a record of theirs.
+        A::HandBackRecords { .. } => matches!(
+            other,
+            A::NewKeys { .. }
+                | A::Register { .. }
+                | A::HandBackList { .. }
+                | A::HandBackEntries { .. }
+        ),
+        A::SignRecord { .. } => matches!(other, A::NewKeys { .. } | A::Register { .. }),
         _ => false,
     }
 }
@@ -197,7 +215,12 @@ fn has_runner(action: &Action) -> bool {
         | Action::DeleteKeys
         | Action::DeleteState
         | Action::SealHistory { .. }
-        | Action::DeleteOwnSeal { .. } => true,
+        | Action::DeleteOwnSeal { .. }
+        | Action::SignRecord { .. }
+        | Action::HandBackRecords { .. }
+        | Action::HandBackEntries { .. } => true,
+        // One that replaces another list needs a password, which only a tap has.
+        Action::HandBackList { proof, .. } => !proof,
         // Starting over is carried out by its tap only.
         Action::StartList { proof, .. } => !proof,
         _ => false,
@@ -251,6 +274,8 @@ fn refusal(error: &E2eeCallError) -> Refusal {
 /// What a call to the server brought.
 enum Answered {
     Sessions(Result<Vec<wire::SessionInfoDto>, E2eeCallError>),
+    /// A chat's records were read or posted, or something handed back.
+    Chat(Box<records::Brought>),
     /// One request of sending older messages.
     Older(history::Brought),
     /// A recovery key was sent again.
@@ -338,6 +363,7 @@ impl Answered {
             Self::Me(result) => result.as_ref().err(),
             Self::Sessions(result) => result.as_ref().err(),
             Self::Older(brought) => brought.error(),
+            Self::Chat(brought) => brought.error(),
             Self::Recovery(result) => result.as_ref().err(),
             Self::Other { result, .. } => result.as_ref().err(),
             Self::AddLook { result, .. } => result.as_ref().err(),
@@ -552,6 +578,7 @@ struct Run<'a> {
     retries: Retries,
     server: Option<Pending<Answered>>,
     opening: opening::Opening,
+    chats: records::Chats,
     history: history::History,
     /// The typed recovery key, while older messages are brought back with it.
     recovering: Option<recover::Recovering>,
@@ -596,6 +623,7 @@ impl Run<'_> {
                 .core
                 .read(|state| state.connection == ConnectionState::Suspended);
             self.cut_short_overdue();
+            self.take_chat_news(counts.reconnects);
             let working = !suspended && self.ended.as_ref() != Some(&self.key.session.session);
             if working {
                 self.open_wanted().await;
@@ -964,13 +992,21 @@ impl Run<'_> {
         if self.server.is_none() && self.read_beside() {
             return false;
         }
+        if self.server.is_none() && self.read_chat() {
+            return false;
+        }
         let todo: Vec<Task> = device_todo(&self.device)
             .iter()
             .filter(|task| has_runner(&task.action))
-            // A removal given up for now does not keep the session alive.
+            // A removal given up for now does not keep the session alive, and what can't be
+            // handed back does not hold up the records.
             .filter(|task| {
-                !matches!(task.action, Action::RemoveEntry { .. })
-                    || !self.retries.held(RetryKey::Task(task.id))
+                !matches!(
+                    task.action,
+                    Action::RemoveEntry { .. }
+                        | Action::HandBackEntries { .. }
+                        | Action::HandBackList { .. }
+                ) || !self.retries.held(RetryKey::Task(task.id))
             })
             .cloned()
             .collect();
@@ -1050,6 +1086,14 @@ impl Run<'_> {
                 }
                 Action::DeleteOwnSeal { key } if self.server.is_none() => {
                     self.delete_seal(task.id, key.clone());
+                }
+                Action::SignRecord { .. }
+                | Action::HandBackRecords { .. }
+                | Action::HandBackEntries { .. }
+                | Action::HandBackList { .. }
+                    if self.server.is_none() && self.chat_task(task).await =>
+                {
+                    return true;
                 }
                 Action::EndSession { device } if self.server.is_none() && *device != own => {
                     self.end_other(task.id, device.clone());
@@ -1248,6 +1292,7 @@ impl Run<'_> {
         }
         match answered {
             Answered::Older(brought) => self.older_brought(brought).await,
+            Answered::Chat(brought) => self.chat_brought(*brought).await,
             Answered::Recovery(result) => self.recovery_posted(result).await,
             Answered::Me(Ok(me)) => {
                 self.synced(me).await;
@@ -2143,6 +2188,7 @@ impl Core {
             retries: Retries::default(),
             server: None,
             opening: Default::default(),
+            chats: Default::default(),
             history: history::History::new(before),
             recovering: None,
             typed: None,

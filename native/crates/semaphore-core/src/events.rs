@@ -1329,7 +1329,9 @@ impl State {
             ServerEvent::E2eeDeviceAdded(_)
             | ServerEvent::E2eeDeviceWaiting(_) => self.e2ee.nudge(),
             ServerEvent::E2eeListChanged(event) => self.e2ee.list_changed(&event.user_id),
-            ServerEvent::DmEncryptionChanged(_) => {}
+            ServerEvent::DmEncryptionChanged(event) => {
+                self.e2ee.records_changed(&event.direct_message_group_id);
+            }
             // A sealed reaction changed; clients read the message's rows.
             ServerEvent::SealedReactionChanged(_) => {}
             // My entrance sound choice changed on another device: read it again.

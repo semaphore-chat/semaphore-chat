@@ -99,6 +99,11 @@ impl Book {
         }
     }
 
+    /// Every list read of `user`, also those not accepted.
+    pub(crate) fn all(&self, user: &str) -> &[List] {
+        self.0.get(user).map_or(&[], Vec::as_slice)
+    }
+
     pub(crate) fn accepted<'a>(
         &'a self,
         state: &'a State,
