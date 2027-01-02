@@ -262,6 +262,9 @@ class CoreStore(
     /** Moderating members (#1190): what may be done to each shown, the long-press sheet and the dialog. */
     val moderation = ModerationStore(CoreModeration(core), scope)
 
+    /** This session's encrypted chats: its devices, their question and notices. */
+    val e2ee = E2eeStore(CoreE2ee(core), scope)
+
     /**
      * The settings sections (notifications, sessions, profile), each read only while it is shown:
      * [openSettings] and [closeSettings] say which.
@@ -273,6 +276,7 @@ class CoreStore(
         timezone = { java.time.ZoneId.systemDefault().id },
         onOpened = { refresh() },
         onCollector = ::onCollector,
+        e2ee = e2ee,
     )
 
     /** "Add a community": create one, or join with an invite. */
@@ -995,6 +999,7 @@ class CoreStore(
             dmPresenceStates.values.forEach { it.value = null }
             authorColourStates.values.forEach { it.value = emptyMap() }
             settings.reset()
+            e2ee.reset()
             closeEntranceSound()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
         } else {
@@ -1031,6 +1036,7 @@ class CoreStore(
         onRefreshed()
         // After the Privacy gate: core's GIF view follows the switch it just set.
         if (session is SessionState.SignedIn) gifs.refresh() else gifs.reset()
+        if (session is SessionState.SignedIn) e2ee.refresh(views, requested)
         if (session is SessionState.SignedIn) settings.refresh(views, requested)
         if (session is SessionState.SignedIn) synchronized(channelMenus) { channelMenus.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(pinLists) { pinLists.toList() }.forEach { it.refresh(views, requested) }

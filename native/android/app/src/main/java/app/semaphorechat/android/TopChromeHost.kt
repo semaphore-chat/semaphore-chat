@@ -160,6 +160,7 @@ internal fun TopChromeHost(
             )
         }
         accountNotices?.let { AccountNotices(model, it, route) }
+        E2eeNoticeRows(model)
         // The mic foreground type was refused after the service started, or the mic could not be
         // published: the call listens. The call page says so under its buttons.
         if (current != null && (downgraded || micUnpublished) && route !is Route.Voice && route !is Route.DmCall) {

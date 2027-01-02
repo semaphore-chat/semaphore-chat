@@ -63,7 +63,8 @@ internal class ChangedViews(views: Set<ViewKey>) {
             is ViewKey.UnreadMarker, is ViewKey.ReactionUsers, is ViewKey.Gifs,
             -> Unit
 
-            // Read by the store or host that watches it, which gets the whole set.
+            // Read by the store or host that watches it, which gets the whole set (`E2ee` by
+            // `E2eeStore`, whether or not Settings is open).
             ViewKey.Voice, ViewKey.IncomingCall, ViewKey.NotificationSettings, ViewKey.Sessions,
             ViewKey.ProfileEdit, ViewKey.InstancePermissions, is ViewKey.InvitePreview,
             is ViewKey.Pins, is ViewKey.ChannelModeration, is ViewKey.ChannelNotifyLevel,
